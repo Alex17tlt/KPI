@@ -24,6 +24,8 @@ button { font:inherit; padding:7px 12px; border:1px solid var(--line); border-ra
 button:hover { background:#f3f4f6; }
 button.primary { background:var(--primary); color:#fff; border-color:var(--primary); }
 button.primary:hover { filter:brightness(.95); }
+button.danger { color:var(--bad); border-color:#fecaca; }
+button.danger:hover { background:#fef2f2; }
 button.link { border:none; background:none; color:var(--primary); padding:0; }
 form.inline { display:inline; }
 .flash { padding:10px 14px; border-radius:8px; margin-bottom:12px; background:#ecfdf3; color:var(--good); }

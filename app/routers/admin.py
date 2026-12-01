@@ -159,3 +159,16 @@ def stop_impersonation(request: Request, db: Session = Depends(get_db)):
     db.commit()
     login_session(request, admin)
     return RedirectResponse("/admin/users", status_code=303)
+
+@router.post("/users/{uid}/delete")
+def delete_user(request: Request, uid: int, admin: User = Depends(require_admin), db: Session = Depends(get_db)):
+    u = _user(db, uid)
+    if u.id == admin.id:
+        flash(request, "Нельзя удалить собственную учётную запись.", "error")
+        return RedirectResponse("/admin/users", status_code=303)
+    email, role = u.email, u.role
+    log_action(db, "user_delete", admin, details={"user": email, "role": role})
+    db.delete(u)
+    db.commit()
+    flash(request, f"Пользователь {email} удалён.")
+    return RedirectResponse("/admin/users", status_code=303)

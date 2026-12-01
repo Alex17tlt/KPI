@@ -28,6 +28,7 @@
       <form method="post" action="/admin/users/{{ u.id }}/reset-password" onsubmit="return confirm('Сбросить пароль и выдать временный?')"><button>Временный пароль</button></form>
       <form method="post" action="/admin/users/{{ u.id }}/send-reset"><button>Письмо для сброса</button></form>
       {% if u.status == 'active' %}<form method="post" action="/admin/users/{{ u.id }}/impersonate"><button>Войти как</button></form>{% endif %}
+      <form method="post" action="/admin/users/{{ u.id }}/delete" onsubmit="return confirm({{ ('Удалить ' ~ u.email ~ '? Учётная запись будет удалена безвозвратно.')|tojson }})"><button class="danger">Удалить</button></form>
       {% endif %}
     </td>
   </tr>
