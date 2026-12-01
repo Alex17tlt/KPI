@@ -256,6 +256,16 @@ details.card > summary + * { margin-top:12px; }
 .today-review { margin:6px 0; flex-wrap:wrap; }
 .check-answers { list-style:none; padding:4px 0 0; margin:0; font-size:13px; }
 .check-answers li { margin:1px 0; }
+.violation-pop { position:relative; }
+.violation-pop summary { cursor:pointer; list-style:none; }
+.violation-pop summary::-webkit-details-marker { display:none; }
+.violation-body { position:absolute; right:0; z-index:5; min-width:240px; max-width:360px;
+  margin-top:6px; padding:8px 10px; background:#fff; border:1px solid var(--line);
+  border-radius:8px; box-shadow:0 8px 20px rgba(15,23,42,.12); }
+.view-switch { display:inline-flex; border:1px solid rgba(255,255,255,.25); border-radius:999px; overflow:hidden; margin-left:8px; }
+.top nav .view-switch a { color:#cbd5e1; padding:4px 10px; font-size:13px; text-decoration:none; border-radius:0; }
+.top nav .view-switch a.on,
+.top nav .view-switch a.on:hover { background:#fff; color:#0f172a; }
 .today-awaiting { margin-top:10px; }
 .adj-list { margin:6px 0 0; padding-left:18px; }
 .adj-list li { margin:2px 0; }

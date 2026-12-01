@@ -25,7 +25,23 @@
         {% elif it.status == 'done' %}
           <span class="tag st-done">Принято</span>
         {% elif it.status == 'violation' %}
-          <span class="tag st-violation">Нарушение</span>
+          <details class="violation-pop">
+            <summary class="tag st-violation">Нарушение</summary>
+            {% if it.violation %}
+            <div class="violation-body">
+              {% if it.violation.late %}
+                <div class="bad">Сдано после срока: {{ it.violation.submitted_at|msk }}, срок {{ it.violation.deadline|msk }}</div>
+              {% endif %}
+              <ul class="check-answers">
+                {% for a in it.violation.answers %}
+                  <li class="{{ 'good' if a.yes else 'bad' }}">{{ 'Да' if a.yes else 'Нет' }} — {{ a.label }}</li>
+                {% endfor %}
+              </ul>
+              {% if it.violation.comment %}<div class="muted small">«{{ it.violation.comment }}»</div>{% endif %}
+              {% if it.violation.by %}<div class="muted small">{{ it.violation.by }}</div>{% endif %}
+            </div>
+            {% endif %}
+          </details>
         {% elif it.status == 'overdue' %}
           <span class="tag st-overdue">Просрочено</span>
         {% else %}

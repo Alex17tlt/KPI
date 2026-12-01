@@ -6,7 +6,7 @@ from datetime import date
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from app.engine import local_date, utcnow
+from app.engine import iso, local_date, utcnow
 from app.models import CustomTask, Department, MonthRecord
 from app.services.months import review_state
 
@@ -44,9 +44,21 @@ def today_view(db: Session, dept: Department, rec: MonthRecord | None, calc, rul
         else:
             continue
         sub = sub_by_id.get(r.task.id)
+        accepted = r.submission
+        violation = None
+        if status == "violation" and accepted is not None:
+            violation = {
+                "late": accepted.at > r.task.deadline,
+                "submitted_at": iso(accepted.at),
+                "deadline": iso(r.task.deadline),
+                "by": accepted.by or "",
+                "comment": accepted.comment or "",
+                "answers": [{"label": c.label, "yes": accepted.checks.get(c.key) is True}
+                            for c in r.task.checks],
+            }
         item = {"kind": "task", "id": r.task.id, "title": r.task.title, "time": r.task.time,
                 "block": r.task.block, "detail": r.task.detail or "", "status": status,
-                "checks": list(r.task.checks), "sub": sub,
+                "checks": list(r.task.checks), "sub": sub, "violation": violation,
                 "emp_comment": (sub.comment or "") if sub else "",
                 "returned": False, "review_comment": ""}
         (entries if r.task.date == today else awaiting).append(item)

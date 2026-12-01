@@ -267,6 +267,9 @@
               <div class="bad">✗ {{ c.label }}</div>{% set ns.failed = true %}
             {% endif %}{% endfor %}
             {% if not ns.failed %}<span class="good">Все проверки пройдены</span>{% endif %}
+            {% if r.status == 'violation' and r.submission.at > r.task.deadline %}
+              <div class="bad">Сдано после срока ({{ r.submission.at|msk }}, срок {{ r.task.deadline|msk }})</div>
+            {% endif %}
             {% if r.submission.comment %}<div class="muted">{{ r.submission.comment }}</div>{% endif %}
           {% else %}<span class="muted">{{ r.task.detail|truncate(90) }}</span>{% endif %}</td>
     </tr>

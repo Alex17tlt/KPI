@@ -4,7 +4,7 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>{% block title %}KPI{% endblock %} · Seven Group</title>
-  <link rel="stylesheet" href="/static/style.css?v=20261201-3">
+  <link rel="stylesheet" href="/static/style.css?v=20261201-4">
   <link rel="stylesheet" href="/static/theme.css?v=20261201-3">
 </head>
 <body>
@@ -33,6 +33,12 @@
       {% endif %}
       {% if user.is_admin %}
         <a href="/admin/users">Пользователи</a>
+      {% endif %}
+      {% if user.is_admin and not impersonating %}
+        <span class="view-switch">
+          <a href="/dashboard" class="{{ 'on' if not request.url.path.startswith('/w') }}">Фаундер</a>
+          <a href="/w" class="{{ 'on' if request.url.path.startswith('/w') }}">Сотрудник</a>
+        </span>
       {% endif %}
     </nav>
     <div class="me">

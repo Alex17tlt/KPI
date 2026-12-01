@@ -24,8 +24,8 @@ def can_chat(user: User) -> bool:
 
 
 def can_view_workspace(user: User, dept: Department) -> bool:
-    """Only the assigned department employee can see the workspace. Founders use the dashboard."""
-    return user.role == "employee" and user.department_id == dept.id
+    """The department employee works here. An admin may open the same screen read-only."""
+    return user.is_admin or (user.role == "employee" and user.department_id == dept.id)
 
 
 def can_submit_work(user: User, dept: Department) -> bool:
