@@ -8,7 +8,7 @@ from pydantic import ValidationError
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
-from app.engine.calendar import parse_ts, tz
+from app.engine.calendar import month_name, parse_ts, tz
 from app.engine.schema import fmt_num
 from app.services.rules_edit import format_errors, rule_label
 from app.services.visuals import GOOD as SCORE_GOOD, WARN as SCORE_WARN
@@ -17,13 +17,21 @@ templates = Jinja2Templates(directory=str(Path(__file__).parent / "templates"))
 
 ROLE_LABELS = {"admin": "Администратор", "founder": "Фаундер", "employee": "Сотрудник", "viewer": "Наблюдатель"}
 STATUS_LABELS = {"pending": "Ожидает подтверждения", "active": "Активен", "disabled": "Отключён"}
-TASK_STATUS = {"pending": "Ожидается", "overdue": "Просрочено", "done": "Сдано", "violation": "Нарушение"}
+TASK_STATUS = {"pending": "Ожидается", "overdue": "Просрочено", "done": "Сдано", "violation": "Нарушение",
+               "awaiting": "На проверке"}
 ACTION_LABELS = {
     "create_month": "Месяц открыт", "submit": "Сдача задачи", "issue_add": "Замечание добавлено",
     "issue_void": "Замечание отменено", "issue_repeat": "Отметка повтора", "analysis": "Разбор замечания",
     "metrics": "Показатели изменены", "close": "Месяц закрыт", "reopen": "Месяц открыт повторно",
     "rules_month": "Правила месяца изменены", "rules_template": "Шаблон правил изменён",
     "rules_confirm": "Правила подтверждены",
+    "review_accept": "Задача принята", "review_decline": "Задача возвращена сотруднику",
+    "custom_task_add": "Задача фаундера создана", "custom_task_edit": "Задача фаундера изменена",
+    "custom_task_delete": "Задача фаундера удалена", "custom_task_submit": "Задача фаундера сдана",
+    "custom_task_accept": "Задача фаундера принята", "custom_task_decline": "Задача фаундера возвращена",
+    "strategic_add": "Стратегическая задача создана", "strategic_edit": "Стратегическая задача изменена",
+    "strategic_delete": "Стратегическая задача удалена", "strategic_status": "Статус стратегической задачи",
+    "strategic_comment": "Комментарий к стратегической задаче",
 }
 
 
@@ -55,7 +63,7 @@ def _md(text) -> Markup:
     return Markup(s)
 
 
-templates.env.filters.update(num=fmt_num, msk=_msk, plain=_plain, md=_md)
+templates.env.filters.update(num=fmt_num, msk=_msk, plain=_plain, md=_md, month_name=month_name)
 
 
 async def form_dict(request: Request) -> dict[str, str]:

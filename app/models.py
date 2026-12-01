@@ -104,6 +104,8 @@ class MonthRecord(Base):
     department: Mapped[Department] = relationship()
     submissions: Mapped[list[TaskSubmission]] = relationship(
         back_populates="month_record", cascade="all, delete-orphan")
+    reviews: Mapped[list[TaskReview]] = relationship(
+        back_populates="month_record", cascade="all, delete-orphan", order_by="TaskReview.id")
     issues: Mapped[list[IssueRecord]] = relationship(
         back_populates="month_record", cascade="all, delete-orphan", order_by="IssueRecord.created_at")
 
@@ -121,6 +123,78 @@ class TaskSubmission(Base):
     by_name: Mapped[str] = mapped_column(String(200), default="")
 
     month_record: Mapped[MonthRecord] = relationship(back_populates="submissions")
+
+
+class TaskReview(Base):
+    """Founder's acceptance or decline of a scheduled-task submission (gates the KPI bonus)."""
+    __tablename__ = "task_reviews"
+    id: Mapped[int] = mapped_column(primary_key=True)
+    month_id: Mapped[int] = mapped_column(ForeignKey("month_records.id", ondelete="CASCADE"), index=True)
+    task_id: Mapped[str] = mapped_column(String(200))
+    action: Mapped[str] = mapped_column(String(20))          # accepted | declined
+    comment: Mapped[str] = mapped_column(Text, default="")
+    snapshot_json: Mapped[dict] = mapped_column(JSON, default=dict)   # copy of a declined submission
+    user_id: Mapped[int | None] = mapped_column(ForeignKey("users.id", ondelete="SET NULL"), nullable=True)
+    by_name: Mapped[str] = mapped_column(String(200), default="")
+    at: Mapped[str] = mapped_column(String(30), default=now_iso)
+
+    month_record: Mapped[MonthRecord] = relationship(back_populates="reviews")
+
+
+class CustomTask(Base):
+    """One-off task assigned by the founder to a department. KPI impact is optional."""
+    __tablename__ = "custom_tasks"
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=new_id)
+    department_id: Mapped[int] = mapped_column(ForeignKey("departments.id", ondelete="CASCADE"), index=True)
+    title: Mapped[str] = mapped_column(String(300))
+    detail: Mapped[str] = mapped_column(Text, default="")
+    due_date: Mapped[str] = mapped_column(String(10))
+    due_time: Mapped[str] = mapped_column(String(5), default="18:00")
+    status: Mapped[str] = mapped_column(String(20), default="todo")   # todo | submitted | accepted | declined
+    submitted_at: Mapped[str | None] = mapped_column(String(30), nullable=True)
+    submitted_by: Mapped[str] = mapped_column(String(200), default="")
+    employee_comment: Mapped[str] = mapped_column(Text, default="")
+    review_comment: Mapped[str] = mapped_column(Text, default="")
+    reviewed_at: Mapped[str | None] = mapped_column(String(30), nullable=True)
+    reviewed_by: Mapped[str] = mapped_column(String(200), default="")
+    kpi_impact: Mapped[bool] = mapped_column(Boolean, default=False)
+    bonus_amount: Mapped[float] = mapped_column(default=0.0)      # + if done
+    penalty_amount: Mapped[float] = mapped_column(default=0.0)    # - if not done
+    created_by_id: Mapped[int | None] = mapped_column(ForeignKey("users.id", ondelete="SET NULL"), nullable=True)
+    created_at: Mapped[str] = mapped_column(String(30), default=now_iso)
+    updated_at: Mapped[str] = mapped_column(String(30), default=now_iso, onupdate=now_iso)
+
+
+class StrategicTask(Base):
+    """Long-running strategic task per department, with progress comments. KPI impact is optional."""
+    __tablename__ = "strategic_tasks"
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=new_id)
+    department_id: Mapped[int] = mapped_column(ForeignKey("departments.id", ondelete="CASCADE"), index=True)
+    title: Mapped[str] = mapped_column(String(300))
+    detail: Mapped[str] = mapped_column(Text, default="")
+    deadline: Mapped[str | None] = mapped_column(String(10), nullable=True)
+    status: Mapped[str] = mapped_column(String(20), default="todo")   # todo | in_progress | done
+    kpi_impact: Mapped[bool] = mapped_column(Boolean, default=False)
+    bonus_amount: Mapped[float] = mapped_column(default=0.0)
+    penalty_amount: Mapped[float] = mapped_column(default=0.0)
+    created_by_id: Mapped[int | None] = mapped_column(ForeignKey("users.id", ondelete="SET NULL"), nullable=True)
+    created_at: Mapped[str] = mapped_column(String(30), default=now_iso)
+    updated_at: Mapped[str] = mapped_column(String(30), default=now_iso, onupdate=now_iso)
+    comments: Mapped[list[StrategicComment]] = relationship(
+        back_populates="task", cascade="all, delete-orphan", order_by="StrategicComment.at")
+
+
+class StrategicComment(Base):
+    """Progress comment on a strategic task (employee or founder)."""
+    __tablename__ = "strategic_comments"
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=new_id)
+    task_id: Mapped[str] = mapped_column(ForeignKey("strategic_tasks.id", ondelete="CASCADE"), index=True)
+    user_id: Mapped[int | None] = mapped_column(ForeignKey("users.id", ondelete="SET NULL"), nullable=True)
+    author_name: Mapped[str] = mapped_column(String(200), default="")
+    body: Mapped[str] = mapped_column(Text)
+    at: Mapped[str] = mapped_column(String(30), default=now_iso)
+
+    task: Mapped[StrategicTask] = relationship(back_populates="comments")
 
 
 class IssueRecord(Base):

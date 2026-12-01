@@ -1,0 +1,223 @@
+"""Founder-assigned tasks: one-off custom tasks and strategic tasks (optional KPI impact)."""
+from __future__ import annotations
+
+import re
+
+from sqlalchemy.orm import Session
+
+from app.audit import log_action
+from app.engine.calendar import parse_date
+from app.models import CustomTask, Department, StrategicComment, StrategicTask, User, new_id, now_iso
+from app.services.actions import ActionError
+
+TIME_RE = re.compile(r"^([01]?\d|2[0-3]):[0-5]\d$")
+
+
+# ── validation ────────────────────────────────────────────────────────────────
+def _text(value, label: str, max_len: int, required: bool = True) -> str:
+    v = (value or "").strip()
+    if required and not v:
+        raise ActionError(f"{label}: заполните поле.")
+    if len(v) > max_len:
+        raise ActionError(f"{label}: не более {max_len} символов.")
+    return v
+
+
+def _date(value, label: str, required: bool = False) -> str | None:
+    v = (value or "").strip()
+    if not v:
+        if required:
+            raise ActionError(f"{label}: укажите дату.")
+        return None
+    try:
+        return parse_date(v).isoformat()
+    except ValueError:
+        raise ActionError(f"{label}: некорректная дата (ГГГГ-ММ-ДД).") from None
+
+
+def _time(value) -> str:
+    v = (value or "").strip()
+    if not v:
+        return "18:00"
+    if not TIME_RE.match(v):
+        raise ActionError("Время: нужен формат ЧЧ:ММ.")
+    return v
+
+
+def _amount(form: dict, key: str, label: str) -> float:
+    raw = (form.get(key) or "").strip().replace(" ", "").replace(",", ".")
+    if not raw:
+        return 0.0
+    try:
+        v = float(raw)
+    except ValueError:
+        raise ActionError(f"{label}: нужно число.") from None
+    if v < 0:
+        raise ActionError(f"{label}: не может быть отрицательным.")
+    return v
+
+
+def _kpi_fields(form: dict) -> tuple[bool, float, float]:
+    impact = form.get("kpi_impact") == "on"
+    bonus = _amount(form, "bonus_amount", "Плюс к KPI")
+    penalty = _amount(form, "penalty_amount", "Минус к KPI")
+    if not impact:
+        bonus = penalty = 0.0
+    return impact, bonus, penalty
+
+
+# ── custom tasks ──────────────────────────────────────────────────────────────
+def _custom_task(db: Session, dept: Department, task_id: str) -> CustomTask:
+    task = db.get(CustomTask, task_id)
+    if task is None or task.department_id != dept.id:
+        raise ActionError("Задача не найдена.")
+    return task
+
+
+def create_custom_task(db: Session, dept: Department, user: User, form: dict) -> None:
+    impact, bonus, penalty = _kpi_fields(form)
+    task = CustomTask(
+        id=new_id(), department_id=dept.id,
+        title=_text(form.get("title"), "Название", 300),
+        detail=_text(form.get("detail"), "Описание", 4000, required=False),
+        due_date=_date(form.get("due_date"), "Срок", required=True), due_time=_time(form.get("due_time")),
+        status="todo", kpi_impact=impact, bonus_amount=bonus, penalty_amount=penalty,
+        created_by_id=user.id, created_at=now_iso(), updated_at=now_iso())
+    db.add(task)
+    log_action(db, "custom_task_add", user, department_id=dept.id, details={
+        "task_id": task.id, "title": task.title, "due": f"{task.due_date} {task.due_time}",
+        "kpi_impact": impact, "bonus": bonus, "penalty": penalty})
+    db.commit()
+
+
+def update_custom_task(db: Session, dept: Department, user: User, task_id: str, form: dict) -> None:
+    task = _custom_task(db, dept, task_id)
+    impact, bonus, penalty = _kpi_fields(form)
+    before = {"title": task.title, "due": f"{task.due_date} {task.due_time}"}
+    task.title = _text(form.get("title"), "Название", 300)
+    task.detail = _text(form.get("detail"), "Описание", 4000, required=False)
+    task.due_date = _date(form.get("due_date"), "Срок", required=True)
+    task.due_time = _time(form.get("due_time"))
+    task.kpi_impact, task.bonus_amount, task.penalty_amount = impact, bonus, penalty
+    task.updated_at = now_iso()
+    log_action(db, "custom_task_edit", user, department_id=dept.id, details={
+        "task_id": task.id, "title": task.title, "before": before,
+        "kpi_impact": impact, "bonus": bonus, "penalty": penalty})
+    db.commit()
+
+
+def delete_custom_task(db: Session, dept: Department, user: User, task_id: str) -> None:
+    task = _custom_task(db, dept, task_id)
+    log_action(db, "custom_task_delete", user, department_id=dept.id, details={
+        "task_id": task.id, "title": task.title})
+    db.delete(task)
+    db.commit()
+
+
+def submit_custom_task(db: Session, dept: Department, user: User, task_id: str, comment: str) -> None:
+    task = _custom_task(db, dept, task_id)
+    if task.status not in ("todo", "declined"):
+        raise ActionError("Задача уже сдана и ждёт проверки фаундера." if task.status == "submitted"
+                          else "Задача уже принята.")
+    comment = _text(comment, "Комментарий", 4000, required=False)
+    task.status = "submitted"
+    task.submitted_at = now_iso()
+    task.submitted_by = user.display_name
+    task.employee_comment = comment
+    task.updated_at = now_iso()
+    log_action(db, "custom_task_submit", user, department_id=dept.id, details={
+        "task_id": task.id, "title": task.title, "comment": comment})
+    db.commit()
+
+
+def review_custom_task(db: Session, dept: Department, user: User, task_id: str,
+                       decision: str, comment: str) -> None:
+    task = _custom_task(db, dept, task_id)
+    if task.status != "submitted":
+        raise ActionError("Задача не сдана — принимать нечего." if task.status in ("todo", "declined")
+                          else "Задача уже принята.")
+    if decision not in ("accept", "decline"):
+        raise ActionError("Укажите решение: принять или отклонить.")
+    comment = _text(comment, "Комментарий", 2000, required=False)
+    task.review_comment = comment
+    task.reviewed_at = now_iso()
+    task.reviewed_by = user.display_name
+    if decision == "accept":
+        task.status = "accepted"
+        action = "custom_task_accept"
+    else:
+        task.status = "declined"
+        action = "custom_task_decline"
+    task.updated_at = now_iso()
+    log_action(db, action, user, department_id=dept.id, details={
+        "task_id": task.id, "title": task.title, "comment": comment})
+    db.commit()
+
+
+# ── strategic tasks ──────────────────────────────────────────────────────────
+def _strategic_task(db: Session, dept: Department, task_id: str) -> StrategicTask:
+    task = db.get(StrategicTask, task_id)
+    if task is None or task.department_id != dept.id:
+        raise ActionError("Стратегическая задача не найдена.")
+    return task
+
+
+def create_strategic_task(db: Session, dept: Department, user: User, form: dict) -> None:
+    impact, bonus, penalty = _kpi_fields(form)
+    task = StrategicTask(
+        id=new_id(), department_id=dept.id,
+        title=_text(form.get("title"), "Название", 300),
+        detail=_text(form.get("detail"), "Описание", 4000, required=False),
+        deadline=_date(form.get("deadline"), "Дедлайн"), status="todo",
+        kpi_impact=impact, bonus_amount=bonus, penalty_amount=penalty,
+        created_by_id=user.id, created_at=now_iso(), updated_at=now_iso())
+    db.add(task)
+    log_action(db, "strategic_add", user, department_id=dept.id, details={
+        "task_id": task.id, "title": task.title, "deadline": task.deadline or "",
+        "kpi_impact": impact, "bonus": bonus, "penalty": penalty})
+    db.commit()
+
+
+def update_strategic_task(db: Session, dept: Department, user: User, task_id: str, form: dict) -> None:
+    task = _strategic_task(db, dept, task_id)
+    impact, bonus, penalty = _kpi_fields(form)
+    before = {"title": task.title, "deadline": task.deadline or ""}
+    task.title = _text(form.get("title"), "Название", 300)
+    task.detail = _text(form.get("detail"), "Описание", 4000, required=False)
+    task.deadline = _date(form.get("deadline"), "Дедлайн")
+    task.kpi_impact, task.bonus_amount, task.penalty_amount = impact, bonus, penalty
+    task.updated_at = now_iso()
+    log_action(db, "strategic_edit", user, department_id=dept.id, details={
+        "task_id": task.id, "title": task.title, "before": before,
+        "kpi_impact": impact, "bonus": bonus, "penalty": penalty})
+    db.commit()
+
+
+def delete_strategic_task(db: Session, dept: Department, user: User, task_id: str) -> None:
+    task = _strategic_task(db, dept, task_id)
+    log_action(db, "strategic_delete", user, department_id=dept.id, details={
+        "task_id": task.id, "title": task.title})
+    db.delete(task)
+    db.commit()
+
+
+def set_strategic_status(db: Session, dept: Department, user: User, task_id: str, status: str) -> None:
+    task = _strategic_task(db, dept, task_id)
+    if status not in ("todo", "in_progress", "done"):
+        raise ActionError("Неизвестный статус.")
+    before = task.status
+    task.status = status
+    task.updated_at = now_iso()
+    log_action(db, "strategic_status", user, department_id=dept.id, details={
+        "task_id": task.id, "title": task.title, "before": before, "after": status})
+    db.commit()
+
+
+def add_strategic_comment(db: Session, dept: Department, user: User, task_id: str, body: str) -> None:
+    task = _strategic_task(db, dept, task_id)
+    body = _text(body, "Комментарий", 4000)
+    db.add(StrategicComment(id=new_id(), task_id=task.id, user_id=user.id,
+                            author_name=user.display_name, body=body, at=now_iso()))
+    log_action(db, "strategic_comment", user, department_id=dept.id, details={
+        "task_id": task.id, "title": task.title})
+    db.commit()

@@ -341,3 +341,110 @@ def test_rules_reject_unknown_fields_and_export_schema():
     with pytest.raises(ValidationError):
         Rules.model_validate(data)
     assert "properties" in Rules.model_json_schema()   # used by the LLM rule editor in stage 3
+
+
+# ?? founder task adjustments (KPI impact toggle) ?????????????????????????????
+from app.engine import TaskAdjustment
+
+
+def test_task_adjustment_plus_is_capped_by_bonus_cap():
+    st = successful()
+    st.closure = Closure(END, "HR", "x")
+    adj = [TaskAdjustment("?????", "custom", plus=100, status="done")]
+    r = calculate_month(st, END, adjustments=adj)
+    assert r.gross == 2000 and r.bonus == 2000 and r.task_adjustments == adj
+
+
+def test_task_adjustment_minus_reduces_bonus_not_fixed():
+    st = successful()
+    st.closure = Closure(END, "HR", "x")
+    adj = [TaskAdjustment("????????", "custom", minus=150, status="missed")]
+    r = calculate_month(st, END, adjustments=adj)
+    assert r.penalties_raw == 150 and r.bonus == 1850 and r.total == 4350
+
+
+def test_task_adjustment_pending_keeps_month_provisional():
+    st = successful()
+    st.closure = Closure(END, "HR", "x")
+    pending = calculate_month(st, END, adjustments=[TaskAdjustment("X", "strategic", status="pending")])
+    assert pending.provisional is True
+    settled = calculate_month(st, END, adjustments=[TaskAdjustment("X", "strategic", plus=10, status="done")])
+    assert settled.provisional is False
+
+
+def test_task_adjustment_minus_cannot_eat_fixed_part():
+    st = successful()
+    st.closure = Closure(END, "HR", "x")
+    adj = [TaskAdjustment("??????", "custom", minus=9999, status="missed")]
+    r = calculate_month(st, END, adjustments=adj)
+    assert r.bonus == 0 and r.total == 2500
+
+
+def test_task_adjustment_score_never_exceeds_100():
+    st = successful()
+    st.closure = Closure(END, "HR", "x")
+    adj = [TaskAdjustment("?????", "custom", plus=2000, status="done")]
+    r = calculate_month(st, END, adjustments=adj)
+    assert r.score_pct == 100
+
+
+# ?? review gating: only accepted submissions count ???????????????????????????
+def _review_db():
+    from sqlalchemy import create_engine
+    from sqlalchemy.orm import sessionmaker
+    from app.db import Base
+    eng = create_engine("sqlite://")
+    Base.metadata.create_all(eng)
+    return sessionmaker(bind=eng)()
+
+
+def _dept_with_month(db):
+    from app.models import Department, MonthRecord
+    rules = load_template("finance_notion5")
+    dept = Department(slug="t", name="T", rules_json=rules.model_dump(mode="json"))
+    db.add(dept)
+    db.flush()
+    rec = MonthRecord(department_id=dept.id, month="2026-11", rules_json=rules.model_dump(mode="json"),
+                      start_date="2026-11-01", metrics_json={})
+    db.add(rec)
+    db.commit()
+    return rec
+
+
+def _add_submission(db, rec, task_id):
+    from app.models import TaskSubmission
+    db.add(TaskSubmission(month_id=rec.id, task_id=task_id, at="2026-11-13T06:00:00.000Z",
+                          checks_json={}, comment="", by_name="??????"))
+    db.commit()
+
+
+def test_state_from_record_excludes_submission_without_accepted_review():
+    from app.models import TaskReview
+    from app.services.months import state_from_record
+    db = _review_db()
+    rec = _dept_with_month(db)
+    _add_submission(db, rec, "daily:2026-11-13:morning")
+    assert state_from_record(rec).submissions == {}          # ???? ???????? ? ?? ??????
+
+    db.add(TaskReview(month_id=rec.id, task_id="daily:2026-11-13:morning", action="accepted"))
+    db.commit()
+    assert "daily:2026-11-13:morning" in state_from_record(rec).submissions   # ??????? ? ??????
+
+
+def test_review_state_and_decline_flow():
+    from app.models import TaskReview
+    from app.services.months import review_state, state_from_record
+    db = _review_db()
+    rec = _dept_with_month(db)
+    tid = "daily:2026-11-13:morning"
+    _add_submission(db, rec, tid)
+    db.add(TaskReview(month_id=rec.id, task_id=tid, action="declined", comment="??????????",
+                      snapshot_json={}))
+    rec.submissions = []                                       # ?????????? ??????? ?????
+    db.commit()
+    rv = review_state(rec)
+    assert rv["awaiting"] == [] and tid in rv["declined"] and rv["declined"][tid].comment == "??????????"
+    assert state_from_record(rec).submissions == {}            # ?????? ????? ? ??????
+    _add_submission(db, rec, tid)                              # ????????? ????? ????? ?????
+    rv = review_state(rec)
+    assert [s.task_id for s in rv["awaiting"]] == [tid]

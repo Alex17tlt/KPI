@@ -2,16 +2,18 @@ from datetime import timedelta
 
 from fastapi import APIRouter, Depends, HTTPException, Request
 from fastapi.responses import RedirectResponse
+from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from app.db import get_db
 from app.engine import local_date, utcnow
-from app.models import User
+from app.models import StrategicTask, User
 from app.permissions import can_submit_work, can_view_workspace, ensure, get_department, month_param
 from app.security import current_user
 from app.services.actions import add_analysis, ensure_current_month, submit_task
-from app.services.departments import list_departments
-from app.services.months import current_month, find_month, month_list, rules_of, safe_calc
+from app.services.assignments import add_strategic_comment, set_strategic_status, submit_custom_task
+from app.services.daily import open_custom_tasks
+from app.services.months import current_month, find_month, month_list, review_state, rules_of, safe_calc
 from app.web import form_dict, form_int, render, run_action
 
 router = APIRouter()
@@ -19,20 +21,15 @@ router = APIRouter()
 
 @router.get("/w")
 def workspace_index(request: Request, user: User = Depends(current_user), db: Session = Depends(get_db)):
-    if user.role == "employee":
-        if not user.department:
-            return render(
-                request,
-                "error.html",
-                title="Отдел не назначен",
-                text="Администратор ещё не назначил вам отдел.",
-            )
-        return RedirectResponse(f"/w/{user.department.slug}", status_code=303)
-    ensure(user.is_founder)
-    depts = list_departments(db)
-    if len(depts) == 1:
-        return RedirectResponse(f"/w/{depts[0].slug}", status_code=303)
-    return render(request, "pick_department.html", depts=depts)
+    ensure(user.role == "employee")
+    if not user.department:
+        return render(
+            request,
+            "error.html",
+            title="Отдел не назначен",
+            text="Администратор ещё не назначил вам отдел.",
+        )
+    return RedirectResponse(f"/w/{user.department.slug}", status_code=303)
 
 
 @router.get("/w/{slug}")
@@ -54,7 +51,10 @@ def workspace(
         "rec": rec,
         "months": month_list(db, dept.id),
         "can_submit": can_submit,
-        "is_founder_view": user.is_founder,
+        "custom_tasks": open_custom_tasks(db, dept),
+        "strategic_tasks": list(db.scalars(select(StrategicTask).where(StrategicTask.department_id == dept.id)
+                                           .order_by(StrategicTask.status.desc(), StrategicTask.created_at))),
+        "rv": None,
     }
     if rec is None:
         return render(request, "workspace.html", **ctx)
@@ -73,20 +73,28 @@ def workspace(
         issues=[],
     )
     if calc:
+        rv = review_state(rec)
+        ctx["rv"] = rv
         today = local_date(utcnow(), rules.timezone)
         horizon = today + timedelta(days=7)
-        results = calc.task_results
+        await_ids = {s.task_id for s in rv["awaiting"]}
         ctx["now_tasks"] = [
             r
-            for r in results
-            if r.submission is None and (r.status == "overdue" or r.task.date <= today)
+            for r in calc.task_results
+            if r.task.id not in await_ids and r.submission is None
+            and (r.status == "overdue" or r.task.date <= today)
         ]
         ctx["upcoming"] = [
             r
-            for r in results
-            if r.submission is None and r.status == "pending" and today < r.task.date <= horizon
+            for r in calc.task_results
+            if r.task.id not in await_ids and r.submission is None and r.status == "pending"
+            and today < r.task.date <= horizon
         ]
-        ctx["done"] = [r for r in results if r.submission is not None][::-1]
+        ctx["awaiting_tasks"] = [
+            {"r": r, "sub": next(s for s in rv["awaiting"] if s.task_id == r.task.id)}
+            for r in calc.task_results if r.task.id in await_ids
+        ]
+        ctx["done"] = [r for r in calc.task_results if r.submission is not None][::-1]
         pen = {p.issue_id: p for p in calc.penalty_rows}
         ctx["issues"] = [
             {"r": i, "pen": pen.get(i.id)}
@@ -131,7 +139,7 @@ def submit(
             form.get("comment", ""),
             form_int(form),
         ),
-        "Задача сдана.",
+        "Задача сдана и ждёт проверки фаундера.",
     )
     return RedirectResponse(f"/w/{slug}?month={rec.month}", status_code=303)
 
@@ -160,3 +168,33 @@ def analysis(
         "Разбор сохранён.",
     )
     return RedirectResponse(f"/w/{slug}?month={rec.month}#issues", status_code=303)
+
+
+@router.post("/w/{slug}/custom/{task_id}/submit")
+def custom_submit(request: Request, slug: str, task_id: str, form: dict = Depends(form_dict),
+                  user: User = Depends(current_user), db: Session = Depends(get_db)):
+    dept = get_department(db, slug)
+    ensure(can_submit_work(user, dept))
+    run_action(request, db, lambda: submit_custom_task(db, dept, user, task_id, form.get("comment", "")),
+               "Задача сдана и ждёт проверки фаундера.")
+    return RedirectResponse(f"/w/{slug}#custom", status_code=303)
+
+
+@router.post("/w/{slug}/strategic/{task_id}/status")
+def strategic_status(request: Request, slug: str, task_id: str, form: dict = Depends(form_dict),
+                     user: User = Depends(current_user), db: Session = Depends(get_db)):
+    dept = get_department(db, slug)
+    ensure(can_view_workspace(user, dept))
+    run_action(request, db, lambda: set_strategic_status(db, dept, user, task_id, form.get("status", "")),
+               "Статус обновлён.")
+    return RedirectResponse(f"/w/{slug}#strategic", status_code=303)
+
+
+@router.post("/w/{slug}/strategic/{task_id}/comment")
+def strategic_comment(request: Request, slug: str, task_id: str, form: dict = Depends(form_dict),
+                      user: User = Depends(current_user), db: Session = Depends(get_db)):
+    dept = get_department(db, slug)
+    ensure(can_view_workspace(user, dept))
+    run_action(request, db, lambda: add_strategic_comment(db, dept, user, task_id, form.get("body", "")),
+               "Комментарий добавлен.")
+    return RedirectResponse(f"/w/{slug}#strategic", status_code=303)

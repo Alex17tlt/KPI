@@ -4,8 +4,8 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>{% block title %}KPI{% endblock %} · Seven Group</title>
-  <link rel="stylesheet" href="/static/style.css?v=20261201-1">
-  <link rel="stylesheet" href="/static/theme.css?v=20261201-1">
+  <link rel="stylesheet" href="/static/style.css?v=20261201-2">
+  <link rel="stylesheet" href="/static/theme.css?v=20261201-2">
 </head>
 <body>
 {% if impersonating and user %}
@@ -28,7 +28,7 @@
       {% if user.is_founder or user.role in ('viewer', 'employee') %}
         <a href="/chat">AI Ассистент</a>
       {% endif %}
-      {% if user.is_founder or user.role == 'employee' %}
+      {% if user.role == 'employee' %}
         <a href="/w">Рабочее место</a>
       {% endif %}
       {% if user.is_admin %}

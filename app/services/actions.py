@@ -12,7 +12,8 @@ from app.audit import log_action
 from app.engine import calculate_month, generate_tasks, local_date, month_of, parse_date, utcnow
 from app.engine.calendar import check_month
 from app.engine.schema import Rules
-from app.models import Department, IssueRecord, MonthRecord, TaskSubmission, User, new_id, now_iso
+from app.models import CustomTask, Department, IssueRecord, MonthRecord, StrategicTask, TaskReview, TaskSubmission, \
+    User, new_id, now_iso
 from app.services.departments import department_rules, save_department_rules
 from app.services.months import (calculate_record, current_month, find_month, issue_history, latest_month,
                                  rules_of, state_from_record)
@@ -112,7 +113,7 @@ def submit_task(db: Session, rec: MonthRecord, user: User, task_id: str, answers
     if task is None:
         raise ActionError("Задача не относится к этому месяцу или текущим правилам.")
     if any(s.task_id == task_id for s in rec.submissions):
-        raise ActionError("Эта задача уже сдана. Первая дата и ответы сохранены.")
+        raise ActionError("Задача уже сдана и ждёт проверки фаундера.")
     checks: dict[str, bool] = {}
     for c in task.checks:
         v = answers.get(c.key)
@@ -150,6 +151,37 @@ def add_analysis(db: Session, rec: MonthRecord, user: User, issue_id: str, text:
 
 
 # ── founder actions ───────────────────────────────────────────────────────────
+def review_task(db: Session, rec: MonthRecord, user: User, task_id: str, decision: str,
+                comment: str, expected: int | None) -> None:
+    """Accept a submitted task (KPI bonus counts it) or decline it (task becomes due again)."""
+    _ensure_open(rec)
+    if decision not in ("accept", "decline"):
+        raise ActionError("Укажите решение: принять или отклонить.")
+    sub = next((s for s in rec.submissions if s.task_id == task_id), None)
+    if sub is None:
+        raise ActionError("Сданная задача не найдена — возможно, её уже проверили.")
+    if any(r.action == "accepted" and r.task_id == task_id for r in rec.reviews):
+        raise ActionError("Задача уже принята.")
+    comment = _text(comment, "Комментарий", 2000, required=False)
+    rules = rules_of(rec)
+    task = next((t for t in generate_tasks(rec.month, rules, rec.start_date) if t.id == task_id), None)
+    rev = _bump(db, rec, expected)
+    if decision == "accept":
+        db.add(TaskReview(month_id=rec.id, task_id=task_id, action="accepted", comment=comment,
+                          user_id=user.id, by_name=user.display_name))
+        _log(db, rec, user, "review_accept", rev, task_id=task_id,
+             title=task.title if task else "", comment=comment)
+    else:
+        db.add(TaskReview(month_id=rec.id, task_id=task_id, action="declined", comment=comment,
+                          snapshot_json={"at": sub.at, "checks": dict(sub.checks_json or {}),
+                                         "comment": sub.comment or "", "by": sub.by_name or ""},
+                          user_id=user.id, by_name=user.display_name))
+        db.delete(sub)
+        _log(db, rec, user, "review_decline", rev, task_id=task_id,
+             title=task.title if task else "", comment=comment)
+    db.commit()
+
+
 def add_issue(db: Session, rec: MonthRecord, user: User, form: dict, expected: int | None) -> None:
     _ensure_open(rec)
     rules = rules_of(rec)

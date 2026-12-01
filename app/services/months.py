@@ -1,9 +1,9 @@
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from app.engine import (Closure, Issue, MetricValue, MonthCalculation, MonthState, Rules, Submission,
-                        calculate_month, local_date, month_of, parse_ts, try_parse_ts, utcnow)
-from app.models import IssueRecord, MonthRecord
+from app.engine import (Closure, Issue, MetricValue, MonthCalculation, MonthState, Rules, Submission, TaskAdjustment,
+                        calculate_month, local_date, month_of, parse_date, parse_ts, try_parse_ts, utcnow)
+from app.models import CustomTask, IssueRecord, MonthRecord, StrategicTask
 
 
 def current_month(tzname: str = "Europe/Moscow") -> str:
@@ -23,14 +23,31 @@ def issue_from_row(r: IssueRecord) -> Issue:
 
 
 def state_from_record(rec: MonthRecord) -> MonthState:
+    # Only founder-accepted submissions count toward the KPI; awaiting ones stay pending.
+    accepted = {r.task_id for r in rec.reviews if r.action == "accepted"}
     subs = {s.task_id: Submission(s.task_id, parse_ts(s.at), dict(s.checks_json or {}), s.comment or "", s.by_name or "")
-            for s in rec.submissions}
+            for s in rec.submissions if s.task_id in accepted}
     metrics = {k: MetricValue(v.get("value"), v.get("evidence") or "") for k, v in (rec.metrics_json or {}).items()}
     closure = None
     if rec.closure_json:
         closure = Closure(parse_ts(rec.closure_json["at"]), rec.closure_json.get("by", ""), rec.closure_json.get("note", ""))
     return MonthState(month=rec.month, rules=rules_of(rec), start_date=rec.start_date, submissions=subs,
                       issues=[issue_from_row(i) for i in rec.issues], metrics=metrics, closure=closure)
+
+
+def review_state(rec: MonthRecord) -> dict:
+    """Display state for views: accepted ids, submissions awaiting review, last decline per task."""
+    accepted = {r.task_id for r in rec.reviews if r.action == "accepted"}
+    awaiting = [s for s in rec.submissions if s.task_id not in accepted]
+    declined: dict[str, object] = {}
+    for r in rec.reviews:      # ordered by id: the last decline wins
+        if r.action == "declined":
+            declined[r.task_id] = r
+    accepted_rows = {}
+    for r in rec.reviews:
+        if r.action == "accepted":
+            accepted_rows[r.task_id] = r
+    return {"accepted": accepted, "awaiting": awaiting, "declined": declined, "accepted_rows": accepted_rows}
 
 
 def issue_history(db: Session, department_id: int, exclude_month_id: int | None = None) -> list[Issue]:
@@ -40,8 +57,36 @@ def issue_history(db: Session, department_id: int, exclude_month_id: int | None 
     return [issue_from_row(r) for r in db.scalars(q)]
 
 
+def _task_adjustments(db: Session, rec: MonthRecord, rules: Rules, today) -> list[TaskAdjustment]:
+    """Money impact of founder-assigned KPI tasks; applies to the month of the task's deadline."""
+    out: list[TaskAdjustment] = []
+    for t in db.scalars(select(CustomTask).where(CustomTask.department_id == rec.department_id,
+                                                 CustomTask.kpi_impact.is_(True))):
+        if month_of(parse_date(t.due_date)) != rec.month:
+            continue
+        if t.status == "accepted":
+            out.append(TaskAdjustment(t.title, "custom", plus=t.bonus_amount, status="done"))
+        elif parse_date(t.due_date) < today:
+            out.append(TaskAdjustment(t.title, "custom", minus=t.penalty_amount, status="missed"))
+        else:
+            out.append(TaskAdjustment(t.title, "custom", status="pending"))
+    for t in db.scalars(select(StrategicTask).where(StrategicTask.department_id == rec.department_id,
+                                                    StrategicTask.kpi_impact.is_(True))):
+        if not t.deadline or month_of(parse_date(t.deadline)) != rec.month:
+            continue
+        if t.status == "done":
+            out.append(TaskAdjustment(t.title, "strategic", plus=t.bonus_amount, status="done"))
+        elif parse_date(t.deadline) < today:
+            out.append(TaskAdjustment(t.title, "strategic", minus=t.penalty_amount, status="missed"))
+        else:
+            out.append(TaskAdjustment(t.title, "strategic", status="pending"))
+    return [a for a in out if a.plus or a.minus or a.status == "pending"]
+
+
 def calculate_record(db: Session, rec: MonthRecord, now=None) -> MonthCalculation:
-    return calculate_month(state_from_record(rec), now, issue_history(db, rec.department_id, rec.id))
+    rules = rules_of(rec)
+    adj = _task_adjustments(db, rec, rules, local_date(utcnow(), rules.timezone))
+    return calculate_month(state_from_record(rec), now, issue_history(db, rec.department_id, rec.id), adj)
 
 
 def safe_calc(db: Session, rec: MonthRecord) -> tuple[MonthCalculation | None, str | None]:

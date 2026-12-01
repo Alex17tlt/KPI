@@ -1,0 +1,92 @@
+{% import "_macros.html" as m %}
+{# Shared founder "today" section. Expects: tv (today_view dict), dept, rec, month, user. #}
+<section class="card today-sec" id="today">
+  <div class="today-head">
+    <h3 class="h2">Сегодня <span class="muted">· {{ tv.date.strftime('%d.%m.%Y') }}</span></h3>
+    <span class="muted small">{{ tv.n_items }} {{ 'задача' if tv.n_items == 1 else 'задач' }} на сегодня</span>
+  </div>
+
+  {% if not tv.entries %}
+    <p class="muted">На сегодня задач нет.</p>
+  {% else %}
+  <ul class="today-list">
+    {% for it in tv.entries %}
+    <li class="today-item">
+      <div class="today-line">
+        {% if it.kind == 'task' %}
+          <b>{{ it.title }}</b>
+          <span class="muted small">блок {{ it.block }} · срок {{ it.time }}</span>
+        {% else %}
+          <b>{{ it.title }}</b>
+          <span class="muted small">задача фаундера · срок {{ it.time }}</span>
+        {% endif %}
+        {% if it.status == 'awaiting' %}
+          <span class="tag st-awaiting">Сдано — на проверке</span>
+        {% elif it.status == 'done' %}
+          <span class="tag st-done">Принято</span>
+        {% elif it.status == 'violation' %}
+          <span class="tag st-violation">Нарушение</span>
+        {% elif it.status == 'overdue' %}
+          <span class="tag st-overdue">Просрочено</span>
+        {% else %}
+          <span class="tag st-pending">В работе</span>
+        {% endif %}
+      </div>
+      {% if it.status == 'awaiting' %}
+        <div class="muted small">Сдано {{ it.sub.at|msk if it.kind == 'task' else it.sub.submitted_at|msk }}{% if it.emp_comment %} · «{{ it.emp_comment }}»{% endif %}</div>
+        {% if user.is_founder and not closed %}
+        <form method="post" action="{{ '/d/' ~ dept.slug ~ '/' ~ month ~ '/review' if it.kind == 'task' else '/d/' ~ dept.slug ~ '/custom-tasks/' ~ it.id ~ '/review' }}" class="row today-review">
+          {% if it.kind == 'task' %}<input type="hidden" name="task_id" value="{{ it.id }}">
+          <input type="hidden" name="revision" value="{{ rec.revision }}">{% endif %}
+          <input type="hidden" name="decision" value="accept">
+          <input name="comment" class="grow" maxlength="2000" placeholder="Комментарий (необязательно)">
+          <button class="primary">Принять</button>
+        </form>
+        <form method="post" action="{{ '/d/' ~ dept.slug ~ '/' ~ month ~ '/review' if it.kind == 'task' else '/d/' ~ dept.slug ~ '/custom-tasks/' ~ it.id ~ '/review' }}" class="row today-review">
+          {% if it.kind == 'task' %}<input type="hidden" name="task_id" value="{{ it.id }}">
+          <input type="hidden" name="revision" value="{{ rec.revision }}">{% endif %}
+          <input type="hidden" name="decision" value="decline">
+          <input name="comment" class="grow" maxlength="2000" placeholder="Комментарий (необязательно)">
+          <button class="danger">Отклонить — задача снова в работе</button>
+        </form>
+        {% endif %}
+      {% elif it.returned %}
+        <div class="muted small">{{ 'Возвращена фаундером' }}{% if it.review_comment %}: «{{ it.review_comment }}»{% endif %}</div>
+      {% endif %}
+    </li>
+    {% endfor %}
+  </ul>
+  {% endif %}
+
+  {% if tv.awaiting %}
+  <details class="today-awaiting" open>
+    <summary class="h3">Ожидают проверки (не сегодня) <span class="muted">({{ tv.n_awaiting }})</span></summary>
+    <ul class="today-list">
+      {% for it in tv.awaiting %}
+      <li class="today-item">
+        <div class="today-line">
+          <b>{{ it.title }}</b>
+          <span class="tag st-awaiting">Сдано — на проверке</span>
+        </div>
+        {% if user.is_founder and not closed %}
+        <form method="post" action="{{ '/d/' ~ dept.slug ~ '/' ~ month ~ '/review' if it.kind == 'task' else '/d/' ~ dept.slug ~ '/custom-tasks/' ~ it.id ~ '/review' }}" class="row today-review">
+          {% if it.kind == 'task' %}<input type="hidden" name="task_id" value="{{ it.id }}">
+          <input type="hidden" name="revision" value="{{ rec.revision }}">{% endif %}
+          <input type="hidden" name="decision" value="accept">
+          <input name="comment" class="grow" maxlength="2000" placeholder="Комментарий (необязательно)">
+          <button class="primary">Принять</button>
+        </form>
+        <form method="post" action="{{ '/d/' ~ dept.slug ~ '/' ~ month ~ '/review' if it.kind == 'task' else '/d/' ~ dept.slug ~ '/custom-tasks/' ~ it.id ~ '/review' }}" class="row today-review">
+          {% if it.kind == 'task' %}<input type="hidden" name="task_id" value="{{ it.id }}">
+          <input type="hidden" name="revision" value="{{ rec.revision }}">{% endif %}
+          <input type="hidden" name="decision" value="decline">
+          <input name="comment" class="grow" maxlength="2000" placeholder="Комментарий (необязательно)">
+          <button class="danger">Отклонить</button>
+        </form>
+        {% endif %}
+      </li>
+      {% endfor %}
+    </ul>
+  </details>
+  {% endif %}
+</section>

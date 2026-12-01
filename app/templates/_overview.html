@@ -98,6 +98,26 @@
     </figcaption>
   </figure>
 
+  {% if today %}
+    {% set tv = today %}
+    {% include "_today_tasks.html" %}
+  {% endif %}
+
+  {% if calc.task_adjustments %}
+  <div class="adj-list">
+    <h3 class="h3">Задачи фаундера, влияющие на KPI</h3>
+    <ul class="muted small">
+      {% for a in calc.task_adjustments %}
+      <li>«{{ a.title }}» —
+        {% if a.status == 'done' and a.plus %}+{{ a.plus|num }} {{ ov.currency }} (выполнена)
+        {% elif a.status == 'missed' and a.minus %}−{{ a.minus|num }} {{ ov.currency }} (не выполнена)
+        {% else %}срок не прошёл, KPI пока не меняется{% endif %}
+      </li>
+      {% endfor %}
+    </ul>
+  </div>
+  {% endif %}
+
   <section class="deadline-overview" aria-labelledby="deadline-title">
     <div class="deadline-heading">
       <h3 id="deadline-title">Сроки задач по дням месяца</h3>

@@ -9,20 +9,11 @@
   <div class="row">
     {{ m.month_picker("/w/" ~ dept.slug, month, months) }}
     <a class="btn" href="/chat?dept={{ dept.slug }}">Спросить ассистента</a>
-    {% if user.is_founder %}
-      <a class="btn" href="/d/{{ dept.slug }}?month={{ month }}">Обзор фаундера</a>
-    {% endif %}
   </div>
 </div>
 
-{% if is_founder_view %}
-<div class="flash info banner-readonly">
-  🔒 <b>Режим просмотра для руководства.</b> Отправка задач и разборов замечаний доступна только сотруднику отдела.
-</div>
-{% endif %}
-
 {% if not rec %}
-<div class="card"><p class="muted">Месяц {{ month }} ещё не открыт{% if user.is_founder %}. <a href="/d/{{ dept.slug }}?month={{ month }}">Открыть месяц</a>{% else %} фаундером.{% endif %}</p></div>
+<div class="card"><p class="muted">Месяц {{ month }} ещё не открыт фаундером.</p></div>
 {% else %}
 
 {% if closed %}<div class="flash warn">Месяц закрыт — сдача и правки недоступны.</div>{% endif %}
@@ -31,8 +22,40 @@
 {% if calc %}
 <section class="card">
   {{ m.summary(calc, rules) }}
+  {% if calc.task_adjustments %}
+  <ul class="muted small adj-list">
+    {% for a in calc.task_adjustments %}
+    <li>«{{ a.title }}» —
+      {% if a.status == 'done' and a.plus %}+{{ a.plus|num }} {{ rules.currency }} (выполнена)
+      {% elif a.status == 'missed' and a.minus %}−{{ a.minus|num }} {{ rules.currency }} (не выполнена)
+      {% else %}срок не прошёл, KPI пока не меняется{% endif %}
+    </li>
+    {% endfor %}
+  </ul>
+  {% endif %}
   <details><summary>По блокам</summary>{{ m.blocks_table(calc) }}</details>
 </section>
+
+{% if awaiting_tasks %}
+<h2 class="section" id="review">На проверке у фаундера <span class="muted">({{ awaiting_tasks|length }})</span></h2>
+<div class="tasks">
+  {% for it in awaiting_tasks %}{% set r = it.r %}{% set s = it.sub %}
+  <div class="task card">
+    <div class="task-head">
+      <b>{{ r.task.title }}</b>
+      <span class="tag st-awaiting">Сдано — на проверке</span>
+    </div>
+    <div class="muted small">Блок {{ r.task.block }} · срок {{ r.task.deadline|msk }} · сдано {{ s.at|msk }}</div>
+    {% if s.comment %}<p class="detail">{{ s.comment }}</p>{% endif %}
+    {% set ns = namespace(failed=false) %}
+    {% for c in r.task.checks %}{% if s.checks_json.get(c.key) is not sameas true %}
+      <div class="bad">✕ {{ c.label }}</div>{% set ns.failed = true %}
+    {% endif %}{% endfor %}
+    {% if not ns.failed %}<span class="good">Все проверки пройдены</span>{% endif %}
+  </div>
+  {% endfor %}
+</div>
+{% endif %}
 
 <h2 class="section">Сейчас <span class="muted">({{ now_tasks|length }})</span></h2>
 <div class="tasks">
@@ -54,6 +77,72 @@
     {% endfor %}
   </div>
 </details>
+
+<h2 class="section" id="custom">Задачи от фаундера <span class="muted">({{ custom_tasks|length }})</span></h2>
+<div class="tasks">
+  {% for t in custom_tasks %}
+  <div class="task card {{ 'late' if t.status in ('todo', 'declined') and t.due_date < rec.start_date }}">
+    <div class="task-head">
+      <b>{{ t.title }}</b>
+      {% if t.status == 'submitted' %}<span class="tag st-awaiting">Сдано — на проверке</span>
+      {% elif t.status == 'declined' %}<span class="tag st-overdue">Возвращена</span>
+      {% else %}<span class="tag st-pending">К выполнению</span>{% endif %}
+    </div>
+    <div class="muted small">Дедлайн: {{ t.due_date }} {{ t.due_time }}{% if t.kpi_impact %} · влияет на KPI: +{{ t.bonus_amount|num }} если выполнена{% if t.penalty_amount %}, −{{ t.penalty_amount|num }} если нет{% endif %}{% endif %}</div>
+    {% if t.detail %}<p class="detail">{{ t.detail }}</p>{% endif %}
+    {% if t.status == 'declined' and t.review_comment %}
+    <div class="flash warn">Фаундер: «{{ t.review_comment }}» — сдайте задачу снова.</div>
+    {% endif %}
+    {% if t.status in ('todo', 'declined') and can_submit and not closed %}
+    <form method="post" action="/w/{{ dept.slug }}/custom/{{ t.id }}/submit">
+      <textarea name="comment" rows="2" maxlength="4000" placeholder="Комментарий (необязательно)"></textarea>
+      <div style="margin-top: 8px;"><button class="primary" type="submit">Сдано</button></div>
+    </form>
+    {% endif %}
+  </div>
+  {% else %}<p class="muted">Задач от фаундера нет.</p>{% endfor %}
+</div>
+
+<h2 class="section" id="strategic">Стратегические задачи <span class="muted">({{ strategic_tasks|length }})</span></h2>
+{% set stg_labels = {'todo': 'Не начата', 'in_progress': 'В работе', 'done': 'Выполнена'} %}
+{% for t in strategic_tasks %}
+<div class="card task strategic-item">
+  <div class="task-head">
+    <b>{{ t.title }}</b>
+    {% if t.status == 'done' %}<span class="tag st-done">Выполнена</span>
+    {% elif t.status == 'in_progress' %}<span class="tag st-awaiting">В работе</span>
+    {% else %}<span class="tag st-pending">Не начата</span>{% endif %}
+  </div>
+  <div class="muted small">{% if t.deadline %}Дедлайн: {{ t.deadline }}{% if t.kpi_impact %} · {% endif %}{% endif %}{% if t.kpi_impact %}влияет на KPI: +{{ t.bonus_amount|num }} если выполнена{% if t.penalty_amount %}, −{{ t.penalty_amount|num }} если нет{% endif %}{% endif %}</div>
+  {% if t.detail %}<p class="detail">{{ t.detail }}</p>{% endif %}
+  <div class="row actions">
+    {% if can_submit and t.status != 'in_progress' and t.status != 'done' %}
+    <form method="post" action="/w/{{ dept.slug }}/strategic/{{ t.id }}/status">
+      <input type="hidden" name="status" value="in_progress"><button>В работу</button>
+    </form>
+    {% endif %}
+    {% if can_submit and t.status != 'done' %}
+    <form method="post" action="/w/{{ dept.slug }}/strategic/{{ t.id }}/status">
+      <input type="hidden" name="status" value="done"><button class="primary">Выполнена</button>
+    </form>
+    {% endif %}
+  </div>
+  <div class="comments">
+    {% for c in t.comments %}
+    <div class="comment">
+      <span class="muted small">{{ c.author_name }} · {{ c.at|msk }}</span>
+      <div class="pre">{{ c.body }}</div>
+    </div>
+    {% else %}<p class="muted small">Комментариев нет.</p>{% endfor %}
+    {% if can_submit %}
+    <form method="post" action="/w/{{ dept.slug }}/strategic/{{ t.id }}/comment" class="row">
+      <input name="body" class="grow" maxlength="4000" placeholder="Комментарий о прогрессе" required>
+      <button>Отправить</button>
+    </form>
+    {% endif %}
+  </div>
+</div>
+{% else %}<p class="muted">Стратегических задач нет.</p>{% endfor %}
 
 <h2 class="section" id="issues">Замечания <span class="muted">({{ issues|length }})</span></h2>
 {% for it in issues %}{% set i = it.r %}{% set p = it.pen %}
@@ -78,8 +167,6 @@
     <textarea name="analysis" rows="3" maxlength="8000" required placeholder="Причина ошибки и что сделано, чтобы она не повторилась"></textarea>
     <div><button class="primary">{{ 'Дополнить разбор' if i.analysis else 'Отправить разбор' }}</button></div>
   </form>
-  {% elif is_founder_view and not i.analysis %}
-    <p class="muted small"><i>Разбор ожидает заполнения сотрудником.</i></p>
   {% endif %}
 </div>
 {% else %}<p class="muted">Замечаний нет.</p>{% endfor %}
@@ -89,7 +176,7 @@
   <summary>Показать</summary>
   <div class="scroll">
   <table>
-    <thead><tr><th>Срок</th><th>Задача</th><th>Статус</th><th>Сдано</th><th>Проверки</th></tr></thead>
+    <thead><tr><th>Срок</th><th>Задача</th><th>Статус</th><th>Сдано</th><th>Проверки и комментарий</th></tr></thead>
     <tbody>
     {% for r in done %}
     <tr>
@@ -103,9 +190,12 @@
         {% endif %}{% endfor %}
         {% if not ns.failed %}<span class="good">Все проверки пройдены</span>{% endif %}
         {% if r.submission.comment %}<div class="muted">{{ r.submission.comment }}</div>{% endif %}
+        {% if rv and rv.accepted_rows.get(r.task.id) %}
+        <div class="small">Принял {{ rv.accepted_rows[r.task.id].by_name }}{% if rv.accepted_rows[r.task.id].comment %}: «{{ rv.accepted_rows[r.task.id].comment }}»{% endif %}</div>
+        {% endif %}
       </td>
     </tr>
-    {% else %}<tr><td colspan="5" class="muted">Пока ничего не сдано.</td></tr>{% endfor %}
+    {% else %}<tr><td colspan="5" class="muted">Пока ничего не принято.</td></tr>{% endfor %}
     </tbody>
   </table>
   </div>

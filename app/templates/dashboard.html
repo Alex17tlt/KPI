@@ -53,7 +53,7 @@
               <div class="bar-slot">
                 <div class="bar {{ m.score_class(t.score) }}{{ '' if t.final else ' open' }}" style="height: {{ [t.score, 6]|max }}%"></div>
               </div>
-              <span class="bar-month">{{ t.month[5:] }}</span>
+              <span class="bar-month">{{ t.month|month_name }}</span>
             </div>
             {% endif %}{% endfor %}
           </div>
@@ -61,6 +61,13 @@
 
       </div>
     </div>
+
+    {% if c.today %}
+      {% set tv = c.today %}
+      {% set dept = row.dept %}
+      {% set rec = c.rec %}
+      {% include "_today_tasks.html" %}
+    {% endif %}
 
     {% for b in c.blocks %}
       {{ m.block_card(b, "/d/" ~ slug ~ "?month=" ~ c.month ~ "&block=" ~ b.id ~ "#tasks", c.rules.currency, true) }}

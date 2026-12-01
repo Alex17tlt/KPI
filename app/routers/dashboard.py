@@ -3,10 +3,12 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from app.db import get_db
+from app.engine import local_date, utcnow
 from app.models import MonthRecord, User
 from app.permissions import can_view_overview, ensure
 from app.security import current_user
 from app.services.actions import ensure_current_month
+from app.services.daily import today_view
 from app.services.departments import list_departments
 from app.services.months import current_month, rules_of, safe_calc
 from app.services.visuals import attention, block_views, is_final, money_split, score
@@ -21,6 +23,7 @@ def dashboard(request: Request, user: User = Depends(current_user), db: Session 
     ensure(can_view_overview(user))
     month = current_month()
     rows = []
+    today = local_date(utcnow(), "Europe/Moscow")
     for dept in list_departments(db):
         if user.is_founder:
             ensure_current_month(db, dept, month)
@@ -37,6 +40,8 @@ def dashboard(request: Request, user: User = Depends(current_user), db: Session 
         if current and current.get("calc"):
             current["blocks"] = block_views(current["rules"], current["calc"])
             current["money"] = money_split(current["calc"])
+            current["today"] = today_view(db, dept, current["rec"], current["calc"],
+                                          current["rules"], today)
         unclosed = [r.month for r in recs if r.month < month and not r.closure_json]
         att = attention(current.get("calc") if current else None, current.get("rules") if current else None, unclosed)
         rows.append({"dept": dept, "trend": trend, "current": current, "attention": att})

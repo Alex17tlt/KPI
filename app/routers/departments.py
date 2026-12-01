@@ -9,11 +9,16 @@ from sqlalchemy.orm import Session
 from app.db import get_db
 from app.engine import local_date, utcnow
 from app.engine.calendar import last_date
-from app.models import AuditLog, Department, IssueRecord, MonthRecord, User
+from app.models import AuditLog, CustomTask, Department, IssueRecord, MonthRecord, StrategicTask, User
 from app.permissions import can_view_overview, ensure, get_department, month_param
 from app.security import current_user, require_founder
 from app.services.actions import (add_issue, build_preview, close_month, confirm_rules, ensure_current_month,
-                                  open_month, reopen_month, save_rule_edits, set_metrics, set_repeat, void_issue)
+                                  open_month, reopen_month, review_task, save_rule_edits, set_metrics,
+                                  set_repeat, void_issue)
+from app.services.assignments import (add_strategic_comment, create_custom_task, create_strategic_task,
+                                      delete_custom_task, delete_strategic_task, review_custom_task,
+                                      set_strategic_status, update_custom_task, update_strategic_task)
+from app.services.daily import today_view
 from app.services.departments import department_rules
 from app.services.months import current_month, find_month, month_list, rules_of, safe_calc
 from app.services.rules_edit import diff_rules, format_errors, parse_edits
@@ -42,7 +47,9 @@ def department_month(request: Request, slug: str, month: str | None = None, stat
     rules = rules_of(rec)
     calc, error = safe_calc(db, rec)
     ctx.update(rules=rules, calc=calc, error=error, closed=bool(rec.closure_json), issues=[], tasks=[],
-               counts={}, overview=None, attention=[], analysis_pending=False)
+               counts={}, overview=None, attention=[], analysis_pending=False, today=None)
+    if calc:
+        ctx["today"] = today_view(db, dept, rec, calc, rules, today)
     if calc:
         pen = {p.issue_id: p for p in calc.penalty_rows}
         ctx["issues"] = [{"r": i, "pen": pen.get(i.id)}
@@ -63,6 +70,10 @@ def department_month(request: Request, slug: str, month: str | None = None, stat
                                                       .where(IssueRecord.department_id == dept.id)) if c})
     ctx["audit"] = list(db.scalars(select(AuditLog).where(AuditLog.department_id == dept.id, AuditLog.month == month)
                                    .order_by(AuditLog.at.desc()).limit(50)))
+    ctx["custom_tasks"] = list(db.scalars(select(CustomTask).where(CustomTask.department_id == dept.id)
+                                          .order_by(CustomTask.due_date, CustomTask.due_time)))
+    ctx["strategic_tasks"] = list(db.scalars(select(StrategicTask).where(StrategicTask.department_id == dept.id)
+                                             .order_by(StrategicTask.created_at)))
     return render(request, "dept_month.html", **ctx)
 
 
@@ -75,6 +86,9 @@ def create_month(request: Request, slug: str, month: str = Form(...), start_date
 
 
 ACTIONS = {
+    "review": (lambda db, rec, u, f: review_task(db, rec, u, f.get("task_id", ""), f.get("decision", ""),
+                                                f.get("comment", ""), form_int(f)),
+               "Решение по задаче сохранено.", "today"),
     "issue": (lambda db, rec, u, f: add_issue(db, rec, u, f, form_int(f)), "Замечание добавлено.", "issues"),
     "void": (lambda db, rec, u, f: void_issue(db, rec, u, f.get("issue_id", ""), f.get("reason", ""), form_int(f)),
              "Замечание отменено.", "issues"),
@@ -102,6 +116,90 @@ def month_action(request: Request, slug: str, month: str, action: str, form: dic
     fn, ok, anchor = ACTIONS[action]
     run_action(request, db, lambda: fn(db, rec, user, form), ok)
     return RedirectResponse(f"/d/{slug}?month={month}#{anchor}", status_code=303)
+
+
+# ── founder-assigned tasks (custom one-off + strategic) ────────────────────────
+def _redirect(slug: str, anchor: str, month: str | None = None):
+    q = f"?month={month}" if month else ""
+    return RedirectResponse(f"/d/{slug}{q}#{anchor}", status_code=303)
+
+
+@router.post("/d/{slug}/custom-tasks")
+def custom_create(request: Request, slug: str, form: dict = Depends(form_dict),
+                  user: User = Depends(require_founder), db: Session = Depends(get_db)):
+    dept = get_department(db, slug)
+    run_action(request, db, lambda: create_custom_task(db, dept, user, form), "Задача создана.")
+    return _redirect(slug, "custom")
+
+
+@router.post("/d/{slug}/custom-tasks/{task_id}/edit")
+def custom_edit(request: Request, slug: str, task_id: str, form: dict = Depends(form_dict),
+                user: User = Depends(require_founder), db: Session = Depends(get_db)):
+    dept = get_department(db, slug)
+    run_action(request, db, lambda: update_custom_task(db, dept, user, task_id, form), "Задача изменена.")
+    return _redirect(slug, "custom")
+
+
+@router.post("/d/{slug}/custom-tasks/{task_id}/delete")
+def custom_delete(request: Request, slug: str, task_id: str,
+                  user: User = Depends(require_founder), db: Session = Depends(get_db)):
+    dept = get_department(db, slug)
+    run_action(request, db, lambda: delete_custom_task(db, dept, user, task_id), "Задача удалена.")
+    return _redirect(slug, "custom")
+
+
+@router.post("/d/{slug}/custom-tasks/{task_id}/review")
+def custom_review(request: Request, slug: str, task_id: str, form: dict = Depends(form_dict),
+                  user: User = Depends(require_founder), db: Session = Depends(get_db)):
+    dept = get_department(db, slug)
+    run_action(request, db, lambda: review_custom_task(db, dept, user, task_id,
+                                                       form.get("decision", ""), form.get("comment", "")),
+               "Решение по задаче сохранено.")
+    return _redirect(slug, "custom")
+
+
+@router.post("/d/{slug}/strategic")
+def strategic_create(request: Request, slug: str, form: dict = Depends(form_dict),
+                     user: User = Depends(require_founder), db: Session = Depends(get_db)):
+    dept = get_department(db, slug)
+    run_action(request, db, lambda: create_strategic_task(db, dept, user, form), "Стратегическая задача создана.")
+    return _redirect(slug, "strategic")
+
+
+@router.post("/d/{slug}/strategic/{task_id}/edit")
+def strategic_edit(request: Request, slug: str, task_id: str, form: dict = Depends(form_dict),
+                   user: User = Depends(require_founder), db: Session = Depends(get_db)):
+    dept = get_department(db, slug)
+    run_action(request, db, lambda: update_strategic_task(db, dept, user, task_id, form),
+               "Стратегическая задача изменена.")
+    return _redirect(slug, "strategic")
+
+
+@router.post("/d/{slug}/strategic/{task_id}/delete")
+def strategic_delete(request: Request, slug: str, task_id: str,
+                     user: User = Depends(require_founder), db: Session = Depends(get_db)):
+    dept = get_department(db, slug)
+    run_action(request, db, lambda: delete_strategic_task(db, dept, user, task_id),
+               "Стратегическая задача удалена.")
+    return _redirect(slug, "strategic")
+
+
+@router.post("/d/{slug}/strategic/{task_id}/status")
+def strategic_status_route(request: Request, slug: str, task_id: str, form: dict = Depends(form_dict),
+                           user: User = Depends(require_founder), db: Session = Depends(get_db)):
+    dept = get_department(db, slug)
+    run_action(request, db, lambda: set_strategic_status(db, dept, user, task_id, form.get("status", "")),
+               "Статус обновлён.")
+    return _redirect(slug, "strategic")
+
+
+@router.post("/d/{slug}/strategic/{task_id}/comment")
+def strategic_comment_route(request: Request, slug: str, task_id: str, form: dict = Depends(form_dict),
+                            user: User = Depends(require_founder), db: Session = Depends(get_db)):
+    dept = get_department(db, slug)
+    run_action(request, db, lambda: add_strategic_comment(db, dept, user, task_id, form.get("body", "")),
+               "Комментарий добавлен.")
+    return _redirect(slug, "strategic")
 
 
 # ── weights & rules editor ────────────────────────────────────────────────────

@@ -119,6 +119,16 @@ class TaskResult:
 
 
 @dataclass
+class TaskAdjustment:
+    """Money impact of a founder-assigned task (custom or strategic) with KPI impact enabled."""
+    title: str
+    kind: str          # custom | strategic
+    plus: float = 0.0  # added to bonus if done
+    minus: float = 0.0  # subtracted from bonus if not done after the deadline
+    status: str = ""    # done | missed | pending
+
+
+@dataclass
 class MonthCalculation:
     blocks: list[BlockResult]
     penalties_raw: float
@@ -142,6 +152,7 @@ class MonthCalculation:
     zeroed_blocks: dict[int, str]
     penalty_rows: list[PenaltyRow]
     task_results: list[TaskResult]
+    task_adjustments: list[TaskAdjustment]
     warnings: list[str]
     evaluated_at: datetime
 
@@ -258,7 +269,8 @@ def _metric_coef(tiers: list[MetricTier], else_coef: float, value: float | None,
     return else_coef
 
 
-def calculate_month(state: MonthState, now=None, history: list[Issue] | tuple = ()) -> MonthCalculation:
+def calculate_month(state: MonthState, now=None, history: list[Issue] | tuple = (),
+                    adjustments: list[TaskAdjustment] | tuple = ()) -> MonthCalculation:
     rules, pen, tzname = state.rules, state.rules.penalties, state.rules.timezone
     now = parse_ts(now) if now is not None else utcnow()
     tasks = generate_tasks(state.month, rules, state.start_date)
@@ -381,24 +393,29 @@ def calculate_month(state: MonthState, now=None, history: list[Issue] | tuple = 
         rows.append(PenaltyRow(i.id, base, mult, late, fee, base * mult + fee, exempt, reason, due, repeat_suggested))
 
     cap = rules.bonus_cap
-    gross = min(cap, sum(b.earned for b in blocks))
-    potential_gross = min(cap, sum(b.potential for b in blocks))
-    raw = sum(r.total for r in rows)
+    plus_earned = sum(a.plus for a in adjustments if a.status == "done")
+    plus_potential = sum(a.plus for a in adjustments if a.status in ("done", "pending"))
+    minus_earned = sum(a.minus for a in adjustments if a.status == "missed")
+    gross = min(cap, sum(b.earned for b in blocks) + plus_earned)
+    potential_gross = min(cap, sum(b.potential for b in blocks) + plus_potential)
+    raw = sum(r.total for r in rows) + minus_earned
     applied, p_applied = min(gross, raw), min(potential_gross, raw)
     bonus, p_bonus = max(0.0, gross - applied), max(0.0, potential_gross - p_applied)
     max_bonus = min(cap, sum(b.amount for b in active))
     provisional = (state.closure is None or not period_ended or bool(missing) or rules.draft
-                   or not tasks or any(b.pending > 0 for b in blocks))
+                   or not tasks or any(b.pending > 0 for b in blocks)
+                   or any(a.status == "pending" for a in adjustments))
 
     return MonthCalculation(
         blocks=blocks, penalties_raw=raw, penalties_applied=applied, potential_penalties_applied=p_applied,
         bonus=bonus, potential_bonus=p_bonus, total=rules.fixed + bonus, potential_total=rules.fixed + p_bonus,
         gross=gross, potential_gross=potential_gross, max_bonus=max_bonus,
-        score_pct=round(bonus / max_bonus * 100, 1) if max_bonus else 0.0,
-        potential_score_pct=round(p_bonus / max_bonus * 100, 1) if max_bonus else 0.0,
+        score_pct=min(100.0, round(bonus / max_bonus * 100, 1)) if max_bonus else 0.0,
+        potential_score_pct=min(100.0, round(p_bonus / max_bonus * 100, 1)) if max_bonus else 0.0,
         missing_metrics=missing,
         overdue_count=sum(1 for r in results if r.status == "overdue"),
         completed_count=sum(1 for r in results if r.status in ("done", "violation")),
         total_tasks=len(tasks), provisional=provisional, period_ended=period_ended, zeroed_blocks=zeroed,
-        penalty_rows=rows, task_results=results, warnings=warnings, evaluated_at=effective,
+        penalty_rows=rows, task_results=results, task_adjustments=list(adjustments),
+        warnings=warnings, evaluated_at=effective,
     )

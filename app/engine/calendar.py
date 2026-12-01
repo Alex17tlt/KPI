@@ -12,6 +12,8 @@ TIME_RE = re.compile(r"^(?:[01]\d|2[0-3]):[0-5]\d$")
 
 MONTHS_GEN = ["января", "февраля", "марта", "апреля", "мая", "июня",
               "июля", "августа", "сентября", "октября", "ноября", "декабря"]
+MONTHS_NOM = ["Январь", "Февраль", "Март", "Апрель", "Май", "Июнь",
+              "Июль", "Август", "Сентябрь", "Октябрь", "Ноябрь", "Декабрь"]
 
 
 @lru_cache(maxsize=16)
@@ -34,6 +36,13 @@ def check_month(month: str) -> str:
     if not isinstance(month, str) or not MONTH_RE.match(month):
         raise ValueError("Месяц должен быть в формате ГГГГ-ММ")
     return month
+
+
+def month_name(month: str) -> str:
+    """'2026-12' -> 'Декабрь'. Anything else is returned unchanged."""
+    if not isinstance(month, str) or not MONTH_RE.match(month):
+        return "" if month is None else str(month)
+    return MONTHS_NOM[int(month[5:]) - 1]
 
 
 def shift_month(month: str, delta: int) -> str:

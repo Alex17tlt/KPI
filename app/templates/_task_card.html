@@ -7,6 +7,12 @@
   <div class="muted small">Блок {{ r.task.block }} · срок {{ r.task.deadline|msk }}</div>
   {% if r.task.detail %}<p class="detail">{{ r.task.detail }}</p>{% endif %}
 
+  {% if rv and rv.declined.get(r.task.id) %}
+  <div class="flash warn">
+    Фаундер вернул задачу{% if rv.declined[r.task.id].comment %}: «{{ rv.declined[r.task.id].comment }}»{% endif %} — сдайте её снова.
+  </div>
+  {% endif %}
+
   {% if can_submit and not closed %}
   <form method="post" action="/w/{{ dept.slug }}/{{ rec.month }}/submit">
     <input type="hidden" name="task_id" value="{{ r.task.id }}">
@@ -32,9 +38,6 @@
       <span class="muted small">Ожидает сдачи</span>
     </div>
     {% endfor %}
-    {% if is_founder_view %}
-    <div class="founder-note muted small">Режим просмотра (фаундер)</div>
-    {% endif %}
   </div>
   {% endif %}
 </div>

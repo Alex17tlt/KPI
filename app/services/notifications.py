@@ -112,9 +112,49 @@ def _dispatch(db, action, actor, department_id, month, reason, d):
         checks = d.get("checks") or {}
         problems = (["сдано после срока"] if d.get("late") else []) + \
                    (["есть ответ «Нет»"] if not all(checks.values()) else [])
-        if problems:
-            fnd("violation", f"{dept.name}: нарушение — {d.get('title', '')}",
-                _join("; ".join(problems), f"Комментарий: {d['comment']}" if d.get("comment") else ""),
-                over + "#tasks")
+        body = _join(_bullets(problems), f"Комментарий: {d['comment']}" if d.get("comment") else "")
+        fnd("submit", f"{dept.name}: сдана задача — требуется приёмка — {d.get('title', '')}",
+            body or "Примите или отклоните задачу.", over + "#today")
+    elif action == "review_accept":
+        emp("review", f"Задача принята: {d.get('title', '')}",
+            _join(f"Комментарий: {d['comment']}" if d.get("comment") else "Проверок по задаче нет."))
+    elif action == "review_decline":
+        emp("review", f"Задача возвращена: {d.get('title', '')}",
+            _join(f"Комментарий: {d['comment']}" if d.get("comment") else "Сдайте задачу снова.",
+                  "Задача снова в работе."))
     elif action == "analysis":
         fnd("analysis", f"{dept.name}: сдан разбор замечания", "", over + "#issues")
+    elif action == "custom_task_add":
+        emp("task", f"Новая задача от фаундера: {d.get('title', '')}",
+            _join(f"Срок: {d.get('due', '')}", "Сдайте её до срока."), work + "#custom")
+    elif action == "custom_task_edit":
+        emp("task", f"Задача изменена: {d.get('title', '')}",
+            _join(f"Срок: {d.get('due', '')}" if d.get("due") else ""), work + "#custom")
+    elif action == "custom_task_submit":
+        fnd("submit", f"{dept.name}: сдана задача фаундера — требуется приёмка — {d.get('title', '')}",
+            _join(f"Комментарий: {d['comment']}" if d.get("comment") else "Примите или отклоните задачу.",
+                  f"Срок: {d.get('due', '')}"), over + "#custom")
+    elif action == "custom_task_accept":
+        emp("review", f"Задача фаундера принята: {d.get('title', '')}",
+            _join(f"Комментарий: {d['comment']}" if d.get("comment") else ""), work + "#custom")
+    elif action == "custom_task_decline":
+        emp("review", f"Задача фаундера возвращена: {d.get('title', '')}",
+            _join(f"Комментарий: {d['comment']}" if d.get("comment") else "Сдайте задачу снова.",
+                  "Задача снова в работе."), work + "#custom")
+    elif action == "custom_task_delete":
+        emp("task", f"Задача фаундера удалена: {d.get('title', '')}", "", work + "#custom")
+    elif action == "strategic_add":
+        emp("strategic", f"Новая стратегическая задача: {d.get('title', '')}",
+            _join(f"Дедлайн: {d['deadline']}" if d.get("deadline") else ""), work + "#strategic")
+    elif action == "strategic_edit":
+        emp("strategic", f"Стратегическая задача изменена: {d.get('title', '')}",
+            _join(f"Дедлайн: {d['deadline']}" if d.get("deadline") else ""), work + "#strategic")
+    elif action == "strategic_delete":
+        emp("strategic", f"Стратегическая задача удалена: {d.get('title', '')}", "", work + "#strategic")
+    elif action == "strategic_status":
+        fnd("strategic", f"Стратегическая задача: {d.get('title', '')} — {d.get('after', '')}",
+            _join(f"Было: {d['before']}" if d.get("before") else ""), over + "#strategic")
+    elif action == "strategic_comment":
+        other = _founders(db) if actor and not actor.is_founder else _employees(db, department_id)
+        push(db, other, "strategic", f"Комментарий к «{d.get('title', '')}»",
+             "Новый комментарий по стратегической задаче.", work + "#strategic", department_id, ex)
