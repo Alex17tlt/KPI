@@ -34,24 +34,28 @@
       </div>
       {% if it.status == 'awaiting' %}
         <div class="muted small">Сдано {{ it.sub.at|msk if it.kind == 'task' else it.sub.submitted_at|msk }}{% if it.emp_comment %} · «{{ it.emp_comment }}»{% endif %}</div>
+        {% if it.kind == 'task' and it.checks %}
+        <ul class="check-answers">
+          {% for c in it.checks %}
+            {% if it.sub.checks_json.get(c.key) is sameas true %}
+              <li class="good">Да — {{ c.label }}</li>
+            {% else %}
+              <li class="bad">Нет — {{ c.label }}</li>
+            {% endif %}
+          {% endfor %}
+        </ul>
+        {% endif %}
         {% if user.is_founder and not closed %}
         <form method="post" action="{{ '/d/' ~ dept.slug ~ '/' ~ month ~ '/review' if it.kind == 'task' else '/d/' ~ dept.slug ~ '/custom-tasks/' ~ it.id ~ '/review' }}" class="row today-review">
           {% if it.kind == 'task' %}<input type="hidden" name="task_id" value="{{ it.id }}">
           <input type="hidden" name="revision" value="{{ rec.revision }}">{% endif %}
-          <input type="hidden" name="decision" value="accept">
           <input name="comment" class="grow" maxlength="2000" placeholder="Комментарий (необязательно)">
-          <button class="primary">Принять</button>
-        </form>
-        <form method="post" action="{{ '/d/' ~ dept.slug ~ '/' ~ month ~ '/review' if it.kind == 'task' else '/d/' ~ dept.slug ~ '/custom-tasks/' ~ it.id ~ '/review' }}" class="row today-review">
-          {% if it.kind == 'task' %}<input type="hidden" name="task_id" value="{{ it.id }}">
-          <input type="hidden" name="revision" value="{{ rec.revision }}">{% endif %}
-          <input type="hidden" name="decision" value="decline">
-          <input name="comment" class="grow" maxlength="2000" placeholder="Комментарий (необязательно)">
-          <button class="danger">Отклонить — задача снова в работе</button>
+          <button name="decision" value="accept" class="primary">Принять</button>
+          <button name="decision" value="decline" class="danger">Отклонить и вернуть в работу</button>
         </form>
         {% endif %}
       {% elif it.returned %}
-        <div class="muted small">{{ 'Возвращена фаундером' }}{% if it.review_comment %}: «{{ it.review_comment }}»{% endif %}</div>
+        <div class="muted small">Возвращена фаундером{% if it.review_comment %}: «{{ it.review_comment }}»{% endif %}</div>
       {% endif %}
     </li>
     {% endfor %}
@@ -68,20 +72,25 @@
           <b>{{ it.title }}</b>
           <span class="tag st-awaiting">Сдано — на проверке</span>
         </div>
+        <div class="muted small">Сдано {{ it.sub.at|msk if it.kind == 'task' else it.sub.submitted_at|msk }}{% if it.emp_comment %} · «{{ it.emp_comment }}»{% endif %}</div>
+        {% if it.kind == 'task' and it.checks %}
+        <ul class="check-answers">
+          {% for c in it.checks %}
+            {% if it.sub.checks_json.get(c.key) is sameas true %}
+              <li class="good">Да — {{ c.label }}</li>
+            {% else %}
+              <li class="bad">Нет — {{ c.label }}</li>
+            {% endif %}
+          {% endfor %}
+        </ul>
+        {% endif %}
         {% if user.is_founder and not closed %}
         <form method="post" action="{{ '/d/' ~ dept.slug ~ '/' ~ month ~ '/review' if it.kind == 'task' else '/d/' ~ dept.slug ~ '/custom-tasks/' ~ it.id ~ '/review' }}" class="row today-review">
           {% if it.kind == 'task' %}<input type="hidden" name="task_id" value="{{ it.id }}">
           <input type="hidden" name="revision" value="{{ rec.revision }}">{% endif %}
-          <input type="hidden" name="decision" value="accept">
           <input name="comment" class="grow" maxlength="2000" placeholder="Комментарий (необязательно)">
-          <button class="primary">Принять</button>
-        </form>
-        <form method="post" action="{{ '/d/' ~ dept.slug ~ '/' ~ month ~ '/review' if it.kind == 'task' else '/d/' ~ dept.slug ~ '/custom-tasks/' ~ it.id ~ '/review' }}" class="row today-review">
-          {% if it.kind == 'task' %}<input type="hidden" name="task_id" value="{{ it.id }}">
-          <input type="hidden" name="revision" value="{{ rec.revision }}">{% endif %}
-          <input type="hidden" name="decision" value="decline">
-          <input name="comment" class="grow" maxlength="2000" placeholder="Комментарий (необязательно)">
-          <button class="danger">Отклонить</button>
+          <button name="decision" value="accept" class="primary">Принять</button>
+          <button name="decision" value="decline" class="danger">Отклонить и вернуть в работу</button>
         </form>
         {% endif %}
       </li>

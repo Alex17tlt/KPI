@@ -245,7 +245,7 @@ details.card > summary + * { margin-top:12px; }
 }
 
 /* -- today section, review workflow, custom & strategic tasks -- */
-.st-awaiting { background:#fffbeb; color:var(--warn); }
+.st-awaiting { background:#fef3c7; color:#92400e; }
 
 .today-sec { margin: 14px 0; padding: 12px 16px; }
 .today-head { display:flex; justify-content:space-between; align-items:baseline; gap:8px; flex-wrap:wrap; }
@@ -253,7 +253,9 @@ details.card > summary + * { margin-top:12px; }
 .today-item { padding:8px 0; border-bottom:1px solid #eef1f6; }
 .today-item:last-child { border-bottom:none; }
 .today-line { display:flex; justify-content:space-between; align-items:baseline; gap:8px; flex-wrap:wrap; }
-.today-review { margin:6px 0; }
+.today-review { margin:6px 0; flex-wrap:wrap; }
+.check-answers { list-style:none; padding:4px 0 0; margin:0; font-size:13px; }
+.check-answers li { margin:1px 0; }
 .today-awaiting { margin-top:10px; }
 .adj-list { margin:6px 0 0; padding-left:18px; }
 .adj-list li { margin:2px 0; }

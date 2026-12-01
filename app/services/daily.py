@@ -43,10 +43,11 @@ def today_view(db: Session, dept: Department, rec: MonthRecord | None, calc, rul
             status = r.status
         else:
             continue
+        sub = sub_by_id.get(r.task.id)
         item = {"kind": "task", "id": r.task.id, "title": r.task.title, "time": r.task.time,
                 "block": r.task.block, "detail": r.task.detail or "", "status": status,
-                "sub": sub_by_id.get(r.task.id), "emp_comment": (sub_by_id.get(r.task.id).comment or "")
-                if sub_by_id.get(r.task.id) else "",
+                "checks": list(r.task.checks), "sub": sub,
+                "emp_comment": (sub.comment or "") if sub else "",
                 "returned": False, "review_comment": ""}
         (entries if r.task.date == today else awaiting).append(item)
 

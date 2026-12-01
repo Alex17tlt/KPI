@@ -43,15 +43,16 @@
   <div class="task card">
     <div class="task-head">
       <b>{{ r.task.title }}</b>
-      <span class="tag st-awaiting">Сдано — на проверке</span>
     </div>
     <div class="muted small">Блок {{ r.task.block }} · срок {{ r.task.deadline|msk }} · сдано {{ s.at|msk }}</div>
     {% if s.comment %}<p class="detail">{{ s.comment }}</p>{% endif %}
-    {% set ns = namespace(failed=false) %}
-    {% for c in r.task.checks %}{% if s.checks_json.get(c.key) is not sameas true %}
-      <div class="bad">✕ {{ c.label }}</div>{% set ns.failed = true %}
-    {% endif %}{% endfor %}
-    {% if not ns.failed %}<span class="good">Все проверки пройдены</span>{% endif %}
+    {% for c in r.task.checks %}
+      {% if s.checks_json.get(c.key) is sameas true %}
+        <div class="good">Да — {{ c.label }}</div>
+      {% else %}
+        <div class="bad">Нет — {{ c.label }}</div>
+      {% endif %}
+    {% endfor %}
   </div>
   {% endfor %}
 </div>
