@@ -4,8 +4,8 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>{% block title %}KPI{% endblock %} · Seven Group</title>
-  <link rel="stylesheet" href="/static/style.css?v=20261127-2">
-  <link rel="stylesheet" href="/static/theme.css?v=1">
+  <link rel="stylesheet" href="/static/style.css?v=20261201-1">
+  <link rel="stylesheet" href="/static/theme.css?v=20261201-1">
 </head>
 <body>
 {% if impersonating and user %}
@@ -16,18 +16,30 @@
 {% endif %}
 <header class="top">
   <div class="container bar">
-    <a class="brand" href="/">Seven Group · KPI</a>
+    <a class="brand" href="/">
+      <span class="brand-badge">KPI</span>
+      <span>Seven Group</span>
+    </a>
     {% if user %}
     <nav>
-      {% if user.is_founder or user.role == 'viewer' %}<a href="/dashboard">Дашборд</a><a href="/chat">Ассистент</a>{% endif %}
-      {% if user.is_founder or user.role == 'employee' %}<a href="/w">Рабочее место</a>{% endif %}
-      {% if user.is_admin %}<a href="/admin/users">Пользователи</a>{% endif %}
+      {% if user.is_founder or user.role == 'viewer' %}
+        <a href="/dashboard">Дашборд</a>
+      {% endif %}
+      {% if user.is_founder or user.role in ('viewer', 'employee') %}
+        <a href="/chat">AI Ассистент</a>
+      {% endif %}
+      {% if user.is_founder or user.role == 'employee' %}
+        <a href="/w">Рабочее место</a>
+      {% endif %}
+      {% if user.is_admin %}
+        <a href="/admin/users">Пользователи</a>
+      {% endif %}
     </nav>
     <div class="me">
-      <a href="/notifications">Уведомления{% if unread %} <span class="badge">{{ unread }}</span>{% endif %}</a>
-      <span>{{ user.display_name }} · {{ ROLE_LABELS[user.role] }}</span>
-      <a href="/account/password">Пароль</a>
-      <form method="post" action="/logout" class="inline"><button class="link">Выйти</button></form>
+      <a href="/notifications" class="me-notif">Уведомления{% if unread %} <span class="badge">{{ unread }}</span>{% endif %}</a>
+      <span class="me-user">{{ user.display_name }} <span class="me-role">· {{ ROLE_LABELS[user.role] }}</span></span>
+      <a href="/account/password" class="me-link">Пароль</a>
+      <form method="post" action="/logout" class="inline"><button class="link me-logout">Выйти</button></form>
     </div>
     {% endif %}
   </div>

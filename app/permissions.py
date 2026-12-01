@@ -18,9 +18,24 @@ def can_view_overview(user: User) -> bool:
     return user.is_founder or user.role == "viewer"
 
 
-def can_work(user: User, dept: Department) -> bool:
-    """Submit tasks / write analyses: the department's employee, plus founders & admin (unified access)."""
+def can_chat(user: User) -> bool:
+    """Founders, viewers, and employees can talk to the AI assistant."""
+    return user.is_founder or user.role in ("viewer", "employee")
+
+
+def can_view_workspace(user: User, dept: Department) -> bool:
+    """Founders can view workspaces in read-only mode; employees can view their own department."""
     return user.is_founder or (user.role == "employee" and user.department_id == dept.id)
+
+
+def can_submit_work(user: User, dept: Department) -> bool:
+    """Only the assigned department employee can submit tasks or analyses. Founders CANNOT."""
+    return user.role == "employee" and user.department_id == dept.id
+
+
+def can_work(user: User, dept: Department) -> bool:
+    """Backward-compatible alias for workspace view access."""
+    return can_view_workspace(user, dept)
 
 
 def ensure(condition: bool) -> None:

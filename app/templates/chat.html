@@ -1,52 +1,103 @@
 {% extends "base.html" %}
-{% block title %}Ассистент{% endblock %}
+{% block title %}AI Ассистент{% endblock %}
 {% block content %}
 <div class="page-head">
-  <h1>Ассистент по KPI</h1>
+  <div>
+    <h1>AI Ассистент по KPI</h1>
+    <p class="muted">Отвечает по актуальным данным системы. Цифры и формулы рассчитывает движок KPI, ассистент помогает их интерпретировать.</p>
+  </div>
 </div>
-{% if not llm_ready %}<div class="flash error">OPENROUTER_API_KEY не задан — ассистент недоступен.</div>{% endif %}
-<p class="muted">Отвечает по данным системы. Цифры считает движок KPI, ассистент их объясняет.</p>
+
+{% if not llm_ready %}
+<div class="flash error">OPENROUTER_API_KEY не задан — ассистент временно недоступен.</div>
+{% endif %}
 
 {% if msgs %}
 <form method="post" action="/chat/new" class="chat-reset">
   <input type="hidden" name="dept" value="{{ dept }}">
-  <button type="submit" aria-describedby="chat-reset-note">
-    Очистить и начать заново
-  </button>
-  <small id="chat-reset-note" class="muted">
-    Предыдущие сообщения не попадут в новый диалог.
-  </small>
+  <button type="submit" class="btn small-btn" aria-describedby="chat-reset-note">Очистить диалог</button>
+  <small id="chat-reset-note" class="muted">Предыдущие сообщения будут удалены из контекста.</small>
 </form>
 {% endif %}
 
 <section class="card chat-transcript" aria-label="История диалога">
   {% for msg in msgs %}
     {% if msg.role == "user" %}
-      <h2 class="chat-question">{{ msg.content }}</h2>
+      <div class="chat-bubble chat-bubble-user">
+        <div class="chat-bubble-author">Вы</div>
+        <div class="chat-bubble-content">{{ msg.content }}</div>
+      </div>
     {% else %}
-      <div class="chat-answer{% if (msg.meta or {}).get('error') %} chat-answer-error{% endif %}">{{ msg.content | md }}</div>
+      <div class="chat-bubble chat-bubble-assistant {% if (msg.meta or {}).get('error') %}chat-bubble-error{% endif %}">
+        <div class="chat-bubble-author">Ассистент Seven Group</div>
+        <div class="chat-bubble-content">{{ msg.content | md }}</div>
+      </div>
     {% endif %}
   {% else %}
-    <p class="muted chat-empty">Задайте вопрос или выберите подсказку ниже.</p>
+    <div class="chat-empty-state">
+      <div class="chat-empty-icon">💬</div>
+      <p>Задайте вопрос по показателям или воспользуйтесь подсказками ниже.</p>
+    </div>
   {% endfor %}
   <span id="end"></span>
 </section>
 
-<form method="post" action="/chat" class="card stack" onsubmit="busy(this)">
-  <label>Область
-    <select name="dept"><option value="">Все отделы</option>
-      {% for d in depts %}<option value="{{ d.slug }}" {{ 'selected' if d.slug == dept }}>{{ d.name }}</option>{% endfor %}
-    </select></label>
-  <textarea name="question" rows="3" maxlength="2000" required placeholder="Например: почему у финансов просел блок сверок?"></textarea>
-  <div><button class="primary">Спросить</button></div>
+<form method="post" action="/chat" class="card chat-input-card stack" onsubmit="busy(this)">
+  {% if is_employee %}
+    <input type="hidden" name="dept" value="{{ dept }}">
+    <div class="chat-scope-label">
+      <span class="muted small">Отдел:</span> <b>{{ depts[0].name if depts else dept }}</b>
+    </div>
+  {% else %}
+    <label>Область данных:
+      <select name="dept">
+        <option value="">Все отделы компании</option>
+        {% for d in depts %}
+          <option value="{{ d.slug }}" {{ 'selected' if d.slug == dept }}>{{ d.name }}</option>
+        {% endfor %}
+      </select>
+    </label>
+  {% endif %}
+
+  <div class="textarea-wrapper">
+    <textarea id="questionInput" name="question" rows="3" maxlength="{{ max_chars }}" required placeholder="Например: какой прогноз KPI на этот месяц и какие задачи нужно сдать в первую очередь?" oninput="updateCounter(this)"></textarea>
+    <div class="char-counter"><span id="charCount">0</span> / {{ max_chars }} символов</div>
+  </div>
+
+  <div class="chat-form-bottom">
+    <button class="primary" type="submit">Спросить ассистента</button>
+    <span class="muted small rate-limit-hint">Лимит: {{ rate_limit_per_hour }} запросов в час</span>
+  </div>
 </form>
-<div class="suggest">
-  {% for s in suggestions %}
-  <form method="post" action="/chat" onsubmit="busy(this)">
-    <input type="hidden" name="dept" value="{{ dept }}"><input type="hidden" name="question" value="{{ s }}">
-    <button>{{ s }}</button>
-  </form>
-  {% endfor %}
+
+<div class="suggest-section">
+  <span class="suggest-title muted small">Быстрые вопросы:</span>
+  <div class="suggest">
+    {% for s in suggestions %}
+    <form method="post" action="/chat" onsubmit="busy(this)">
+      <input type="hidden" name="dept" value="{{ dept }}">
+      <input type="hidden" name="question" value="{{ s }}">
+      <button type="submit" class="suggest-btn">{{ s }}</button>
+    </form>
+    {% endfor %}
+  </div>
 </div>
-<script>function busy(f){const b=f.querySelector('button');setTimeout(()=>{b.disabled=true;b.textContent='Думаю… (до минуты)';},0);}</script>
+
+<script>
+function busy(f) {
+  const b = f.querySelector('button[type="submit"]');
+  if (b) {
+    setTimeout(() => {
+      b.disabled = true;
+      b.textContent = 'Думаю… (до минуты)';
+    }, 0);
+  }
+}
+
+function updateCounter(ta) {
+  const cnt = document.getElementById('charCount');
+  if (cnt) cnt.textContent = ta.value.length;
+}
+updateCounter(document.getElementById('questionInput'));
+</script>
 {% endblock %}

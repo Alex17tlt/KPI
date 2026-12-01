@@ -2,37 +2,79 @@
 {% import "_macros.html" as m %}
 {% block title %}Дашборд{% endblock %}
 {% block content %}
-<h1>Дашборд <span class="muted">· {{ month }}</span></h1>
-<p class="muted">Сначала отстающие. Процент — доля KPI от максимума: итог для закрытого месяца, прогноз для открытого.</p>
+<div class="page-head">
+  <div>
+    <h1>Дашборд <span class="muted">· {{ month }}</span></h1>
+    <p class="muted subtitle">Сводка по всем отделам. Сначала отстающие отделы.</p>
+  </div>
+</div>
+
 {% if not rows %}<p class="muted">Отделов пока нет.</p>{% endif %}
+
 <div class="grid">
 {% for row in rows %}{% set c = row.current %}{% set slug = row.dept.slug %}
-<section class="card">
-  <div class="card-head"><h2><a href="/d/{{ slug }}">{{ row.dept.name }}</a></h2><span class="muted">{{ row.dept.kpi_holder }}</span></div>
+<section class="card dept-card">
+  <div class="card-head">
+    <div>
+      <h2><a href="/d/{{ slug }}">{{ row.dept.name }}</a></h2>
+      <span class="muted small">{{ row.dept.kpi_holder or 'Ответственный не назначен' }}</span>
+    </div>
+  </div>
+
   {% if not c %}
     <p class="muted">Месяцы ещё не открыты. <a href="/d/{{ slug }}">Открыть первый месяц</a></p>
   {% elif c.error %}
     <div class="flash error">{{ c.month }}: {{ c.error }}</div>
   {% else %}
     <div class="ov-top">
-      <div class="donut {{ m.score_class(c.score) }}" style="--p: {{ c.score }}"><div><b>{{ c.score|num }}%</b><span>{{ 'итог' if c.final else 'прогноз' }}</span></div></div>
-      <div class="ov-main">
-        <div><b>{{ c.money.bonus|num }} {{ c.rules.currency }}</b> <span class="muted">из {{ c.money.max|num }} · {{ c.month }}</span></div>
-        {{ m.money_bar(c.money, c.rules.currency) }}
-        <div class="bars">
-          {% for t in row.trend %}{% if 'score' in t %}
-          <div class="bar-col" title="{{ t.month }}: {{ t.score|num }}%{{ '' if t.final else ' (прогноз)' }}">
-            <div class="bar {{ m.score_class(t.score) }}{{ '' if t.final else ' open' }}" style="height: {{ [t.score, 3]|max }}%"></div>
-            <span>{{ t.month[5:] }}</span>
-          </div>
-          {% endif %}{% endfor %}
+      <div class="donut {{ m.score_class(c.score) }}" style="--p: {{ c.score }}">
+        <div>
+          <b>{{ c.score|num }}%</b>
+          <span>{{ 'итог' if c.final else 'прогноз' }}</span>
         </div>
       </div>
+      <div class="ov-main">
+        <div class="money-summary">
+          <b>{{ c.money.bonus|num }} {{ c.rules.currency }}</b>
+          <span class="muted">из {{ c.money.max|num }} · {{ c.month }}</span>
+        </div>
+        {{ m.money_bar(c.money, c.rules.currency) }}
+
+        <!-- KPI Trend History Chart -->
+        <div class="trend-section">
+          <div class="trend-header">
+            <span class="trend-title">Динамика KPI</span>
+            <span class="trend-sub">{{ 'за ' ~ row.trend|length ~ ' мес.' if row.trend|length > 1 else 'текущий месяц' }}</span>
+          </div>
+          <div class="bars-track">
+            {% for t in row.trend %}{% if 'score' in t %}
+            <div class="bar-col" title="{{ t.month }}: {{ t.score|num }}%{{ '' if t.final else ' (прогноз)' }}">
+              <span class="bar-val">{{ t.score|num }}%</span>
+              <div class="bar-slot">
+                <div class="bar {{ m.score_class(t.score) }}{{ '' if t.final else ' open' }}" style="height: {{ [t.score, 6]|max }}%"></div>
+              </div>
+              <span class="bar-month">{{ t.month[5:] }}</span>
+            </div>
+            {% endif %}{% endfor %}
+          </div>
+        </div>
+
+      </div>
     </div>
-    {% for b in c.blocks %}{{ m.block_card(b, "/d/" ~ slug ~ "?month=" ~ c.month ~ "&block=" ~ b.id ~ "#tasks", c.rules.currency, true) }}{% endfor %}
+
+    {% for b in c.blocks %}
+      {{ m.block_card(b, "/d/" ~ slug ~ "?month=" ~ c.month ~ "&block=" ~ b.id ~ "#tasks", c.rules.currency, true) }}
+    {% endfor %}
   {% endif %}
-  {% if row.attention %}<ul class="attention">{% for a in row.attention %}<li>{{ a }}</li>{% endfor %}</ul>{% endif %}
-  <div class="row"><a class="btn" href="/d/{{ slug }}">Подробнее</a><a class="btn" href="/chat?dept={{ slug }}">Спросить ассистента</a></div>
+
+  {% if row.attention %}
+    <ul class="attention">{% for a in row.attention %}<li>{{ a }}</li>{% endfor %}</ul>
+  {% endif %}
+
+  <div class="row card-actions">
+    <a class="btn primary-btn-light" href="/d/{{ slug }}">Подробнее об отделе</a>
+    <a class="btn" href="/chat?dept={{ slug }}">Спросить ассистента</a>
+  </div>
 </section>
 {% endfor %}
 </div>
