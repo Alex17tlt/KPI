@@ -18,7 +18,6 @@
   <button type="submit" class="btn small-btn" aria-describedby="chat-reset-note">Очистить диалог</button>
   <small id="chat-reset-note" class="muted">Предыдущие сообщения будут удалены из контекста.</small>
 </form>
-{% endif %}
 
 <section class="card chat-transcript" aria-label="История диалога">
   {% for msg in msgs %}
@@ -33,14 +32,12 @@
         <div class="chat-bubble-content">{{ msg.content | md }}</div>
       </div>
     {% endif %}
-  {% else %}
-    <div class="chat-empty-state">
-      <div class="chat-empty-icon">💬</div>
-      <p>Задайте вопрос по показателям или воспользуйтесь подсказками ниже.</p>
-    </div>
   {% endfor %}
   <span id="end"></span>
 </section>
+{% else %}
+<p class="chat-empty-state"><span class="chat-empty-icon" aria-hidden="true">💬</span> Задайте вопрос по показателям или воспользуйтесь подсказками ниже.</p>
+{% endif %}
 
 <form method="post" action="/chat" class="card chat-input-card stack" onsubmit="busy(this)">
   {% if is_employee %}

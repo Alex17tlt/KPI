@@ -210,6 +210,16 @@ textarea:focus-visible {
   box-shadow: 0 0 0 4px rgba(37, 99, 235, 0.12);
 }
 
+textarea {
+  display: block;
+  width: 100%;
+  min-height: 96px;
+  padding: 12px 14px;
+  border-radius: 12px;
+  line-height: 1.55;
+  resize: vertical;
+}
+
 input::placeholder,
 textarea::placeholder { color: #94a3b8; }
 
@@ -412,14 +422,20 @@ tbody tr:hover td { background: rgb(37 99 235 / 3%); }
 }
 
 .chat-empty-state {
-  text-align: center;
-  padding: 40px 20px;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin: 0 0 12px;
   color: var(--muted);
 }
 
 .chat-empty-icon {
-  font-size: 32px;
-  margin-bottom: 8px;
+  font-size: 18px;
+  line-height: 1;
+}
+
+.chat-input-card textarea {
+  min-height: 120px;
 }
 
 .textarea-wrapper {
@@ -491,7 +507,8 @@ details.fold[open] > summary.section::before {
   transform: rotate(45deg);
   margin-top: -3px;
 }
-details.fold > .tasks { margin-top: 10px; }
+details.fold > .tasks,
+details.fold > .fold-body { margin-top: 10px; }
 
 .comment-field {
   display: flex;

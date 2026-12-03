@@ -176,6 +176,8 @@ def test_employee_submit_and_founder_accept(client, db):
     page = client.get("/w")
     assert page.status_code == 200
     assert '<details class="fold" id="custom"' in page.text
+    assert '<details class="fold" id="strategic"' in page.text
+    assert '<details class="fold" id="issues"' in page.text
     assert "Задачи от фаундера" in page.text
 
     # submit two of today's tasks

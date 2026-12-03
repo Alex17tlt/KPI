@@ -109,7 +109,9 @@
   </div>
 </details>
 
-<h2 class="section" id="strategic">Стратегические задачи <span class="muted">({{ strategic_tasks|length }})</span></h2>
+<details class="fold" id="strategic">
+  <summary class="section">Стратегические задачи <span class="muted">({{ strategic_tasks|length }})</span></summary>
+  <div class="fold-body">
 {% set stg_labels = {'todo': 'Не начата', 'in_progress': 'В работе', 'done': 'Выполнена'} %}
 {% for t in strategic_tasks %}
 <div class="card task strategic-item">
@@ -150,8 +152,12 @@
   </div>
 </div>
 {% else %}<p class="muted">Стратегических задач нет.</p>{% endfor %}
+  </div>
+</details>
 
-<h2 class="section" id="issues">Замечания <span class="muted">({{ issues|length }})</span></h2>
+<details class="fold" id="issues">
+  <summary class="section">Замечания <span class="muted">({{ issues|length }})</span></summary>
+  <div class="fold-body">
 {% for it in issues %}{% set i = it.r %}{% set p = it.pen %}
 <div class="card issue">
   <div class="task-head">
@@ -180,6 +186,8 @@
   {% endif %}
 </div>
 {% else %}<p class="muted">Замечаний нет.</p>{% endfor %}
+  </div>
+</details>
 
 <h2 class="section">Сданные задачи <span class="muted">({{ done|length }})</span></h2>
 <details>
