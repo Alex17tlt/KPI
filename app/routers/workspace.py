@@ -112,7 +112,6 @@ def workspace(
 
 def _month_for_submission(db: Session, user: User, slug: str, month: str):
     dept = get_department(db, slug)
-    # Strictly enforce that only the assigned employee can submit
     ensure(can_submit_work(user, dept))
     rec = find_month(db, dept.id, month_param(month, month))
     if rec is None:

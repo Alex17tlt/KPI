@@ -24,12 +24,15 @@ def can_chat(user: User) -> bool:
 
 
 def can_view_workspace(user: User, dept: Department) -> bool:
-    """The department employee works here. An admin may open the same screen read-only."""
+    """The department employee works here. An admin may open the same screen for any department."""
     return user.is_admin or (user.role == "employee" and user.department_id == dept.id)
 
 
 def can_submit_work(user: User, dept: Department) -> bool:
-    """Only the assigned department employee can submit tasks or analyses. Founders CANNOT."""
+    """The assigned employee submits their department's work. An admin can submit the same way.
+    A founder who is not an admin cannot."""
+    if user.is_admin:
+        return True
     return user.role == "employee" and user.department_id == dept.id
 
 

@@ -146,6 +146,30 @@ def test_employee_submit_and_founder_accept(client, db):
     assert client.post(f"/w/finance/{month}/submit", data=data, follow_redirects=False).status_code == 303
 
 
+def test_admin_submits_like_employee(client, db):
+    s, dept, rec, maker = db
+    month = current_month()
+    s.add(User(email="a@x.io", password_hash=hash_password("pass-word-1"), role="admin", status="active"))
+    s.commit()
+    rules = rules_of(rec)
+    tasks = generate_tasks(month, rules, rec.start_date)
+    task = next(t for t in tasks if t.date == local_date(utcnow(), rules.timezone))
+
+    _login(client, "a@x.io")
+    page = client.get("/w/finance")
+    assert page.status_code == 200
+    assert "Сдавать задачи может сотрудник" not in page.text
+    assert f'value="{task.id}"' in page.text
+
+    data = {"task_id": task.id, "revision": str(_rev(db)), "comment": ""}
+    data.update({f"check_{c.key}": "yes" for c in task.checks})
+    assert client.post(f"/w/finance/{month}/submit", data=data, follow_redirects=False).status_code == 303
+
+    _login(client, "f@x.io")
+    assert "Сдано — на проверке" in client.get("/dashboard").text
+    assert client.post(f"/w/finance/{month}/submit", data=data, follow_redirects=False).status_code == 403
+
+
 def test_custom_task_review_flow(client, db):
     s, dept, rec, maker = db
     month = current_month()

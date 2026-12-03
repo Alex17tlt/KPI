@@ -12,10 +12,6 @@
   </div>
 </div>
 
-{% if user.is_admin %}
-<div class="flash warn">Просмотр от имени администратора. Сдавать задачи может сотрудник отдела.</div>
-{% endif %}
-
 {% if not rec %}
 <div class="card"><p class="muted">Месяц {{ month }} ещё не открыт фаундером.</p></div>
 {% else %}
