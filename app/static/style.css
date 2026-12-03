@@ -267,6 +267,7 @@ details.card > summary + * { margin-top:12px; }
 .top nav .view-switch a.on,
 .top nav .view-switch a.on:hover { background:#fff; color:#0f172a; }
 .today-awaiting { margin-top:10px; }
+.today-overdue { margin-top:14px; padding-top:10px; border-top:1px solid #e7ebf2; }
 .adj-list { margin:6px 0 0; padding-left:18px; }
 .adj-list li { margin:2px 0; }
 .comments { margin-top:10px; }

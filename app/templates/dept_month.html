@@ -96,7 +96,6 @@
       <label>Категория<input name="category" maxlength="120" required list="categories" placeholder="например: спенды"></label>
       <datalist id="categories">{% for c in categories %}<option value="{{ c }}">{% endfor %}</datalist>
       <label class="wide">Описание<textarea name="description" rows="2" maxlength="4000" required></textarea></label>
-      <label>Кто обнаружил<input name="found_by" value="{{ user.display_name }}" maxlength="200" required></label>
       <label class="checkbox"><input type="checkbox" name="found_by_owner"> Нашёл сам сотрудник ({{ dept.kpi_holder or 'держатель KPI' }}) — без штрафа</label>
       <label class="checkbox"><input type="checkbox" name="corrected_before_sending"> Исправлено до отправки</label>
       <label class="checkbox"><input type="checkbox" name="repeat"> Подтверждённый повтор за {{ rules.penalties.repeat_window_months }} мес. (штраф ×{{ rules.penalties.repeat_multiplier|num }})</label>

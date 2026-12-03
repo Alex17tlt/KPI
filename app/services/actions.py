@@ -205,7 +205,7 @@ def add_issue(db: Session, rec: MonthRecord, user: User, form: dict, expected: i
         id=new_id(), month_id=rec.id, department_id=rec.department_id, date=d.isoformat(), kind=kind,
         severity=severity, category=_text(form.get("category"), "Категория", 120),
         description=_text(form.get("description"), "Описание", 4000),
-        found_by=_text(form.get("found_by"), "Кто обнаружил", 200),
+        found_by=(user.display_name or "")[:200],
         found_by_owner=form.get("found_by_owner") == "on",
         corrected_before_sending=form.get("corrected_before_sending") == "on",
         repeat=form.get("repeat") == "on", created_at=now_iso(), created_by_id=user.id)

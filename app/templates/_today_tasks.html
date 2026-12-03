@@ -78,6 +78,34 @@
   </ul>
   {% endif %}
 
+  {% if tv.overdue %}
+  <div class="today-overdue" id="overdue">
+    <div class="today-head">
+      <h3 class="h2">Просроченные задачи</h3>
+      <span class="muted small">не сданы с прошлых дней · {{ tv.n_overdue }}</span>
+    </div>
+    <ul class="today-list">
+      {% for it in tv.overdue %}
+      <li class="today-item">
+        <div class="today-line">
+          {% if it.kind == 'task' %}
+            <b>{{ it.title }}</b>
+            <span class="muted small">блок {{ it.block }} · срок {{ it.due.strftime('%d.%m.%Y') }} {{ it.time }}</span>
+          {% else %}
+            <b>{{ it.title }}</b>
+            <span class="muted small">задача фаундера · срок {{ it.due.strftime('%d.%m.%Y') }} {{ it.time }}</span>
+          {% endif %}
+          <span class="tag st-overdue">Просрочено</span>
+        </div>
+        {% if it.returned %}
+          <div class="muted small">Возвращена фаундером{% if it.review_comment %}: «{{ it.review_comment }}»{% endif %}</div>
+        {% endif %}
+      </li>
+      {% endfor %}
+    </ul>
+  </div>
+  {% endif %}
+
   {% if tv.awaiting %}
   <details class="today-awaiting" open>
     <summary class="h3">Ожидают проверки (не сегодня) <span class="muted">({{ tv.n_awaiting }})</span></summary>

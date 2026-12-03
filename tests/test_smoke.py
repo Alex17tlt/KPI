@@ -9,11 +9,12 @@ from sqlalchemy.pool import StaticPool
 
 from app.db import Base, get_db
 from app.engine import generate_tasks, local_date, utcnow
-from app.models import CustomTask, Department, MonthRecord, StrategicTask, TaskReview, User
+from app.models import CustomTask, Department, IssueRecord, MonthRecord, StrategicTask, TaskReview, User
 from app.rules import load_template
 from app.security import hash_password
 from app.services.actions import open_month
-from app.services.months import current_month, rules_of
+from app.services.daily import today_view
+from app.services.months import current_month, rules_of, safe_calc
 from app.main import app
 
 
@@ -97,6 +98,70 @@ def test_founder_flow(client, db):
         "kpi_impact": "on", "bonus_amount": "200", "penalty_amount": "0",
     }, follow_redirects=False)
     assert r.status_code == 303
+
+
+def test_founder_sees_overdue_under_today(client, db, monkeypatch):
+    s, dept, rec, maker = db
+    rules = rules_of(rec)
+    tasks = generate_tasks(rec.month, rules, rec.start_date)
+    first = min(t.date for t in tasks)
+    shown = first + timedelta(days=1)
+    past_ids = {t.id for t in tasks if t.date < shown}
+
+    import app.routers.dashboard as dash
+    monkeypatch.setattr(dash, "local_date", lambda *_a, **_k: shown)
+
+    _login(client, "f@x.io")
+    assert client.post("/d/finance/custom-tasks", data={
+        "title": "Вчерашний реестр", "due_date": first.isoformat(), "due_time": "12:00",
+    }, follow_redirects=False).status_code == 303
+    assert client.post("/d/finance/custom-tasks", data={
+        "title": "Сегодняшний реестр", "due_date": shown.isoformat(), "due_time": "18:00",
+    }, follow_redirects=False).status_code == 303
+
+    s.expire_all()
+    calc, error = safe_calc(s, rec)
+    assert error is None
+    tv = today_view(s, dept, rec, calc, rules, shown)
+    assert {i["id"] for i in tv["overdue"] if i["kind"] == "task"} == past_ids
+    assert any(i["title"] == "Вчерашний реестр" for i in tv["overdue"])
+    assert any(i["title"] == "Сегодняшний реестр" for i in tv["entries"])
+    assert all(i["due"] < shown for i in tv["overdue"])
+
+    page = client.get("/dashboard")
+    html = page.text
+    today_at = html.find('id="today"')
+    overdue_at = html.find("Просроченные задачи")
+    assert page.status_code == 200
+    assert today_at != -1 and overdue_at > today_at
+    assert html.find("Сегодняшний реестр") < overdue_at
+    assert "Вчерашний реестр" in html[overdue_at:]
+    assert first.strftime("%d.%m.%Y") in html[overdue_at:]
+
+
+def test_issue_author_is_the_user_who_files_it(client, db):
+    s, dept, rec, maker = db
+    month = current_month()
+    rules = rules_of(rec)
+    _login(client, "f@x.io")
+    page = client.get(f"/d/finance?month={month}")
+    assert "Кто обнаружил" not in page.text
+    assert 'name="found_by"' not in page.text
+
+    r = client.post(f"/d/finance/{month}/issue", data={
+        "revision": str(_rev(db)),
+        "date": f"{month}-01",
+        "kind": next(iter(rules.penalties.kind_labels)),
+        "severity": next(iter(rules.penalties.severity_amounts)),
+        "category": "спенды",
+        "description": "Расхождение",
+        "found_by": "Чужое имя",
+    }, follow_redirects=False)
+    assert r.status_code == 303
+    s.expire_all()
+    item = s.scalar(select(IssueRecord))
+    assert item.found_by == "f@x.io"
+    assert "Обнаружил: f@x.io" in client.get(f"/d/finance?month={month}").text
 
 
 def test_employee_submit_and_founder_accept(client, db):
