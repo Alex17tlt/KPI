@@ -173,8 +173,10 @@ def test_employee_submit_and_founder_accept(client, db):
     t2 = next(t for t in tasks if t.id != t1.id and t.date == local_date(utcnow(), rules.timezone))
 
     _login(client, "e@x.io")
-    assert client.get("/w").status_code == 200
-    assert "На проверке" in client.get(f"/w/finance?month={month}").text or True  # page renders
+    page = client.get("/w")
+    assert page.status_code == 200
+    assert '<details class="fold" id="custom"' in page.text
+    assert "Задачи от фаундера" in page.text
 
     # submit two of today's tasks
     for t in (t1, t2):

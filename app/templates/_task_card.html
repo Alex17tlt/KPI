@@ -26,7 +26,10 @@
       </span>
     </div>
     {% endfor %}
-    <textarea name="comment" rows="2" maxlength="4000" placeholder="Комментарий. Обязателен, если есть «Нет»: чего не хватает, кому задан вопрос, когда исправление."></textarea>
+    <label class="comment-field">
+      <span>Комментарий</span>
+      <textarea name="comment" rows="3" maxlength="4000" placeholder="Обязателен, если есть «Нет»: чего не хватает, кому задан вопрос, когда исправление."></textarea>
+    </label>
     {% if r.status == 'overdue' %}<p class="bad small">Срок прошёл — сдача будет засчитана как нарушение, но её всё равно нужно отметить.</p>{% endif %}
     <div style="margin-top: 8px;"><button class="primary" type="submit">Сдать</button></div>
   </form>

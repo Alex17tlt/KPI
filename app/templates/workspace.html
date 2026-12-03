@@ -79,8 +79,9 @@
   </div>
 </details>
 
-<h2 class="section" id="custom">Задачи от фаундера <span class="muted">({{ custom_tasks|length }})</span></h2>
-<div class="tasks">
+<details class="fold" id="custom">
+  <summary class="section">Задачи от фаундера <span class="muted">({{ custom_tasks|length }})</span></summary>
+  <div class="tasks">
   {% for t in custom_tasks %}
   <div class="task card {{ 'late' if t.status in ('todo', 'declined') and t.due_date < rec.start_date }}">
     <div class="task-head">
@@ -96,13 +97,17 @@
     {% endif %}
     {% if t.status in ('todo', 'declined') and can_submit and not closed %}
     <form method="post" action="/w/{{ dept.slug }}/custom/{{ t.id }}/submit">
-      <textarea name="comment" rows="2" maxlength="4000" placeholder="Комментарий (необязательно)"></textarea>
+      <label class="comment-field">
+        <span>Комментарий</span>
+        <textarea name="comment" rows="3" maxlength="4000" placeholder="Необязательно"></textarea>
+      </label>
       <div style="margin-top: 8px;"><button class="primary" type="submit">Сдано</button></div>
     </form>
     {% endif %}
   </div>
   {% else %}<p class="muted">Задач от фаундера нет.</p>{% endfor %}
-</div>
+  </div>
+</details>
 
 <h2 class="section" id="strategic">Стратегические задачи <span class="muted">({{ strategic_tasks|length }})</span></h2>
 {% set stg_labels = {'todo': 'Не начата', 'in_progress': 'В работе', 'done': 'Выполнена'} %}
@@ -136,8 +141,9 @@
     </div>
     {% else %}<p class="muted small">Комментариев нет.</p>{% endfor %}
     {% if can_submit %}
-    <form method="post" action="/w/{{ dept.slug }}/strategic/{{ t.id }}/comment" class="row">
-      <input name="body" class="grow" maxlength="4000" placeholder="Комментарий о прогрессе" required>
+    <form method="post" action="/w/{{ dept.slug }}/strategic/{{ t.id }}/comment" class="comment-field">
+      <span>Комментарий о прогрессе</span>
+      <textarea name="body" rows="2" maxlength="4000" placeholder="Что уже сделано и что дальше" required></textarea>
       <button>Отправить</button>
     </form>
     {% endif %}
@@ -165,7 +171,10 @@
   <form method="post" action="/w/{{ dept.slug }}/{{ rec.month }}/analysis" class="stack">
     <input type="hidden" name="issue_id" value="{{ i.id }}">
     <input type="hidden" name="revision" value="{{ rec.revision }}">
-    <textarea name="analysis" rows="3" maxlength="8000" required placeholder="Причина ошибки и что сделано, чтобы она не повторилась"></textarea>
+    <label class="comment-field">
+      <span>Разбор</span>
+      <textarea name="analysis" rows="3" maxlength="8000" required placeholder="Причина ошибки и что сделано, чтобы она не повторилась"></textarea>
+    </label>
     <div><button class="primary">{{ 'Дополнить разбор' if i.analysis else 'Отправить разбор' }}</button></div>
   </form>
   {% endif %}
