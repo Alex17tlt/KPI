@@ -2,6 +2,23 @@
 {% block title %}Уведомления{% endblock %}
 {% block content %}
 <h1>Уведомления</h1>
+<section class="card telegram-card">
+  <h2>Telegram</h2>
+  {% if not telegram_on %}
+    <p class="muted">Бот не подключён. Добавьте TELEGRAM_BOT_TOKEN в .env, чтобы включить уведомления.</p>
+  {% elif user.telegram_chat_id %}
+    <p>Уведомления приходят в Telegram.</p>
+    <form method="post" action="/notifications/telegram/disconnect"><button>Отключить</button></form>
+  {% else %}
+    <p class="muted">Один бот для фаундеров и сотрудников. Откройте его по ссылке из KPI — так чат привяжется к вашей учётной записи.</p>
+    {% if user.telegram_link_code and bot_username %}
+      <p><a class="btn primary-btn" href="https://t.me/{{ bot_username }}?start={{ user.telegram_link_code }}">Открыть бота и подключить</a></p>
+    {% elif user.telegram_link_code %}
+      <p>Отправьте боту команду <b>/start {{ user.telegram_link_code }}</b></p>
+    {% endif %}
+    <form method="post" action="/notifications/telegram"><button class="primary">{{ 'Новая ссылка' if user.telegram_link_code else 'Подключить Telegram' }}</button></form>
+  {% endif %}
+</section>
 {% for n in items %}
 <div class="card notif {{ 'unread' if n.id in unread_ids }}">
   <div class="task-head"><b>{{ n.title }}</b><span class="muted small">{{ n.created_at|msk }}</span></div>

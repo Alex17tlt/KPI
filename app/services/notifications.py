@@ -7,6 +7,7 @@ from sqlalchemy.orm import Session
 
 from app.engine.schema import fmt_num
 from app.models import Department, Notification, User, now_iso
+from app.services.telegram import notify_users
 
 log = logging.getLogger("kpi.notify")
 
@@ -26,11 +27,14 @@ def _admins(db: Session) -> list[User]:
 
 def push(db: Session, users, kind: str, title: str, body: str = "", link: str = "",
          department_id: int | None = None, exclude_id: int | None = None) -> None:
+    recipients = []
     for u in {u.id: u for u in users}.values():
         if u.id == exclude_id:
             continue
         db.add(Notification(user_id=u.id, department_id=department_id, kind=kind, title=title[:300],
                             body=body[:4000], link=link[:300]))
+        recipients.append(u)
+    notify_users(recipients, title, body, link)
 
 
 def unread_count(db: Session, user: User) -> int:

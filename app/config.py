@@ -34,6 +34,8 @@ class Settings:
         "LLM_FALLBACK_MODELS", "qwen/qwen3.6-plus,qwen/qwen3.7-plus,z-ai/glm-5.2").split(",") if m.strip()]
     LLM_TIMEOUT: int = int(os.getenv("LLM_TIMEOUT", "90"))
 
+    TELEGRAM_BOT_TOKEN: str = os.getenv("TELEGRAM_BOT_TOKEN", "").strip()
+
     TIMEZONE: str = "Europe/Moscow"
 
 

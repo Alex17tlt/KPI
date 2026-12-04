@@ -31,6 +31,19 @@ def bootstrap(db: Session) -> None:
         log.warning("Миграция колонок task_submissions: %s", e)
         db.rollback()
 
+    try:
+        user_cols = {row[1] for row in db.execute(text("PRAGMA table_info(users)"))}
+        if user_cols and "telegram_chat_id" not in user_cols:
+            db.execute(text("ALTER TABLE users ADD COLUMN telegram_chat_id VARCHAR(32)"))
+            log.info("Добавлена колонка telegram_chat_id в users")
+        if user_cols and "telegram_link_code" not in user_cols:
+            db.execute(text("ALTER TABLE users ADD COLUMN telegram_link_code VARCHAR(64)"))
+            log.info("Добавлена колонка telegram_link_code в users")
+        db.commit()
+    except Exception as e:
+        log.warning("Миграция колонок users: %s", e)
+        db.rollback()
+
     if settings.ADMIN_EMAIL and settings.ADMIN_PASSWORD:
         admin = db.scalar(select(User).where(User.email == settings.ADMIN_EMAIL))
         if admin is None:

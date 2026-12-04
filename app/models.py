@@ -47,6 +47,8 @@ class User(Base):
     session_version: Mapped[int] = mapped_column(Integer, default=1)
     created_at: Mapped[str] = mapped_column(String(30), default=now_iso)
     last_login_at: Mapped[str | None] = mapped_column(String(30), nullable=True)
+    telegram_chat_id: Mapped[str | None] = mapped_column(String(32), unique=True, nullable=True)
+    telegram_link_code: Mapped[str | None] = mapped_column(String(64), unique=True, nullable=True)
 
     department: Mapped[Department | None] = relationship()
 

@@ -15,6 +15,7 @@ from app.config import settings
 from app.db import Base, SessionLocal, engine
 from app.routers import admin, auth, chat, dashboard, departments, notifications, pages, workspace
 from app.security import Forbidden, LoginRequired, PasswordChangeRequired
+from app.services.telegram import start_polling, stop_polling
 from app.web import render
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s: %(message)s")
@@ -25,7 +26,11 @@ async def lifespan(_app: FastAPI):
     Base.metadata.create_all(engine)
     with SessionLocal() as db:
         bootstrap(db)
-    yield
+    start_polling()
+    try:
+        yield
+    finally:
+        await stop_polling()
 
 
 app = FastAPI(title="Seven Group KPI", lifespan=lifespan, docs_url=None, redoc_url=None, openapi_url=None)
