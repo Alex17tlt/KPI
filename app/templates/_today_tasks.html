@@ -50,25 +50,45 @@
       </div>
       {% if it.status == 'awaiting' %}
         <div class="muted small">Сдано {{ it.sub.at|msk if it.kind == 'task' else it.sub.submitted_at|msk }}{% if it.emp_comment %} · «{{ it.emp_comment }}»{% endif %}</div>
-        {% if it.kind == 'task' and it.checks %}
-        <ul class="check-answers">
-          {% for c in it.checks %}
-            {% if it.sub.checks_json.get(c.key) is sameas true %}
-              <li class="good">Да — {{ c.label }}</li>
-            {% else %}
-              <li class="bad">Нет — {{ c.label }}</li>
-            {% endif %}
-          {% endfor %}
-        </ul>
+        {% if it.sub and it.sub.attachment_url %}
+        <div class="attachment-pill" style="margin: 6px 0;">
+          <a href="{{ it.sub.attachment_url }}" target="_blank" rel="noopener noreferrer" class="file-link">
+            <span class="file-icon">📎</span> {{ it.sub.attachment_name or 'Прикреплённый документ / таблица' }} ↗
+          </a>
+        </div>
         {% endif %}
         {% if user.is_founder and not closed %}
-        <form method="post" action="{{ '/d/' ~ dept.slug ~ '/' ~ month ~ '/review' if it.kind == 'task' else '/d/' ~ dept.slug ~ '/custom-tasks/' ~ it.id ~ '/review' }}" class="row today-review">
-          {% if it.kind == 'task' %}<input type="hidden" name="task_id" value="{{ it.id }}">
-          <input type="hidden" name="revision" value="{{ rec.revision }}">{% endif %}
-          <input name="comment" class="grow" maxlength="2000" placeholder="Комментарий (необязательно)">
-          <button name="decision" value="accept" class="primary">Принять</button>
-          <button name="decision" value="decline" class="danger">Отклонить и вернуть в работу</button>
+        <form method="post" action="{{ '/d/' ~ dept.slug ~ '/' ~ month ~ '/review' if it.kind == 'task' else '/d/' ~ dept.slug ~ '/custom-tasks/' ~ it.id ~ '/review' }}" class="today-review-form">
+          {% if it.kind == 'task' %}
+            <input type="hidden" name="task_id" value="{{ it.id }}">
+            <input type="hidden" name="revision" value="{{ rec.revision }}">
+            {% if it.checks %}
+            <div class="founder-checks-box">
+              <div class="founder-checks-title">Проверка ключевых пунктов задачи:</div>
+              {% for c in it.checks %}
+              <div class="founder-check-item">
+                <span class="founder-check-label">{{ c.label }}</span>
+                <span class="yn-group">
+                  <label class="yn-option yn-yes"><input type="radio" name="check_{{ c.key }}" value="yes" checked> Да</label>
+                  <label class="yn-option yn-no"><input type="radio" name="check_{{ c.key }}" value="no"> Нет</label>
+                </span>
+              </div>
+              {% endfor %}
+            </div>
+            {% endif %}
+          {% endif %}
+          <div class="row today-review">
+            <input name="comment" class="grow" maxlength="2000" placeholder="Комментарий фаундера (необязательно)">
+            <button name="decision" value="accept" class="primary">Принять</button>
+            <button name="decision" value="decline" class="danger">Отклонить и вернуть в работу</button>
+          </div>
         </form>
+        {% elif it.kind == 'task' and it.checks %}
+        <ul class="check-answers">
+          {% for c in it.checks %}
+            <li class="muted">○ {{ c.label }} (ожидает проверки фаундером)</li>
+          {% endfor %}
+        </ul>
         {% endif %}
       {% elif it.returned %}
         <div class="muted small">Возвращена фаундером{% if it.review_comment %}: «{{ it.review_comment }}»{% endif %}</div>
@@ -117,25 +137,45 @@
           <span class="tag st-awaiting">Сдано — на проверке</span>
         </div>
         <div class="muted small">Сдано {{ it.sub.at|msk if it.kind == 'task' else it.sub.submitted_at|msk }}{% if it.emp_comment %} · «{{ it.emp_comment }}»{% endif %}</div>
-        {% if it.kind == 'task' and it.checks %}
-        <ul class="check-answers">
-          {% for c in it.checks %}
-            {% if it.sub.checks_json.get(c.key) is sameas true %}
-              <li class="good">Да — {{ c.label }}</li>
-            {% else %}
-              <li class="bad">Нет — {{ c.label }}</li>
-            {% endif %}
-          {% endfor %}
-        </ul>
+        {% if it.sub and it.sub.attachment_url %}
+        <div class="attachment-pill" style="margin: 6px 0;">
+          <a href="{{ it.sub.attachment_url }}" target="_blank" rel="noopener noreferrer" class="file-link">
+            <span class="file-icon">📎</span> {{ it.sub.attachment_name or 'Прикреплённый документ / таблица' }} ↗
+          </a>
+        </div>
         {% endif %}
         {% if user.is_founder and not closed %}
-        <form method="post" action="{{ '/d/' ~ dept.slug ~ '/' ~ month ~ '/review' if it.kind == 'task' else '/d/' ~ dept.slug ~ '/custom-tasks/' ~ it.id ~ '/review' }}" class="row today-review">
-          {% if it.kind == 'task' %}<input type="hidden" name="task_id" value="{{ it.id }}">
-          <input type="hidden" name="revision" value="{{ rec.revision }}">{% endif %}
-          <input name="comment" class="grow" maxlength="2000" placeholder="Комментарий (необязательно)">
-          <button name="decision" value="accept" class="primary">Принять</button>
-          <button name="decision" value="decline" class="danger">Отклонить и вернуть в работу</button>
+        <form method="post" action="{{ '/d/' ~ dept.slug ~ '/' ~ month ~ '/review' if it.kind == 'task' else '/d/' ~ dept.slug ~ '/custom-tasks/' ~ it.id ~ '/review' }}" class="today-review-form">
+          {% if it.kind == 'task' %}
+            <input type="hidden" name="task_id" value="{{ it.id }}">
+            <input type="hidden" name="revision" value="{{ rec.revision }}">
+            {% if it.checks %}
+            <div class="founder-checks-box">
+              <div class="founder-checks-title">Проверка ключевых пунктов задачи:</div>
+              {% for c in it.checks %}
+              <div class="founder-check-item">
+                <span class="founder-check-label">{{ c.label }}</span>
+                <span class="yn-group">
+                  <label class="yn-option yn-yes"><input type="radio" name="check_{{ c.key }}" value="yes" checked> Да</label>
+                  <label class="yn-option yn-no"><input type="radio" name="check_{{ c.key }}" value="no"> Нет</label>
+                </span>
+              </div>
+              {% endfor %}
+            </div>
+            {% endif %}
+          {% endif %}
+          <div class="row today-review">
+            <input name="comment" class="grow" maxlength="2000" placeholder="Комментарий фаундера (необязательно)">
+            <button name="decision" value="accept" class="primary">Принять</button>
+            <button name="decision" value="decline" class="danger">Отклонить и вернуть в работу</button>
+          </div>
         </form>
+        {% elif it.kind == 'task' and it.checks %}
+        <ul class="check-answers">
+          {% for c in it.checks %}
+            <li class="muted">○ {{ c.label }} (ожидает проверки фаундером)</li>
+          {% endfor %}
+        </ul>
         {% endif %}
       </li>
       {% endfor %}

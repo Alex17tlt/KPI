@@ -89,8 +89,10 @@ def today_view(db: Session, dept: Department, rec: MonthRecord | None, calc, rul
     entries.sort(key=sort_key)
     awaiting.sort(key=sort_key)
     overdue.sort(key=lambda i: (i["due"], i["time"], i["title"]))
+    n_awaiting_total = sum(1 for i in entries + awaiting if i.get("status") == "awaiting")
     return {"date": today, "entries": entries, "awaiting": awaiting, "overdue": overdue,
-            "n_items": len(entries), "n_awaiting": len(awaiting), "n_overdue": len(overdue)}
+            "n_items": len(entries), "n_awaiting": len(awaiting), "n_overdue": len(overdue),
+            "n_awaiting_total": n_awaiting_total}
 
 
 def open_custom_tasks(db: Session, dept: Department) -> list[CustomTask]:

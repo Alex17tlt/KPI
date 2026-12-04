@@ -40,6 +40,8 @@ class Submission:
     checks: dict[str, bool]
     comment: str = ""
     by: str = ""
+    attachment_url: str = ""
+    attachment_name: str = ""
 
 
 @dataclass

@@ -45,6 +45,9 @@ async def origin_guard(request: Request, call_next):
 app.add_middleware(SessionMiddleware, secret_key=settings.SECRET_KEY, session_cookie="kpi_session",
                    max_age=settings.SESSION_MAX_AGE, same_site="lax", https_only=settings.COOKIE_SECURE)
 app.mount("/static", StaticFiles(directory=Path(__file__).parent / "static"), name="static")
+upload_dir = Path("data/uploads")
+upload_dir.mkdir(parents=True, exist_ok=True)
+app.mount("/uploads", StaticFiles(directory=upload_dir), name="uploads")
 
 app.include_router(auth.router)
 app.include_router(admin.router)

@@ -87,7 +87,8 @@ def create_month(request: Request, slug: str, month: str = Form(...), start_date
 
 ACTIONS = {
     "review": (lambda db, rec, u, f: review_task(db, rec, u, f.get("task_id", ""), f.get("decision", ""),
-                                                f.get("comment", ""), form_int(f)),
+                                                f.get("comment", ""), form_int(f),
+                                                answers={k[len("check_"):]: v for k, v in f.items() if k.startswith("check_")}),
                "Решение по задаче сохранено.", "today"),
     "issue": (lambda db, rec, u, f: add_issue(db, rec, u, f, form_int(f)), "Замечание добавлено.", "issues"),
     "void": (lambda db, rec, u, f: void_issue(db, rec, u, f.get("issue_id", ""), f.get("reason", ""), form_int(f)),

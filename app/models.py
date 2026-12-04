@@ -119,6 +119,8 @@ class TaskSubmission(Base):
     at: Mapped[str] = mapped_column(String(30))
     checks_json: Mapped[dict] = mapped_column(JSON)
     comment: Mapped[str] = mapped_column(Text, default="")
+    attachment_url: Mapped[str | None] = mapped_column(String(1000), nullable=True, default=None)
+    attachment_name: Mapped[str | None] = mapped_column(String(300), nullable=True, default=None)
     user_id: Mapped[int | None] = mapped_column(ForeignKey("users.id", ondelete="SET NULL"), nullable=True)
     by_name: Mapped[str] = mapped_column(String(200), default="")
 

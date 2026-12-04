@@ -1,4 +1,6 @@
 from datetime import timedelta
+from pathlib import Path
+import uuid
 
 from fastapi import APIRouter, Depends, HTTPException, Request
 from fastapi.responses import RedirectResponse
@@ -122,16 +124,39 @@ def _month_for_submission(db: Session, user: User, slug: str, month: str):
 
 
 @router.post("/w/{slug}/{month}/submit")
-def submit(
+async def submit(
     request: Request,
     slug: str,
     month: str,
-    form: dict = Depends(form_dict),
     user: User = Depends(current_user),
     db: Session = Depends(get_db),
 ):
     dept, rec = _month_for_submission(db, user, slug, month)
-    answers = {k[len("check_") :]: v for k, v in form.items() if k.startswith("check_")}
+    form = await request.form()
+    answers = {k[len("check_"):]: v for k, v in form.items() if isinstance(v, str) and k.startswith("check_")}
+
+    attachment_url = str(form.get("attachment_url") or "").strip()
+    attachment_name = "Google Таблица" if "docs.google.com" in attachment_url else ("Ссылка на документ" if attachment_url else None)
+
+    upload = form.get("attachment_file")
+    if hasattr(upload, "filename") and upload.filename:
+        filename = Path(upload.filename).name
+        if filename:
+            upload_dir = Path("data/uploads/finance")
+            upload_dir.mkdir(parents=True, exist_ok=True)
+            saved_name = f"{uuid.uuid4().hex[:10]}_{filename}"
+            target_path = upload_dir / saved_name
+            contents = await upload.read()
+            if contents:
+                target_path.write_bytes(contents)
+                attachment_url = f"/uploads/finance/{saved_name}"
+                attachment_name = filename
+
+    task_id = str(form.get("task_id", "") or "")
+    comment = str(form.get("comment", "") or "")
+    rev_str = str(form.get("revision", "") or "")
+    rev = int(rev_str) if rev_str.isdigit() else None
+
     run_action(
         request,
         db,
@@ -139,10 +164,12 @@ def submit(
             db,
             rec,
             user,
-            form.get("task_id", ""),
-            answers,
-            form.get("comment", ""),
-            form_int(form),
+            task_id,
+            answers if answers else None,
+            comment,
+            rev,
+            attachment_url=attachment_url or None,
+            attachment_name=attachment_name or None,
         ),
         "Задача сдана и ждёт проверки фаундера.",
     )

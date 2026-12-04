@@ -72,14 +72,15 @@ def test_founder_flow(client, db):
     month = current_month()
     _login(client, "f@x.io")
 
-    # dashboard shows the today section under the pie chart
+    # dashboard shows minimalistic overview without the big today section
     r = client.get("/dashboard")
     assert r.status_code == 200
-    assert 'id="today"' in r.text and "Сегодня" in r.text
+    assert 'id="today"' not in r.text
 
-    # dept view shows founder cards and no "Рабочее место" link
+    # dept view shows founder cards, today section, and no "Рабочее место" link
     r = client.get(f"/d/finance?month={month}")
     assert r.status_code == 200
+    assert 'id="today"' in r.text and "Сегодня" in r.text
     assert 'id="custom"' in r.text and 'id="strategic"' in r.text
     assert "Рабочее место" not in r.text
 
@@ -109,7 +110,9 @@ def test_founder_sees_overdue_under_today(client, db, monkeypatch):
     past_ids = {t.id for t in tasks if t.date < shown}
 
     import app.routers.dashboard as dash
+    import app.routers.departments as dept_router
     monkeypatch.setattr(dash, "local_date", lambda *_a, **_k: shown)
+    monkeypatch.setattr(dept_router, "local_date", lambda *_a, **_k: shown)
 
     _login(client, "f@x.io")
     assert client.post("/d/finance/custom-tasks", data={
@@ -128,7 +131,8 @@ def test_founder_sees_overdue_under_today(client, db, monkeypatch):
     assert any(i["title"] == "Сегодняшний реестр" for i in tv["entries"])
     assert all(i["due"] < shown for i in tv["overdue"])
 
-    page = client.get("/dashboard")
+    # dept view shows the full today and overdue section
+    page = client.get(f"/d/finance?month={rec.month}")
     html = page.text
     today_at = html.find('id="today"')
     overdue_at = html.find("Просроченные задачи")
@@ -137,6 +141,11 @@ def test_founder_sees_overdue_under_today(client, db, monkeypatch):
     assert html.find("Сегодняшний реестр") < overdue_at
     assert "Вчерашний реестр" in html[overdue_at:]
     assert first.strftime("%d.%m.%Y") in html[overdue_at:]
+
+    # dashboard view is minimalistic and shows overdue badge instead of full list
+    dash_html = client.get("/dashboard").text
+    assert 'id="today"' not in dash_html
+    assert "Просрочено:" in dash_html
 
 
 def test_issue_author_is_the_user_who_files_it(client, db):
@@ -187,18 +196,22 @@ def test_employee_submit_and_founder_accept(client, db):
         r = client.post(f"/w/finance/{month}/submit", data=data, follow_redirects=False)
         assert r.status_code == 303
 
-    # founder sees them as awaiting review in the today section
+    # founder sees them as awaiting review in the dept view today section, and quick badge on dashboard
     _login(client, "f@x.io")
-    r = client.get("/dashboard")
+    assert "На проверке:" in client.get("/dashboard").text
+    r = client.get(f"/d/finance?month={month}")
     assert "Сдано — на проверке" in r.text
 
     # accept t1
-    r = client.post(f"/d/finance/{month}/review", data={
+    review_data = {
         "task_id": t1.id, "decision": "accept", "comment": "Спасибо", "revision": str(_rev(db)),
-    }, follow_redirects=False)
+    }
+    review_data.update({f"check_{c.key}": "yes" for c in t1.checks})
+    r = client.post(f"/d/finance/{month}/review", data=review_data, follow_redirects=False)
     assert r.status_code == 303
-    # accepted: shows as "Принято", or "Нарушение" when it was submitted late
-    assert "Принято" in client.get("/dashboard").text or "Нарушение" in client.get("/dashboard").text
+    # accepted: shows as "Принято", or "Нарушение" when it was submitted late in dept view
+    dept_text = client.get(f"/d/finance?month={month}").text
+    assert "Принято" in dept_text or "Нарушение" in dept_text
 
     # decline t2 with a comment → task becomes due again
     r = client.post(f"/d/finance/{month}/review", data={
@@ -235,7 +248,8 @@ def test_admin_submits_like_employee(client, db):
     assert client.post(f"/w/finance/{month}/submit", data=data, follow_redirects=False).status_code == 303
 
     _login(client, "f@x.io")
-    assert "Сдано — на проверке" in client.get("/dashboard").text
+    assert "На проверке:" in client.get("/dashboard").text
+    assert "Сдано — на проверке" in client.get(f"/d/finance?month={month}").text
     assert client.post(f"/w/finance/{month}/submit", data=data, follow_redirects=False).status_code == 403
 
 
@@ -309,3 +323,55 @@ def test_strategic_task_flow(client, db):
     s.expire_all()
     task = s.get(StrategicTask, task.id)
     assert task.title == "Автоматизация отчётности v2" and task.deadline == f"{month}-25"
+
+
+def test_finance_attachment_and_founder_radio_checks(client, db):
+    s, dept, rec, maker = db
+    month = current_month()
+    rules = rules_of(rec)
+    tasks = generate_tasks(month, rules, rec.start_date)
+    task = next(t for t in tasks if t.date == local_date(utcnow(), rules.timezone))
+
+    _login(client, "e@x.io")
+    w_html = client.get("/w/finance").text
+    # Employee view shows attachment fields for finance and criteria header without self-scoring radios
+    assert "Вложение к задаче" in w_html
+    assert "Ссылка на Google Таблицу" in w_html
+    assert "Ключевые пункты проверки фаундером" in w_html
+
+    sheet_url = "https://docs.google.com/spreadsheets/d/1BxiMVs0XRA5nFMdKvBdBZjgmUUqptlbs74OgvE2upms/edit"
+    # Employee submits task with optional Google Sheets spreadsheet link and comment, without radio answers
+    r = client.post(f"/w/finance/{month}/submit", data={
+        "task_id": task.id,
+        "revision": str(_rev(db)),
+        "comment": "Сверка выполнена, таблица приложена",
+        "attachment_url": sheet_url,
+    }, follow_redirects=False)
+    assert r.status_code == 303
+
+    # Employee workspace now shows awaiting status and attachment link
+    emp_view = client.get("/w/finance").text
+    assert sheet_url in emp_view
+    assert "Google Таблица" in emp_view
+
+    # Founder opens department page and reviews the task
+    _login(client, "f@x.io")
+    dept_html = client.get(f"/d/finance?month={month}").text
+    assert "Сверка выполнена, таблица приложена" in dept_html
+    assert sheet_url in dept_html
+    # Founder hits radio buttons to confirm key points
+    review_data = {
+        "task_id": task.id,
+        "decision": "accept",
+        "comment": "Всё проверено, остатки сходятся",
+        "revision": str(_rev(db)),
+    }
+    review_data.update({f"check_{c.key}": "yes" for c in task.checks})
+    r = client.post(f"/d/finance/{month}/review", data=review_data, follow_redirects=False)
+    assert r.status_code == 303
+
+    # Check task is now accepted and has confirmed checks in DB
+    s.expire_all()
+    sub = s.scalar(select(TaskReview).where(TaskReview.task_id == task.id, TaskReview.action == "accepted"))
+    assert sub is not None
+    assert sub.comment == "Всё проверено, остатки сходятся"

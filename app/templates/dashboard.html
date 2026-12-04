@@ -62,16 +62,21 @@
       </div>
     </div>
 
-    {% if c.today %}
-      {% set tv = c.today %}
-      {% set dept = row.dept %}
-      {% set rec = c.rec %}
-      {% include "_today_tasks.html" %}
-    {% endif %}
-
-    {% for b in c.blocks %}
-      {{ m.block_card(b, "/d/" ~ slug ~ "?month=" ~ c.month ~ "&block=" ~ b.id ~ "#tasks", c.rules.currency, true) }}
-    {% endfor %}
+    <!-- Minimalistic Helicopter Status Badges -->
+    <div class="dept-quick-status">
+      {% if c.today %}
+        {% if c.today.n_awaiting_total > 0 %}
+          <a href="/d/{{ slug }}#today" class="badge-chip chip-warn">На проверке: {{ c.today.n_awaiting_total }}</a>
+        {% endif %}
+        {% if c.today.n_overdue > 0 %}
+          <a href="/d/{{ slug }}#overdue" class="badge-chip chip-bad">Просрочено: {{ c.today.n_overdue }}</a>
+        {% endif %}
+        {% if c.today.n_awaiting_total == 0 and c.today.n_overdue == 0 %}
+          <span class="badge-chip chip-good">Задачи в графике</span>
+        {% endif %}
+      {% endif %}
+      <span class="badge-chip chip-neutral">Блоков: {{ c.blocks|length }}</span>
+    </div>
   {% endif %}
 
   {% if row.attention %}
@@ -79,8 +84,8 @@
   {% endif %}
 
   <div class="row card-actions">
-    <a class="btn primary-btn-light" href="/d/{{ slug }}">Подробнее об отделе</a>
-    <a class="btn" href="/chat?dept={{ slug }}">Спросить ассистента</a>
+    <a class="btn primary-btn" href="/d/{{ slug }}">Подробнее об отделе →</a>
+    <a class="btn" href="/chat?dept={{ slug }}">Ассистент</a>
   </div>
 </section>
 {% endfor %}

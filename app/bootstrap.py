@@ -1,6 +1,7 @@
 import logging
+from pathlib import Path
 
-from sqlalchemy import select
+from sqlalchemy import select, text
 from sqlalchemy.orm import Session
 
 from app.config import settings
@@ -12,7 +13,24 @@ log = logging.getLogger("kpi.bootstrap")
 
 
 def bootstrap(db: Session) -> None:
-    """Idempotent: ensure the admin account and the Finance department exist."""
+    """Idempotent: ensure schema updates, the admin account, and the Finance department exist."""
+    # Ensure upload directory exists
+    Path("data/uploads/finance").mkdir(parents=True, exist_ok=True)
+
+    # Migrate columns if existing SQLite table doesn't have them yet
+    try:
+        cols = {row[1] for row in db.execute(text("PRAGMA table_info(task_submissions)"))}
+        if cols and "attachment_url" not in cols:
+            db.execute(text("ALTER TABLE task_submissions ADD COLUMN attachment_url VARCHAR(1000)"))
+            log.info("Добавлена колонка attachment_url в task_submissions")
+        if cols and "attachment_name" not in cols:
+            db.execute(text("ALTER TABLE task_submissions ADD COLUMN attachment_name VARCHAR(300)"))
+            log.info("Добавлена колонка attachment_name в task_submissions")
+        db.commit()
+    except Exception as e:
+        log.warning("Миграция колонок task_submissions: %s", e)
+        db.rollback()
+
     if settings.ADMIN_EMAIL and settings.ADMIN_PASSWORD:
         admin = db.scalar(select(User).where(User.email == settings.ADMIN_EMAIL))
         if admin is None:

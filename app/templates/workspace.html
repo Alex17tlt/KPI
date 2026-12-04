@@ -43,16 +43,23 @@
   <div class="task card">
     <div class="task-head">
       <b>{{ r.task.title }}</b>
+      <span class="tag st-awaiting">На проверке</span>
     </div>
     <div class="muted small">Блок {{ r.task.block }} · срок {{ r.task.deadline|msk }} · сдано {{ s.at|msk }}</div>
     {% if s.comment %}<p class="detail">{{ s.comment }}</p>{% endif %}
-    {% for c in r.task.checks %}
-      {% if s.checks_json.get(c.key) is sameas true %}
-        <div class="good">Да — {{ c.label }}</div>
-      {% else %}
-        <div class="bad">Нет — {{ c.label }}</div>
-      {% endif %}
-    {% endfor %}
+    {% if s.attachment_url %}
+    <div class="attachment-pill">
+      <a href="{{ s.attachment_url }}" target="_blank" rel="noopener noreferrer" class="file-link">
+        <span class="file-icon">📎</span> {{ s.attachment_name or 'Прикреплённый документ' }} ↗
+      </a>
+    </div>
+    {% endif %}
+    <div class="muted small" style="margin-top: 6px;">Пункты на проверке у фаундера:</div>
+    <ul class="criteria-list readonly">
+      {% for c in r.task.checks %}
+      <li>{{ c.label }}</li>
+      {% endfor %}
+    </ul>
   </div>
   {% endfor %}
 </div>
@@ -208,6 +215,13 @@
         {% endif %}{% endfor %}
         {% if not ns.failed %}<span class="good">Все проверки пройдены</span>{% endif %}
         {% if r.submission.comment %}<div class="muted">{{ r.submission.comment }}</div>{% endif %}
+        {% if r.submission.attachment_url %}
+        <div class="attachment-pill small" style="margin-top: 4px;">
+          <a href="{{ r.submission.attachment_url }}" target="_blank" rel="noopener noreferrer" class="file-link">
+            <span class="file-icon">📎</span> {{ r.submission.attachment_name or 'Вложение' }} ↗
+          </a>
+        </div>
+        {% endif %}
         {% if rv and rv.accepted_rows.get(r.task.id) %}
         <div class="small">Принял {{ rv.accepted_rows[r.task.id].by_name }}{% if rv.accepted_rows[r.task.id].comment %}: «{{ rv.accepted_rows[r.task.id].comment }}»{% endif %}</div>
         {% endif %}

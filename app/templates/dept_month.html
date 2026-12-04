@@ -270,6 +270,13 @@
               <div class="bad">Сдано после срока ({{ r.submission.at|msk }}, срок {{ r.task.deadline|msk }})</div>
             {% endif %}
             {% if r.submission.comment %}<div class="muted">{{ r.submission.comment }}</div>{% endif %}
+            {% if r.submission.attachment_url %}
+              <div class="attachment-pill small" style="margin-top: 4px;">
+                <a href="{{ r.submission.attachment_url }}" target="_blank" rel="noopener noreferrer" class="file-link">
+                  <span class="file-icon">📎</span> {{ r.submission.attachment_name or 'Вложение' }} ↗
+                </a>
+              </div>
+            {% endif %}
           {% else %}<span class="muted">{{ r.task.detail|truncate(90) }}</span>{% endif %}</td>
     </tr>
     {% else %}<tr><td colspan="6" class="muted">Нет задач с таким статусом.</td></tr>{% endfor %}

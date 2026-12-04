@@ -14,33 +14,47 @@
   {% endif %}
 
   {% if can_submit and not closed %}
-  <form method="post" action="/w/{{ dept.slug }}/{{ rec.month }}/submit">
+  <form method="post" action="/w/{{ dept.slug }}/{{ rec.month }}/submit" enctype="multipart/form-data">
     <input type="hidden" name="task_id" value="{{ r.task.id }}">
     <input type="hidden" name="revision" value="{{ rec.revision }}">
-    {% for c in r.task.checks %}
-    <div class="check">
-      <span>{{ c.label }}</span>
-      <span class="yn">
-        <label><input type="radio" name="check_{{ c.key }}" value="yes" required> Да</label>
-        <label><input type="radio" name="check_{{ c.key }}" value="no"> Нет</label>
-      </span>
+    <div class="task-criteria">
+      <div class="criteria-header"><span class="criteria-icon">✓</span> Ключевые пункты проверки фаундером:</div>
+      <ul class="criteria-list">
+        {% for c in r.task.checks %}
+        <li>{{ c.label }}</li>
+        {% endfor %}
+      </ul>
     </div>
-    {% endfor %}
+
+    {% if dept.slug == 'finance' %}
+    <div class="attachment-box">
+      <div class="attachment-title">Вложение к задаче <span class="muted small">(необязательно)</span></div>
+      <label class="field-item">
+        <span class="small muted">Ссылка на Google Таблицу или документ</span>
+        <input type="url" name="attachment_url" placeholder="https://docs.google.com/spreadsheets/d/...">
+      </label>
+      <label class="field-item">
+        <span class="small muted">Или прикрепить файл (.xlsx, .pdf, .csv и др.)</span>
+        <input type="file" name="attachment_file">
+      </label>
+    </div>
+    {% endif %}
+
     <label class="comment-field">
       <span>Комментарий</span>
-      <textarea name="comment" rows="3" maxlength="4000" placeholder="Обязателен, если есть «Нет»: чего не хватает, кому задан вопрос, когда исправление."></textarea>
+      <textarea name="comment" rows="2" maxlength="4000" placeholder="Комментарий или пояснение к сдаче (необязательно)..."></textarea>
     </label>
     {% if r.status == 'overdue' %}<p class="bad small">Срок прошёл — сдача будет засчитана как нарушение, но её всё равно нужно отметить.</p>{% endif %}
-    <div style="margin-top: 8px;"><button class="primary" type="submit">Сдать</button></div>
+    <div style="margin-top: 10px;"><button class="primary" type="submit">Сдать задачу</button></div>
   </form>
   {% else %}
   <div class="readonly-checks">
-    {% for c in r.task.checks %}
-    <div class="check check-disabled">
-      <span>{{ c.label }}</span>
-      <span class="muted small">Ожидает сдачи</span>
-    </div>
-    {% endfor %}
+    <div class="criteria-header"><span class="criteria-icon">✓</span> Ключевые пункты проверки:</div>
+    <ul class="criteria-list readonly">
+      {% for c in r.task.checks %}
+      <li>{{ c.label }}</li>
+      {% endfor %}
+    </ul>
   </div>
   {% endif %}
 </div>

@@ -11,6 +11,7 @@ from pydantic import ValidationError
 from sqlalchemy import select
 
 from app import models  # noqa: F401
+from app.bootstrap import bootstrap
 from app.db import SessionLocal
 from app.engine import generate_tasks
 from app.engine.schema import Rules
@@ -26,6 +27,7 @@ def _err(e: Exception) -> str:
 def main() -> int:
     problems = 0
     with SessionLocal() as db:
+        bootstrap(db)
         for dept in db.scalars(select(Department).order_by(Department.id)):
             try:
                 rules = Rules.model_validate(dept.rules_json)

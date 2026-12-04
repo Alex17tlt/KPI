@@ -105,8 +105,9 @@ def ensure_current_month(db: Session, dept: Department, month: str) -> MonthReco
 
 
 # ── employee actions ──────────────────────────────────────────────────────────
-def submit_task(db: Session, rec: MonthRecord, user: User, task_id: str, answers: dict[str, str],
-                comment: str, expected: int | None) -> None:
+def submit_task(db: Session, rec: MonthRecord, user: User, task_id: str, answers: dict[str, str] | None = None,
+                comment: str = "", expected: int | None = None,
+                attachment_url: str | None = None, attachment_name: str | None = None) -> None:
     _ensure_open(rec)
     rules = rules_of(rec)
     task = next((t for t in generate_tasks(rec.month, rules, rec.start_date) if t.id == task_id), None)
@@ -115,20 +116,20 @@ def submit_task(db: Session, rec: MonthRecord, user: User, task_id: str, answers
     if any(s.task_id == task_id for s in rec.submissions):
         raise ActionError("Задача уже сдана и ждёт проверки фаундера.")
     checks: dict[str, bool] = {}
-    for c in task.checks:
-        v = answers.get(c.key)
-        if v not in ("yes", "no"):
-            raise ActionError(f"Ответьте на проверку «{c.label}».")
-        checks[c.key] = v == "yes"
+    if answers:
+        for c in task.checks:
+            v = answers.get(c.key)
+            if v in ("yes", "no"):
+                checks[c.key] = v == "yes"
     comment = _text(comment, "Комментарий", 4000, required=False)
-    if not all(checks.values()) and not comment:
-        raise ActionError("Есть ответ «Нет» — добавьте комментарий: чего не хватает, кому задан вопрос "
-                          "и когда ожидается исправление.")
     rev = _bump(db, rec, expected)
     db.add(TaskSubmission(month_id=rec.id, task_id=task_id, at=now_iso(), checks_json=checks,
-                          comment=comment, user_id=user.id, by_name=user.display_name))
+                          comment=comment, attachment_url=attachment_url or None,
+                          attachment_name=attachment_name or None,
+                          user_id=user.id, by_name=user.display_name))
     _log(db, rec, user, "submit", rev, task_id=task_id, title=task.title, checks=checks,
-         late=utcnow() > task.deadline, comment=comment)
+         late=utcnow() > task.deadline, comment=comment,
+         attachment_url=attachment_url or None, attachment_name=attachment_name or None)
     db.commit()
 
 
@@ -152,7 +153,7 @@ def add_analysis(db: Session, rec: MonthRecord, user: User, issue_id: str, text:
 
 # ── founder actions ───────────────────────────────────────────────────────────
 def review_task(db: Session, rec: MonthRecord, user: User, task_id: str, decision: str,
-                comment: str, expected: int | None) -> None:
+                comment: str, expected: int | None, answers: dict[str, str] | None = None) -> None:
     """Accept a submitted task (KPI bonus counts it) or decline it (task becomes due again)."""
     _ensure_open(rec)
     if decision not in ("accept", "decline"):
@@ -167,14 +168,26 @@ def review_task(db: Session, rec: MonthRecord, user: User, task_id: str, decisio
     task = next((t for t in generate_tasks(rec.month, rules, rec.start_date) if t.id == task_id), None)
     rev = _bump(db, rec, expected)
     if decision == "accept":
+        checks: dict[str, bool] = {}
+        if task:
+            for c in task.checks:
+                if answers and c.key in answers:
+                    checks[c.key] = (answers[c.key] == "yes")
+                elif sub.checks_json and c.key in sub.checks_json:
+                    checks[c.key] = bool(sub.checks_json[c.key])
+                else:
+                    checks[c.key] = True
+            sub.checks_json = checks
         db.add(TaskReview(month_id=rec.id, task_id=task_id, action="accepted", comment=comment,
                           user_id=user.id, by_name=user.display_name))
         _log(db, rec, user, "review_accept", rev, task_id=task_id,
-             title=task.title if task else "", comment=comment)
+             title=task.title if task else "", checks=checks, comment=comment)
     else:
         db.add(TaskReview(month_id=rec.id, task_id=task_id, action="declined", comment=comment,
                           snapshot_json={"at": sub.at, "checks": dict(sub.checks_json or {}),
-                                         "comment": sub.comment or "", "by": sub.by_name or ""},
+                                         "comment": sub.comment or "", "by": sub.by_name or "",
+                                         "attachment_url": sub.attachment_url,
+                                         "attachment_name": sub.attachment_name},
                           user_id=user.id, by_name=user.display_name))
         db.delete(sub)
         _log(db, rec, user, "review_decline", rev, task_id=task_id,
