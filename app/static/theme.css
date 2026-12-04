@@ -771,12 +771,28 @@ details.fold > .fold-body { margin-top: 10px; }
 }
 
 /* Finance Attachment Box */
-.attachment-box {
-  background: #f0fdf4;
-  border: 1px dashed #86efac;
+.attachment-fold {
+  margin: 6px 0 2px;
+  border: 1px solid #bbf7d0;
   border-radius: 10px;
-  padding: 12px 14px;
-  margin: 8px 0;
+  background: #f0fdf4;
+}
+.attachment-fold > summary {
+  cursor: pointer;
+  padding: 8px 12px;
+  font-size: 13px;
+  font-weight: 650;
+  color: #166534;
+}
+.attachment-fold[open] > summary {
+  border-bottom: 1px dashed #86efac;
+}
+.attachment-box {
+  background: transparent;
+  border: none;
+  border-radius: 0;
+  padding: 10px 12px 12px;
+  margin: 0;
   display: flex;
   flex-direction: column;
   gap: 8px;
@@ -935,4 +951,47 @@ details.fold > .fold-body { margin-top: 10px; }
   border-color: #fca5a5;
   color: #b91c1c;
 }
+
+/* Founder department lanes: today / review / overdue */
+.today-sec {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  margin-top: 16px;
+  padding: 0;
+  border: none;
+  background: transparent;
+  box-shadow: none;
+}
+.lane {
+  border-radius: 12px;
+  padding: 12px 14px;
+  border: 1px solid var(--line);
+  border-left-width: 4px;
+}
+.lane-today {
+  background: #f8fafc;
+  border-left-color: #2563eb;
+}
+.lane-review {
+  background: #fffbeb;
+  border-color: #fde68a;
+  border-left-color: #d97706;
+}
+.lane-overdue {
+  background: #fef2f2;
+  border-color: #fecaca;
+  border-left-color: #dc2626;
+}
+.lane .today-head { margin-bottom: 4px; }
+.lane .today-item {
+  background: #fff;
+  border: 1px solid rgba(15, 23, 42, 0.06);
+  border-radius: 10px;
+  padding: 10px 12px;
+  margin-top: 8px;
+}
+.lane .today-list { margin: 0; }
+.lane-review .today-item { border-color: #fde68a; }
+.lane-overdue .today-item { border-color: #fecaca; }
 

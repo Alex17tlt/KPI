@@ -27,17 +27,19 @@
     </div>
 
     {% if dept.slug == 'finance' %}
-    <div class="attachment-box">
-      <div class="attachment-title">Вложение к задаче <span class="muted small">(необязательно)</span></div>
-      <label class="field-item">
-        <span class="small muted">Ссылка на Google Таблицу или документ</span>
-        <input type="url" name="attachment_url" placeholder="https://docs.google.com/spreadsheets/d/...">
-      </label>
-      <label class="field-item">
-        <span class="small muted">Или прикрепить файл (.xlsx, .pdf, .csv и др.)</span>
-        <input type="file" name="attachment_file">
-      </label>
-    </div>
+    <details class="attachment-fold">
+      <summary>Вложение к задаче <span class="muted small">(необязательно)</span></summary>
+      <div class="attachment-box">
+        <label class="field-item">
+          <span class="small muted">Ссылка на Google Таблицу или документ</span>
+          <input type="url" name="attachment_url" placeholder="https://docs.google.com/spreadsheets/d/...">
+        </label>
+        <label class="field-item">
+          <span class="small muted">Или прикрепить файл (.xlsx, .pdf, .csv и др.)</span>
+          <input type="file" name="attachment_file">
+        </label>
+      </div>
+    </details>
     {% endif %}
 
     <label class="comment-field">

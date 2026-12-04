@@ -1,16 +1,19 @@
 {% import "_macros.html" as m %}
 {# Shared founder "today" section. Expects: tv (today_view dict), dept, rec, month, user. #}
-<section class="card today-sec" id="today">
+{% set today_work = tv.entries | rejectattr('status', 'equalto', 'awaiting') | list %}
+{% set review_items = (tv.entries | selectattr('status', 'equalto', 'awaiting') | list) + tv.awaiting %}
+<section class="today-sec" id="today">
+  <div class="lane lane-today">
   <div class="today-head">
     <h3 class="h2">Сегодня <span class="muted">· {{ tv.date.strftime('%d.%m.%Y') }}</span></h3>
-    <span class="muted small">{{ tv.n_items }} {{ 'задача' if tv.n_items == 1 else 'задач' }} на сегодня</span>
+    <span class="muted small">{{ today_work|length }} {{ 'задача' if today_work|length == 1 else 'задач' }} в работе</span>
   </div>
 
-  {% if not tv.entries %}
-    <p class="muted">На сегодня задач нет.</p>
+  {% if not today_work %}
+    <p class="muted">На сегодня задач в работе нет.</p>
   {% else %}
   <ul class="today-list">
-    {% for it in tv.entries %}
+    {% for it in today_work %}
     <li class="today-item">
       <div class="today-line">
         {% if it.kind == 'task' %}
@@ -48,10 +51,36 @@
           <span class="tag st-pending">В работе</span>
         {% endif %}
       </div>
-      {% if it.status == 'awaiting' %}
+      {% if it.returned %}
+        <div class="muted small">Возвращена фаундером{% if it.review_comment %}: «{{ it.review_comment }}»{% endif %}</div>
+      {% endif %}
+    </li>
+    {% endfor %}
+  </ul>
+  {% endif %}
+  </div>
+
+  {% if review_items %}
+  <div class="lane lane-review" id="review-queue">
+    <div class="today-head">
+      <h3 class="h2">На проверке</h3>
+      <span class="muted small">{{ review_items|length }} {{ 'задача' if review_items|length == 1 else 'задач' }} ждут решения</span>
+    </div>
+    <ul class="today-list">
+      {% for it in review_items %}
+      <li class="today-item">
+        <div class="today-line">
+          <b>{{ it.title }}</b>
+          {% if it.kind == 'task' %}
+            <span class="muted small">блок {{ it.block }} · срок {{ it.due.strftime('%d.%m.%Y') }} {{ it.time }}</span>
+          {% else %}
+            <span class="muted small">задача фаундера · срок {{ it.due.strftime('%d.%m.%Y') }} {{ it.time }}</span>
+          {% endif %}
+          <span class="tag st-awaiting">Сдано — на проверке</span>
+        </div>
         <div class="muted small">Сдано {{ it.sub.at|msk if it.kind == 'task' else it.sub.submitted_at|msk }}{% if it.emp_comment %} · «{{ it.emp_comment }}»{% endif %}</div>
         {% if it.sub and it.sub.attachment_url %}
-        <div class="attachment-pill" style="margin: 6px 0;">
+        <div class="attachment-pill">
           <a href="{{ it.sub.attachment_url }}" target="_blank" rel="noopener noreferrer" class="file-link">
             <span class="file-icon">📎</span> {{ it.sub.attachment_name or 'Прикреплённый документ / таблица' }} ↗
           </a>
@@ -90,16 +119,14 @@
           {% endfor %}
         </ul>
         {% endif %}
-      {% elif it.returned %}
-        <div class="muted small">Возвращена фаундером{% if it.review_comment %}: «{{ it.review_comment }}»{% endif %}</div>
-      {% endif %}
-    </li>
-    {% endfor %}
-  </ul>
+      </li>
+      {% endfor %}
+    </ul>
+  </div>
   {% endif %}
 
   {% if tv.overdue %}
-  <div class="today-overdue" id="overdue">
+  <div class="lane lane-overdue" id="overdue">
     <div class="today-head">
       <h3 class="h2">Просроченные задачи</h3>
       <span class="muted small">не сданы с прошлых дней · {{ tv.n_overdue }}</span>
@@ -124,62 +151,5 @@
       {% endfor %}
     </ul>
   </div>
-  {% endif %}
-
-  {% if tv.awaiting %}
-  <details class="today-awaiting" open>
-    <summary class="h3">Ожидают проверки (не сегодня) <span class="muted">({{ tv.n_awaiting }})</span></summary>
-    <ul class="today-list">
-      {% for it in tv.awaiting %}
-      <li class="today-item">
-        <div class="today-line">
-          <b>{{ it.title }}</b>
-          <span class="tag st-awaiting">Сдано — на проверке</span>
-        </div>
-        <div class="muted small">Сдано {{ it.sub.at|msk if it.kind == 'task' else it.sub.submitted_at|msk }}{% if it.emp_comment %} · «{{ it.emp_comment }}»{% endif %}</div>
-        {% if it.sub and it.sub.attachment_url %}
-        <div class="attachment-pill" style="margin: 6px 0;">
-          <a href="{{ it.sub.attachment_url }}" target="_blank" rel="noopener noreferrer" class="file-link">
-            <span class="file-icon">📎</span> {{ it.sub.attachment_name or 'Прикреплённый документ / таблица' }} ↗
-          </a>
-        </div>
-        {% endif %}
-        {% if user.is_founder and not closed %}
-        <form method="post" action="{{ '/d/' ~ dept.slug ~ '/' ~ month ~ '/review' if it.kind == 'task' else '/d/' ~ dept.slug ~ '/custom-tasks/' ~ it.id ~ '/review' }}" class="today-review-form">
-          {% if it.kind == 'task' %}
-            <input type="hidden" name="task_id" value="{{ it.id }}">
-            <input type="hidden" name="revision" value="{{ rec.revision }}">
-            {% if it.checks %}
-            <div class="founder-checks-box">
-              <div class="founder-checks-title">Проверка ключевых пунктов задачи:</div>
-              {% for c in it.checks %}
-              <div class="founder-check-item">
-                <span class="founder-check-label">{{ c.label }}</span>
-                <span class="yn-group">
-                  <label class="yn-option yn-yes"><input type="radio" name="check_{{ c.key }}" value="yes" checked> Да</label>
-                  <label class="yn-option yn-no"><input type="radio" name="check_{{ c.key }}" value="no"> Нет</label>
-                </span>
-              </div>
-              {% endfor %}
-            </div>
-            {% endif %}
-          {% endif %}
-          <div class="row today-review">
-            <input name="comment" class="grow" maxlength="2000" placeholder="Комментарий фаундера (необязательно)">
-            <button name="decision" value="accept" class="primary">Принять</button>
-            <button name="decision" value="decline" class="danger">Отклонить и вернуть в работу</button>
-          </div>
-        </form>
-        {% elif it.kind == 'task' and it.checks %}
-        <ul class="check-answers">
-          {% for c in it.checks %}
-            <li class="muted">○ {{ c.label }} (ожидает проверки фаундером)</li>
-          {% endfor %}
-        </ul>
-        {% endif %}
-      </li>
-      {% endfor %}
-    </ul>
-  </details>
   {% endif %}
 </section>
