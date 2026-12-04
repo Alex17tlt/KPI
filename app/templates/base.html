@@ -4,8 +4,7 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>{% block title %}KPI{% endblock %} · Seven Group</title>
-  <link rel="stylesheet" href="/static/style.css?v=20261203-1">
-  <link rel="stylesheet" href="/static/theme.css?v=20261204-1">
+  <link rel="stylesheet" href="/static/app.css?v=20261204-2">
 </head>
 <body>
 {% if impersonating and user %}
@@ -54,5 +53,17 @@
   {% for f in flashes %}<div class="flash {{ f.kind }}">{{ f.msg }}</div>{% endfor %}
   {% block content %}{% endblock %}
 </main>
+<script>
+  // After a redirect such as /d/finance#strategic, open the section the address points at.
+  (function () {
+    function openTarget() {
+      if (!location.hash) return;
+      var el = document.getElementById(decodeURIComponent(location.hash.slice(1)));
+      if (el && el.tagName === 'DETAILS') el.open = true;
+    }
+    openTarget();
+    window.addEventListener('hashchange', openTarget);
+  })();
+</script>
 </body>
 </html>
