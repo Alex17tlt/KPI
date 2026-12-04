@@ -6,8 +6,14 @@
 {% set final = not k.provisional %}
 {% set p = k.score_pct if final else k.potential_score_pct %}
 <div class="stats">
-  <div><b class="{{ score_class(p) }}">{{ p|num }}%</b><span>{{ 'итог' if final else 'прогноз' }} от максимума</span></div>
-  <div><b>{{ (k.bonus if final else k.potential_bonus)|num }} {{ rules.currency }}</b><span>KPI из {{ k.max_bonus|num }}</span></div>
+  <div class="stat-main">
+    <b class="{{ score_class(p) }}">{{ p|num }}%</b>
+    <span>{{ 'итог' if final else 'прогноз' }} от максимума</span>
+  </div>
+  <div class="stat-main">
+    <b>{{ (k.bonus if final else k.potential_bonus)|num }} {{ rules.currency }}</b>
+    <span>KPI из {{ k.max_bonus|num }} {{ rules.currency }}</span>
+  </div>
   <div><b>{{ (k.total if final else k.potential_total)|num }} {{ rules.currency }}</b><span>итого с фиксом {{ rules.fixed|num }}</span></div>
   <div><b>{{ k.penalties_raw|num }} {{ rules.currency }}</b><span>штрафы{% if k.penalties_applied != k.penalties_raw %}, применено {{ k.penalties_applied|num }}{% endif %}</span></div>
   <div><b>{{ k.completed_count }}/{{ k.total_tasks }}</b><span>сдано{% if k.overdue_count %}, <span class="bad">просрочено {{ k.overdue_count }}</span>{% endif %}</span></div>

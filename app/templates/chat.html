@@ -4,7 +4,7 @@
 <div class="page-head">
   <div>
     <h1>AI Ассистент по KPI</h1>
-    <p class="muted">Отвечает по актуальным данным системы. Цифры и формулы рассчитывает движок KPI, ассистент помогает их интерпретировать.</p>
+    <p class="muted subtitle">Отвечает по актуальным данным системы.</p>
   </div>
 </div>
 
@@ -16,7 +16,7 @@
 <form method="post" action="/chat/new" class="chat-reset">
   <input type="hidden" name="dept" value="{{ dept }}">
   <button type="submit" class="btn small-btn" aria-describedby="chat-reset-note">Очистить диалог</button>
-  <small id="chat-reset-note" class="muted">Предыдущие сообщения будут удалены из контекста.</small>
+  <small id="chat-reset-note" class="muted">Предыдущие вопросы удалятся из памяти ассистента.</small>
 </form>
 
 <section class="card chat-transcript" aria-label="История диалога">

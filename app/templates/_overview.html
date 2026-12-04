@@ -50,21 +50,21 @@
           {{ 'Итог KPI' if ov.final else 'Прогноз KPI' }}: {{ ov.score | num }}%
         </title>
         <g fill="none" stroke-width="13" transform="rotate(-90 60 60)">
-          <circle cx="60" cy="60" r="48" stroke="#fda4af"/>
+          <circle cx="60" cy="60" r="48" stroke="var(--kpi-loss)"/>
           {% if bonus_share > 0 %}
-            <circle cx="60" cy="60" r="48" pathLength="100" stroke="#15803d"
+            <circle cx="60" cy="60" r="48" pathLength="100" stroke="var(--kpi-retained)"
                     stroke-dasharray="{{ bonus_share }} {{ 100 - bonus_share }}"/>
           {% endif %}
           {% if penalty_share > 0 %}
-            <circle cx="60" cy="60" r="48" pathLength="100" stroke="#9f1239"
+            <circle cx="60" cy="60" r="48" pathLength="100" stroke="var(--kpi-penalty)"
                     stroke-dasharray="{{ penalty_share }} {{ 100 - penalty_share }}"
                     stroke-dashoffset="{{ -bonus_share }}"/>
           {% endif %}
         </g>
         <text x="60" y="59" text-anchor="middle" font-size="21" font-weight="700"
-              fill="#17233c">{{ ov.score | num }}%</text>
+              fill="currentColor">{{ ov.score | num }}%</text>
         <text x="60" y="75" text-anchor="middle" font-size="10"
-              fill="#52617a">{{ 'итог' if ov.final else 'прогноз' }}</text>
+              fill="var(--muted)">{{ 'итог' if ov.final else 'прогноз' }}</text>
       </svg>
     {% endif %}
 

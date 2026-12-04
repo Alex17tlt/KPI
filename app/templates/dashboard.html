@@ -5,7 +5,6 @@
 <div class="page-head">
   <div>
     <h1>Дашборд <span class="muted">· {{ month }}</span></h1>
-    <p class="muted subtitle">Сводка по всем отделам. Сначала отстающие отделы.</p>
   </div>
 </div>
 
@@ -36,7 +35,7 @@
       <div class="ov-main">
         <div class="money-summary">
           <b>{{ c.money.bonus|num }} {{ c.rules.currency }}</b>
-          <span class="muted">из {{ c.money.max|num }} · {{ c.month }}</span>
+          <span class="muted">из {{ c.money.max|num }}</span>
         </div>
         {{ m.money_bar(c.money, c.rules.currency) }}
 
@@ -75,7 +74,7 @@
           <span class="badge-chip chip-good">Задачи в графике</span>
         {% endif %}
       {% endif %}
-      <span class="badge-chip chip-neutral">Блоков: {{ c.blocks|length }}</span>
+      <span class="badge-chip chip-neutral">{{ c.blocks|length }} {{ 'блок' if c.blocks|length == 1 else 'блоков' }}</span>
     </div>
   {% endif %}
 
@@ -84,8 +83,8 @@
   {% endif %}
 
   <div class="row card-actions">
-    <a class="btn primary-btn" href="/d/{{ slug }}">Подробнее об отделе →</a>
-    <a class="btn" href="/chat?dept={{ slug }}">Ассистент</a>
+    <a class="btn primary-btn" href="/d/{{ slug }}">Открыть отдел</a>
+    <a class="btn" href="/chat?dept={{ slug }}">Спросить ассистента</a>
   </div>
 </section>
 {% endfor %}

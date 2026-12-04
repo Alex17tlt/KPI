@@ -54,7 +54,7 @@
       </a>
     </div>
     {% endif %}
-    <div class="muted small" style="margin-top: 6px;">Пункты на проверке у фаундера:</div>
+    <div class="criteria-header">Пункты на проверке:</div>
     <ul class="criteria-list readonly">
       {% for c in r.task.checks %}
       <li>{{ c.label }}</li>
@@ -74,9 +74,8 @@
   {% endfor %}
 </div>
 
-<h2 class="section">Ближайшие 7 дней <span class="muted">({{ upcoming|length }})</span></h2>
-<details {{ 'open' if not now_tasks }}>
-  <summary>Показать</summary>
+<details class="fold">
+  <summary class="section">Ближайшие 7 дней <span class="muted">({{ upcoming|length }})</span></summary>
   <div class="tasks">
     {% for r in upcoming %}
       {% include "_task_card.html" %}
@@ -108,7 +107,7 @@
         <span>Комментарий</span>
         <textarea name="comment" rows="3" maxlength="4000" placeholder="Необязательно"></textarea>
       </label>
-      <div style="margin-top: 8px;"><button class="primary" type="submit">Сдано</button></div>
+      <div><button class="primary" type="submit">Сдано</button></div>
     </form>
     {% endif %}
   </div>
@@ -216,7 +215,7 @@
         {% if not ns.failed %}<span class="good">Все проверки пройдены</span>{% endif %}
         {% if r.submission.comment %}<div class="muted">{{ r.submission.comment }}</div>{% endif %}
         {% if r.submission.attachment_url %}
-        <div class="attachment-pill small" style="margin-top: 4px;">
+        <div class="attachment-pill small">
           <a href="{{ r.submission.attachment_url }}" target="_blank" rel="noopener noreferrer" class="file-link">
             <span class="file-icon">📎</span> {{ r.submission.attachment_name or 'Вложение' }} ↗
           </a>

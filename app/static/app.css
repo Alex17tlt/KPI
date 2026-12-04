@@ -386,6 +386,8 @@ details[open] > :not(summary) { animation: kpi-reveal 220ms var(--ease); }
 .stats { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: var(--sp-3); margin: 0 0 var(--sp-4); }
 .stats > div { background: var(--subtle); border-radius: var(--radius-sm); padding: var(--sp-3) var(--sp-4); display: flex; flex-direction: column; gap: 2px; }
 .stats b { font-size: 22px; line-height: 1.2; }
+.stats .stat-main { background: var(--card); border: 1px solid var(--line); }
+.stats .stat-main b { font-size: 28px; letter-spacing: -.02em; }
 .stats span { color: var(--muted); font-size: 13px; }
 
 /* ── department card and KPI overview ── */
