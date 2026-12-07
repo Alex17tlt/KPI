@@ -105,7 +105,7 @@
 
   {% if calc.task_adjustments %}
   <div class="adj-list">
-    <h3 class="h3">Задачи фаундера, влияющие на KPI</h3>
+    <h3>Задачи фаундера, влияющие на KPI</h3>
     <ul class="muted small">
       {% for a in calc.task_adjustments %}
       <li>«{{ a.title }}» —
@@ -122,7 +122,7 @@
     <div class="deadline-heading">
       <h3 id="deadline-title">Сроки задач по дням месяца</h3>
     </div>
-    <p class="muted small">Число — день месяца, на который приходится срок задачи.</p>
+    <p class="muted small">Числа — дни, на которые приходятся сроки.</p>
 
     {% set day_labels = {
       'good': 'Все задачи сданы в срок',
@@ -146,6 +146,9 @@
         <span><i class="day {{ kind }}" aria-hidden="true"></i>{{ label }}</span>
       {% endfor %}
     </div>
+    <div class="section-actions">
+      <a class="btn" href="/chat?dept={{ dept.slug | urlencode }}">Спросить ассистента</a>
+    </div>
   </section>
 
   {% if attention %}
@@ -160,8 +163,4 @@
     {% endfor %}
   </div>
 
-  <p class="muted small">
-    Нажмите на блок, чтобы увидеть его задачи ·
-    <a href="/chat?dept={{ dept.slug | urlencode }}">Спросить ассистента</a>
-  </p>
 </section>

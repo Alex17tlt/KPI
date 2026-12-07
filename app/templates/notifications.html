@@ -1,7 +1,7 @@
 {% extends "base.html" %}
 {% block title %}Уведомления{% endblock %}
 {% block content %}
-<h1>Уведомления</h1>
+<div class="page-head"><h1>Уведомления</h1></div>
 <section class="card telegram-card">
   <h2>Telegram</h2>
   {% if not telegram_on %}
@@ -10,7 +10,7 @@
     <p>Уведомления приходят в Telegram.</p>
     <form method="post" action="/notifications/telegram/disconnect"><button>Отключить</button></form>
   {% else %}
-    <p class="muted">Один бот для фаундеров и сотрудников. Откройте его по ссылке из KPI — так чат привяжется к вашей учётной записи.</p>
+    <p class="muted">Откройте бота по ссылке — чат привяжется к вашей учётной записи.</p>
     {% if user.telegram_link_code and bot_username %}
       <p><a class="btn primary-btn" href="https://t.me/{{ bot_username }}?start={{ user.telegram_link_code }}">Открыть бота и подключить</a></p>
     {% elif user.telegram_link_code %}
@@ -25,5 +25,5 @@
   {% if n.body %}<div class="pre">{{ n.body }}</div>{% endif %}
   {% if n.link %}<a href="{{ n.link }}">Открыть</a>{% endif %}
 </div>
-{% else %}<p class="muted">Уведомлений пока нет.</p>{% endfor %}
+{% else %}<div class="card"><p class="muted">Уведомлений пока нет.</p></div>{% endfor %}
 {% endblock %}

@@ -542,6 +542,8 @@ details.sub-fold > summary + * { margin-top: var(--sp-4); }
 .legend i { display: inline-block; width: 10px; height: 10px; border-radius: 3px; flex: none; }
 .legend i.day { width: 10px; height: 10px; min-width: 10px; min-height: 10px; padding: 0; }
 
+.section-actions { display: flex; flex-wrap: wrap; gap: var(--sp-2); margin-top: var(--sp-4); }
+.bv-name::after { content: " →"; color: var(--primary); font-weight: 400; }
 .blocks-v { display: grid; grid-template-columns: repeat(auto-fill, minmax(230px, 1fr)); gap: var(--sp-3); margin-top: var(--sp-4); }
 .bv { display: block; border: 1px solid var(--line); border-radius: var(--radius-sm); padding: var(--sp-3) var(--sp-4); color: var(--text); transition: border-color var(--fast) var(--ease), box-shadow var(--fast) var(--ease); }
 .bv:hover { border-color: var(--primary-border); box-shadow: var(--shadow-sm); text-decoration: none; }
@@ -738,6 +740,8 @@ details.sub-fold > summary + * { margin-top: var(--sp-4); }
   user-select: all;
   letter-spacing: .04em;
 }
+.card.narrow > form > button.primary { width: 100%; margin-top: var(--sp-2); }
+.card.narrow > p:last-child { margin-bottom: 0; }
 .card.narrow ul { padding: 0; list-style: none; }
 .card.narrow ul li { padding: var(--sp-2) 0; }
 

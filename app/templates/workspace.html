@@ -20,6 +20,13 @@
 {% if error %}<div class="flash error">Ошибка расчёта: {{ error }}</div>{% endif %}
 
 {% if calc %}
+<div class="jump-links" aria-label="Разделы страницы">
+  {% if awaiting_tasks %}<a href="#review">На проверке <span class="muted">{{ awaiting_tasks|length }}</span></a>{% endif %}
+  <a href="#custom">Задачи фаундера <span class="muted">{{ custom_tasks|length }}</span></a>
+  <a href="#strategic">Стратегические <span class="muted">{{ strategic_tasks|length }}</span></a>
+  <a href="#issues">Замечания <span class="muted">{{ issues|length }}</span></a>
+</div>
+
 <section class="card">
   {{ m.summary(calc, rules) }}
   {% if calc.task_adjustments %}
@@ -33,7 +40,7 @@
     {% endfor %}
   </ul>
   {% endif %}
-  <details><summary>По блокам</summary>{{ m.blocks_table(calc) }}</details>
+  <details class="sub-fold"><summary>Показать блоки</summary>{{ m.blocks_table(calc) }}</details>
 </section>
 
 {% if awaiting_tasks %}
