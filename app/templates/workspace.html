@@ -127,7 +127,7 @@
   <div class="fold-body">
 {% set stg_labels = {'todo': 'Не начата', 'in_progress': 'В работе', 'done': 'Выполнена'} %}
 {% for t in strategic_tasks %}
-<div class="card task strategic-item">
+<div class="card task task-inset strategic-item">
   <div class="task-head">
     <b>{{ t.title }}</b>
     {% if t.status == 'done' %}<span class="tag st-done">Выполнена</span>

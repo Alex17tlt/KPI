@@ -206,7 +206,7 @@
 
   {% set stg_labels = {'todo': 'Не начата', 'in_progress': 'В работе', 'done': 'Выполнена'} %}
   {% for t in strategic_tasks %}
-  <div class="card task strategic-item">
+  <div class="card task task-inset strategic-item">
     <div class="task-head">
       <b>{{ t.title }}</b>
       <span class="tag st-{{ 'done' if t.status == 'done' else ('pending' if t.status == 'todo' else 'awaiting') }}">{{ stg_labels.get(t.status, t.status) }}</span>
@@ -272,7 +272,7 @@
       <td>{% if r.submission %}
             {% set ns = namespace(failed=false) %}
             {% for c in r.task.checks %}{% if r.submission.checks.get(c.key) is not sameas true %}
-              <div class="bad">✗ {{ c.label }}</div>{% set ns.failed = true %}
+              <div class="bad">✕ {{ c.label }}</div>{% set ns.failed = true %}
             {% endif %}{% endfor %}
             {% if not ns.failed %}<span class="good">Все проверки пройдены</span>{% endif %}
             {% if r.status == 'violation' and r.submission.at > r.task.deadline %}
@@ -323,6 +323,7 @@
 
 <details class="card" id="audit">
   <summary>Журнал действий ({{ audit|length }})</summary>
+  <div class="scroll">
   <table>
     <tbody>
     {% for a in audit %}
@@ -335,6 +336,7 @@
     {% else %}<tr><td class="muted">Записей нет.</td></tr>{% endfor %}
     </tbody>
   </table>
+  </div>
 </details>
 
 {% if user.is_founder %}

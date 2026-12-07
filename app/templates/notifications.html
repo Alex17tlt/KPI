@@ -12,7 +12,7 @@
   {% else %}
     <p class="muted">Откройте бота по ссылке — чат привяжется к вашей учётной записи.</p>
     {% if user.telegram_link_code and bot_username %}
-      <p><a class="btn primary-btn" href="https://t.me/{{ bot_username }}?start={{ user.telegram_link_code }}">Открыть бота и подключить</a></p>
+      <p><a class="btn primary" href="https://t.me/{{ bot_username }}?start={{ user.telegram_link_code }}">Открыть бота и подключить</a></p>
     {% elif user.telegram_link_code %}
       <p>Отправьте боту команду <b>/start {{ user.telegram_link_code }}</b></p>
     {% endif %}

@@ -4,7 +4,10 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>{% block title %}KPI{% endblock %} · Seven Group</title>
-  <link rel="stylesheet" href="/static/app.css?v=20261204-2">
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="/static/app.css?v=20261207-1">
 </head>
 <body>
 {% if impersonating and user %}
@@ -22,16 +25,16 @@
     {% if user %}
     <nav>
       {% if user.is_founder or user.role == 'viewer' %}
-        <a href="/dashboard">Дашборд</a>
+        <a href="/dashboard" class="{{ 'active' if request.url.path.startswith('/dashboard') or request.url.path.startswith('/d/') }}">Дашборд</a>
       {% endif %}
       {% if user.is_founder or user.role in ('viewer', 'employee') %}
-        <a href="/chat">AI Ассистент</a>
+        <a href="/chat" class="{{ 'active' if request.url.path.startswith('/chat') }}">AI Ассистент</a>
       {% endif %}
       {% if user.role == 'employee' %}
-        <a href="/w">Рабочее место</a>
+        <a href="/w" class="{{ 'active' if request.url.path.startswith('/w') }}">Рабочее место</a>
       {% endif %}
       {% if user.is_admin %}
-        <a href="/admin/users">Пользователи</a>
+        <a href="/admin/users" class="{{ 'active' if request.url.path.startswith('/admin') }}">Пользователи</a>
       {% endif %}
       {% if user.is_admin and not impersonating %}
         <span class="view-switch">

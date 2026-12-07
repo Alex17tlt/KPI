@@ -115,7 +115,7 @@
         {% elif it.kind == 'task' and it.checks %}
         <ul class="check-answers">
           {% for c in it.checks %}
-            <li class="muted">○ {{ c.label }} (ожидает проверки фаундером)</li>
+            <li class="muted"><i class="dot-pending" aria-hidden="true"></i>{{ c.label }} (ожидает проверки фаундером)</li>
           {% endfor %}
         </ul>
         {% endif %}
