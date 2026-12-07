@@ -7,7 +7,7 @@
 </div>
 
 {% if preview %}
-<section class="card">
+<section class="card preview-card">
   <h2>Предпросмотр</h2>
   {% if preview.diff %}
     <ul>{% for d in preview.diff %}<li>{{ d }}</li>{% endfor %}</ul>
@@ -41,7 +41,7 @@
     </tbody>
   </table>
   {% endif %}
-  <p class="muted">Новые значения применены к фактическим данным последних месяцев. Ничего не сохранено.</p>
+  <p class="muted small">Расчёт на данных последних месяцев. Ничего не сохранено.</p>
 </section>
 {% endif %}
 
@@ -64,7 +64,7 @@
   </div>
 
   <h2>Веса блоков</h2>
-  <p class="muted">Сумма блоков не может превышать максимум KPI. 0 — блок отключён.</p>
+  <p class="muted small">Сумма блоков не больше максимума KPI. 0 — блок отключён.</p>
   <table>
     <tbody>
     {% for b in base.blocks %}
@@ -106,7 +106,7 @@
   <label class="checkbox"><input type="radio" name="scope" value="month" {{ 'checked' if scope == 'month' }} {{ 'disabled' if not month_editable }}> Только месяц {{ month }}</label>
   <label class="checkbox"><input type="radio" name="scope" value="template" {{ 'checked' if scope == 'template' }}> Только шаблон (с нового месяца)</label>
 
-  <label>Причина изменения (обязательна для сохранения)
+  <label>Причина изменения
     <textarea name="reason" rows="2" maxlength="2000">{{ values.get('reason', '') }}</textarea></label>
 
   <div class="row">

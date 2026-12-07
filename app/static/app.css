@@ -375,6 +375,33 @@ details:not([open]) > :not(summary) { display: none; }
 details[open] > :not(summary) { animation: kpi-reveal 220ms var(--ease); }
 @keyframes kpi-reveal { from { opacity: 0; transform: translateY(-4px); } to { opacity: 1; transform: none; } }
 
+/* ── quick links to page sections ── */
+.jump-links { display: flex; flex-wrap: wrap; gap: var(--sp-2); margin: 0 0 var(--sp-6); }
+.jump-links a {
+  padding: 6px 14px;
+  border-radius: 999px;
+  border: 1px solid var(--line);
+  background: var(--card);
+  color: var(--text-2);
+  font-size: 13px;
+  font-weight: 500;
+  transition: border-color var(--fast) var(--ease), color var(--fast) var(--ease), background var(--fast) var(--ease);
+}
+.jump-links a:hover { text-decoration: none; border-color: var(--primary-border); background: var(--primary-soft); color: var(--primary-hover); }
+.jump-links .muted { font-weight: 400; }
+
+/* quieter nested "add / edit" disclosures */
+details.sub-fold { margin: var(--sp-3) 0 0; }
+details.sub-fold > summary {
+  color: var(--primary);
+  font-weight: 500;
+  font-size: 14px;
+  width: fit-content;
+  border-radius: 4px;
+}
+details.sub-fold > summary:hover { text-decoration: underline; }
+details.sub-fold > summary + * { margin-top: var(--sp-4); }
+
 /* ── page header actions and filters ── */
 .inline-form { display: inline-block; }
 .filters { display: flex; flex-wrap: wrap; gap: var(--sp-2); font-size: 13px; }
@@ -683,6 +710,16 @@ details[open] > :not(summary) { animation: kpi-reveal 220ms var(--ease); }
 .suggest form { margin: 0; }
 .suggest-btn { font-size: 13px; padding: 6px 14px; border-radius: 999px; }
 .suggest-btn:hover { background: var(--primary-soft); border-color: var(--primary-border); color: var(--primary-hover); }
+
+/* ── rules editor preview ── */
+.preview-card { border-color: var(--primary-border); background: var(--subtle); }
+
+/* ── admin users table ── */
+.users-table td:first-child { white-space: nowrap; }
+.users-table .btn-quiet { font-size: 13px; padding: 6px 12px; }
+.users-table td.actions { min-width: 220px; }
+.users-table td.actions > form { flex: 1 1 100%; }
+.users-table td.actions > form:first-child > button { width: 100%; }
 
 /* ── notifications ── */
 .telegram-card h2 { margin-bottom: var(--sp-2); }

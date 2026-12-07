@@ -32,7 +32,16 @@
 
 {% if calc %}{% include "_overview.html" %}{% endif %}
 
-<details class="card" id="metrics"><summary class="h2">Показатели</summary>
+<div class="jump-links" aria-label="Разделы страницы">
+  <a href="#metrics">Показатели</a>
+  <a href="#issues">Замечания <span class="muted">{{ issues|length }}</span></a>
+  <a href="#custom">Задачи фаундера <span class="muted">{{ custom_tasks|length }}</span></a>
+  <a href="#strategic">Стратегические <span class="muted">{{ strategic_tasks|length }}</span></a>
+  {% if calc %}<a href="#tasks">Задачи <span class="muted">{{ counts.get('', 0) }}</span></a>{% endif %}
+  <a href="#closure">Закрытие</a>
+</div>
+
+<details class="card" id="metrics"><summary class="h2">Показатели <span class="muted">{{ rules.metrics|length }}</span></summary>
   {% if rules.metrics %}
   <form method="post" action="/d/{{ dept.slug }}/{{ month }}/metrics" class="stack">
     <input type="hidden" name="revision" value="{{ rec.revision }}">
@@ -87,7 +96,7 @@
   </div>
 
   {% if user.is_founder and not closed %}
-  <details><summary>Добавить замечание</summary>
+  <details class="sub-fold"><summary>Добавить замечание</summary>
     <form method="post" action="/d/{{ dept.slug }}/{{ month }}/issue" class="grid-form">
       <input type="hidden" name="revision" value="{{ rec.revision }}">
       <label>Дата<input type="date" name="date" value="{{ today_max }}" min="{{ rec.start_date }}" max="{{ today_max }}" required></label>
@@ -108,7 +117,7 @@
 <details class="card" id="custom" {{ 'open' if custom_tasks|selectattr('status', 'equalto', 'submitted')|list else '' }}>
   <summary class="h2">Задачи от фаундера <span class="muted">({{ custom_tasks|length }})</span></summary>
   {% if user.is_founder and not closed %}
-  <details><summary>Добавить задачу</summary>
+  <details class="sub-fold"><summary>Добавить задачу</summary>
     <form method="post" action="/d/{{ dept.slug }}/custom-tasks" class="grid-form">
       <label>Название<input name="title" maxlength="300" required></label>
       <label>Дедлайн<input type="date" name="due_date" required></label>
@@ -182,7 +191,7 @@
 <details class="card" id="strategic">
   <summary class="h2">Стратегические задачи <span class="muted">({{ strategic_tasks|length }})</span></summary>
   {% if user.is_founder %}
-  <details><summary>Добавить стратегическую задачу</summary>
+  <details class="sub-fold"><summary>Добавить стратегическую задачу</summary>
     <form method="post" action="/d/{{ dept.slug }}/strategic" class="grid-form">
       <label>Название<input name="title" maxlength="300" required></label>
       <label>Дедлайн<input type="date" name="deadline"></label>
@@ -271,7 +280,7 @@
             {% endif %}
             {% if r.submission.comment %}<div class="muted">{{ r.submission.comment }}</div>{% endif %}
             {% if r.submission.attachment_url %}
-              <div class="attachment-pill small" style="margin-top: 4px;">
+              <div class="attachment-pill small">
                 <a href="{{ r.submission.attachment_url }}" target="_blank" rel="noopener noreferrer" class="file-link">
                   <span class="file-icon">📎</span> {{ r.submission.attachment_name or 'Вложение' }} ↗
                 </a>
@@ -307,7 +316,7 @@
         <input name="note" class="grow" placeholder="Основание закрытия: что проверено" required>
         <button class="primary">Закрыть месяц</button>
       </form>
-      <p class="muted">Закрыть можно после окончания месяца по Москве, когда наступили все сроки, заполнены показатели и правила не черновик. Закрытие фиксирует расчёт.</p>
+      <p class="muted small">Закрыть можно после окончания месяца, когда прошли все сроки, заполнены показатели и правила подтверждены.</p>
     {% endif %}
   {% else %}<p class="muted">{{ 'Месяц закрыт.' if closed else 'Месяц открыт.' }}</p>{% endif %}
 </details>

@@ -1,10 +1,15 @@
 {% extends "base.html" %}
 {% block title %}Пользователи{% endblock %}
 {% block content %}
-<h1>Пользователи {% if pending %}<span class="tag warn">Ожидают подтверждения: {{ pending }}</span>{% endif %}</h1>
+<div class="page-head">
+  <div>
+    <h1>Пользователи</h1>
+    {% if pending %}<span class="tag warn">Ожидают подтверждения: {{ pending }}</span>{% endif %}
+  </div>
+</div>
 
 <div class="scroll">
-<table>
+<table class="users-table">
   <thead><tr><th>Почта</th><th>Имя</th><th>Роль</th><th>Статус</th><th>Отдел</th><th>Последний вход</th><th>Действия</th></tr></thead>
   <tbody>
   {% for u in users %}
@@ -25,9 +30,9 @@
     <td class="actions">
       <form id="f{{ u.id }}" method="post" action="/admin/users/{{ u.id }}"><button class="primary">Сохранить</button></form>
       {% if u.id != user.id %}
-      <form method="post" action="/admin/users/{{ u.id }}/reset-password" onsubmit="return confirm('Сбросить пароль и выдать временный?')"><button>Временный пароль</button></form>
-      <form method="post" action="/admin/users/{{ u.id }}/send-reset"><button>Письмо для сброса</button></form>
-      {% if u.status == 'active' %}<form method="post" action="/admin/users/{{ u.id }}/impersonate"><button>Войти как</button></form>{% endif %}
+      <form method="post" action="/admin/users/{{ u.id }}/reset-password" onsubmit="return confirm('Сбросить пароль и выдать временный?')"><button class="btn-quiet">Временный пароль</button></form>
+      <form method="post" action="/admin/users/{{ u.id }}/send-reset"><button class="btn-quiet">Письмо для сброса</button></form>
+      {% if u.status == 'active' %}<form method="post" action="/admin/users/{{ u.id }}/impersonate"><button class="btn-quiet">Войти как</button></form>{% endif %}
       <form method="post" action="/admin/users/{{ u.id }}/delete" onsubmit="return confirm({{ ('Удалить ' ~ u.email ~ '? Учётная запись будет удалена безвозвратно.')|tojson }})"><button class="danger">Удалить</button></form>
       {% endif %}
     </td>
