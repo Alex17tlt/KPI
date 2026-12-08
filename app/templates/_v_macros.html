@@ -1,0 +1,21 @@
+{# Toolbar for card lists: search box + optional client-side status chips. filters = [(value, label, count), ...] #}
+{% macro tools(filters=None) -%}
+<div class="vtools">
+  <input type="search" class="vsearch" data-vsearch placeholder="Поиск по названию…" aria-label="Поиск">
+  {% if filters %}
+  <div class="vchips" role="group" aria-label="Фильтр">
+    <button type="button" class="vchipbtn on" data-vfilter="">Все</button>
+    {% for val, label, n in filters %}<button type="button" class="vchipbtn" data-vfilter="{{ val }}">{{ label }} <span>{{ n }}</span></button>{% endfor %}
+  </div>
+  {% endif %}
+</div>
+{%- endmacro %}
+
+{# Wrapper pieces so every list pages / scrolls the same way. #}
+{% macro list_start(page=12) -%}
+<div class="vlist" data-vlist data-mode="{{ vmode }}" data-page="{{ page }}"><div class="vscroll"><div class="vgrid" data-vitems>
+{%- endmacro %}
+{% macro list_end(empty_text) -%}
+</div><p class="vempty" data-vempty hidden>Ничего не найдено</p></div>
+<button type="button" class="vmore" data-vmore hidden>Показать ещё</button></div>
+{%- endmacro %}

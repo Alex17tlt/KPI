@@ -63,9 +63,13 @@
         </ul>
         {% endif %}
       {% endif %}
+      {% if fx %}
+      <textarea class="vauto" name="comment" rows="1" maxlength="2000" placeholder="Комментарий (необязательно)" aria-label="Комментарий"></textarea>
+      {% else %}
       <details class="vcomment"><summary>Добавить комментарий</summary>
         <input name="comment" maxlength="2000" placeholder="Комментарий (необязательно)">
       </details>
+      {% endif %}
       <div class="vactions">
         <button name="decision" value="accept" class="primary">Принять</button>
         <button name="decision" value="decline" class="vghost-danger">Вернуть</button>
