@@ -1,9 +1,0 @@
-{# Overdue lane, folded; opens itself when something is overdue. #}
-{% if today.overdue %}
-<details class="card fold-row fold-bad" id="overdue" open>
-  <summary class="h2">Просроченные задачи <span class="count-pill count-bad">{{ today.overdue|length }}</span></summary>
-  <div class="fcards">
-    {% for it in today.overdue %}{% set mode = 'overdue' %}{% include "_founder_task_card.html" %}{% endfor %}
-  </div>
-</details>
-{% endif %}

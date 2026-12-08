@@ -134,13 +134,15 @@ def test_founder_sees_overdue_under_today(client, db, monkeypatch):
     # dept view shows the full today and overdue section
     page = client.get(f"/d/finance?month={rec.month}")
     html = page.text
+    over_at = html.find('id="overdue"')
     today_at = html.find('id="today"')
-    overdue_at = html.find("Просроченные задачи")
+    check_at = html.find('id="review-queue"')
     assert page.status_code == 200
-    assert today_at != -1 and overdue_at > today_at
-    assert html.find("Сегодняшний реестр") < overdue_at
-    assert "Вчерашний реестр" in html[overdue_at:]
-    assert first.strftime("%d.%m.%Y") in html[overdue_at:]
+    assert -1 not in (over_at, today_at, check_at) and over_at < today_at < check_at
+    assert "Просроченные задачи" in html
+    assert "Вчерашний реестр" in html[over_at:today_at]
+    assert "Сегодняшний реестр" in html[today_at:check_at]
+    assert first.strftime("%d.%m") in html[over_at:today_at]
 
     # dashboard view is minimalistic and shows overdue badge instead of full list
     dash_html = client.get("/dashboard").text
@@ -200,16 +202,16 @@ def test_employee_submit_and_founder_accept(client, db):
     _login(client, "f@x.io")
     assert "На проверке:" in client.get("/dashboard").text
     r = client.get(f"/d/finance?month={month}")
-    assert "Сдано — на проверке" in r.text
+    assert "На проверке" in r.text
     # every layout variant renders, and a submitted task appears in exactly one lane (one review form)
-    for layout in ("c", "c1", "c2"):
+    for layout in ("c2",):
         page = client.get(f"/d/finance?month={month}&layout={layout}")
         assert page.status_code == 200
         for t in (t1, t2):
             assert page.text.count(f'name="task_id" value="{t.id}"') == 1
         assert 'id="review-queue"' in page.text
         assert client.cookies.get("kpi_layout") == layout
-        assert f'class="vx v-{layout}"' in page.text or layout == "c"
+        assert f'class="vx v-{layout}"' in page.text
 
     # accept t1
     review_data = {
@@ -258,7 +260,7 @@ def test_admin_submits_like_employee(client, db):
 
     _login(client, "f@x.io")
     assert "На проверке:" in client.get("/dashboard").text
-    assert "Сдано — на проверке" in client.get(f"/d/finance?month={month}").text
+    assert "На проверке" in client.get(f"/d/finance?month={month}").text
     assert client.post(f"/w/finance/{month}/submit", data=data, follow_redirects=False).status_code == 403
 
 

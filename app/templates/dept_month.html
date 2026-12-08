@@ -32,7 +32,7 @@
 
 {% if calc and today %}
 <div class="layout-switch" aria-label="Вариант макета">Макет:
-  {% for k in ['c', 'c1', 'c2'] %}<a href="?month={{ month }}&amp;layout={{ k }}" class="{{ 'on' if layout == k }}">{{ k|upper }}</a>{% endfor %}
+  {% for k in ['c2', 'c2a', 'c2b'] %}<a href="?month={{ month }}&amp;layout={{ k }}" class="{{ 'on' if layout == k }}">{{ k|upper }}</a>{% endfor %}
 </div>
 {% include "_founder_layout_" ~ layout ~ ".html" %}
 {% else %}

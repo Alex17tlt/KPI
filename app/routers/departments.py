@@ -26,7 +26,7 @@ from app.services.visuals import attention, overview
 from app.web import flash, form_dict, form_int, render, run_action
 
 router = APIRouter()
-LAYOUTS = ("c", "c1", "c2")
+LAYOUTS = ("c2", "c2a", "c2b")
 
 
 @router.get("/d/{slug}")
@@ -39,7 +39,7 @@ def department_month(request: Request, slug: str, month: str | None = None, stat
     rec = ensure_current_month(db, dept, month) if user.is_founder else find_month(db, dept.id, month)
     months = month_list(db, dept.id)
     chosen = layout if layout in LAYOUTS else None
-    layout = chosen or (request.cookies.get("kpi_layout") if request.cookies.get("kpi_layout") in LAYOUTS else "c")
+    layout = chosen or (request.cookies.get("kpi_layout") if request.cookies.get("kpi_layout") in LAYOUTS else "c2")
     ctx = {"layout": layout, "dept": dept, "month": month, "rec": rec, "months": months, "status": status, "block": block}
     tzname = department_rules(dept).timezone
     today = local_date(utcnow(), tzname)
