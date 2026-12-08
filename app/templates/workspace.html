@@ -1,5 +1,7 @@
 {% extends "base.html" %}
 {% import "_macros.html" as m %}
+{% import "_v_icons.html" as icons %}
+{% from "_v_lists.html" import tools, list_start, list_end with context %}
 {% block title %}Рабочее место · {{ dept.name }}{% endblock %}
 {% block content %}
 <div class="page-head">
@@ -20,207 +22,253 @@
 {% if error %}<div class="flash error">Ошибка расчёта: {{ error }}</div>{% endif %}
 
 {% if calc %}
-<div class="jump-links" aria-label="Разделы страницы">
-  {% if awaiting_tasks %}<a href="#review">На проверке <span class="muted">{{ awaiting_tasks|length }}</span></a>{% endif %}
-  <a href="#custom">Задачи фаундера <span class="muted">{{ custom_tasks|length }}</span></a>
-  <a href="#strategic">Стратегические <span class="muted">{{ strategic_tasks|length }}</span></a>
-  <a href="#issues">Замечания <span class="muted">{{ issues|length }}</span></a>
-</div>
-
-<section class="card">
-  {{ m.summary(calc, rules) }}
-  {% if calc.task_adjustments %}
-  <ul class="muted small adj-list">
-    {% for a in calc.task_adjustments %}
-    <li>«{{ a.title }}» —
-      {% if a.status == 'done' and a.plus %}+{{ a.plus|num }} {{ rules.currency }} (выполнена)
-      {% elif a.status == 'missed' and a.minus %}−{{ a.minus|num }} {{ rules.currency }} (не выполнена)
-      {% else %}срок не прошёл, KPI пока не меняется{% endif %}
-    </li>
-    {% endfor %}
-  </ul>
-  {% endif %}
-  <details class="sub-fold"><summary>Показать блоки</summary>{{ m.blocks_table(calc) }}</details>
-</section>
-
-{% if awaiting_tasks %}
-<h2 class="section" id="review">На проверке у фаундера <span class="muted">({{ awaiting_tasks|length }})</span></h2>
-<div class="tasks">
-  {% for it in awaiting_tasks %}{% set r = it.r %}{% set s = it.sub %}
-  <div class="task card">
-    <div class="task-head">
-      <b>{{ r.task.title }}</b>
-      <span class="tag st-awaiting">На проверке</span>
-    </div>
-    <div class="muted small">Блок {{ r.task.block }} · срок {{ r.task.deadline|msk }} · сдано {{ s.at|msk }}</div>
-    {% if s.comment %}<p class="detail">{{ s.comment }}</p>{% endif %}
-    {% if s.attachment_url %}
-    <div class="attachment-pill">
-      <a href="{{ s.attachment_url }}" target="_blank" rel="noopener noreferrer" class="file-link">
-        <span class="file-icon">📎</span> {{ s.attachment_name or 'Прикреплённый документ' }} ↗
-      </a>
-    </div>
-    {% endif %}
-    <div class="criteria-header">Пункты на проверке:</div>
-    <ul class="criteria-list readonly">
-      {% for c in r.task.checks %}
-      <li>{{ c.label }}</li>
-      {% endfor %}
-    </ul>
-  </div>
-  {% endfor %}
-</div>
-{% endif %}
-
-<h2 class="section">Сейчас <span class="muted">({{ now_tasks|length }})</span></h2>
-<div class="tasks">
-  {% for r in now_tasks %}
-    {% include "_task_card.html" %}
-  {% else %}
-    <p class="muted">На сегодня всё сдано.</p>
-  {% endfor %}
-</div>
-
-<details class="fold">
-  <summary class="section">Ближайшие 7 дней <span class="muted">({{ upcoming|length }})</span></summary>
-  <div class="tasks">
-    {% for r in upcoming %}
-      {% include "_task_card.html" %}
-    {% else %}
-      <p class="muted">Задач нет.</p>
-    {% endfor %}
-  </div>
-</details>
-
-<details class="fold" id="custom">
-  <summary class="section">Задачи от фаундера <span class="muted">({{ custom_tasks|length }})</span></summary>
-  <div class="tasks">
-  {% for t in custom_tasks %}
-  <div class="task card {{ 'late' if t.status in ('todo', 'declined') and t.due_date < rec.start_date }}">
-    <div class="task-head">
-      <b>{{ t.title }}</b>
-      {% if t.status == 'submitted' %}<span class="tag st-awaiting">Сдано — на проверке</span>
-      {% elif t.status == 'declined' %}<span class="tag st-overdue">Возвращена</span>
-      {% else %}<span class="tag st-pending">К выполнению</span>{% endif %}
-    </div>
-    <div class="muted small">Дедлайн: {{ t.due_date }} {{ t.due_time }}{% if t.kpi_impact %} · влияет на KPI: +{{ t.bonus_amount|num }} если выполнена{% if t.penalty_amount %}, −{{ t.penalty_amount|num }} если нет{% endif %}{% endif %}</div>
-    {% if t.detail %}<p class="detail">{{ t.detail }}</p>{% endif %}
-    {% if t.status == 'declined' and t.review_comment %}
-    <div class="flash warn">Фаундер: «{{ t.review_comment }}» — сдайте задачу снова.</div>
-    {% endif %}
-    {% if t.status in ('todo', 'declined') and can_submit and not closed %}
-    <form method="post" action="/w/{{ dept.slug }}/custom/{{ t.id }}/submit">
-      <label class="comment-field">
-        <span>Комментарий</span>
-        <textarea name="comment" rows="3" maxlength="4000" placeholder="Необязательно"></textarea>
-      </label>
-      <div><button class="primary" type="submit">Сдано</button></div>
-    </form>
-    {% endif %}
-  </div>
-  {% else %}<p class="muted">Задач от фаундера нет.</p>{% endfor %}
-  </div>
-</details>
-
-<details class="fold" id="strategic">
-  <summary class="section">Стратегические задачи <span class="muted">({{ strategic_tasks|length }})</span></summary>
-  <div class="fold-body">
+{% set n_over = overdue_tasks|length %}
+{% set n_today = today_tasks|length %}
+{% set n_wait = awaiting_tasks|length %}
 {% set stg_labels = {'todo': 'Не начата', 'in_progress': 'В работе', 'done': 'Выполнена'} %}
-{% for t in strategic_tasks %}
-<div class="card task task-inset strategic-item">
-  <div class="task-head">
-    <b>{{ t.title }}</b>
-    {% if t.status == 'done' %}<span class="tag st-done">Выполнена</span>
-    {% elif t.status == 'in_progress' %}<span class="tag st-awaiting">В работе</span>
-    {% else %}<span class="tag st-pending">Не начата</span>{% endif %}
-  </div>
-  <div class="muted small">{% if t.deadline %}Дедлайн: {{ t.deadline }}{% if t.kpi_impact %} · {% endif %}{% endif %}{% if t.kpi_impact %}влияет на KPI: +{{ t.bonus_amount|num }} если выполнена{% if t.penalty_amount %}, −{{ t.penalty_amount|num }} если нет{% endif %}{% endif %}</div>
-  {% if t.detail %}<p class="detail">{{ t.detail }}</p>{% endif %}
-  <div class="row actions">
-    {% if can_submit and t.status != 'in_progress' and t.status != 'done' %}
-    <form method="post" action="/w/{{ dept.slug }}/strategic/{{ t.id }}/status">
-      <input type="hidden" name="status" value="in_progress"><button>В работу</button>
-    </form>
+<div class="vx">
+  <nav class="vtiles" role="tablist" aria-label="Разделы">
+    <a href="#tab-tasks" data-tab="tasks" role="tab" class="vtile vtile-main">
+      <span class="vtile-ico">{{ icons.i('tasks') }}</span>
+      <span class="vtile-label">Задачи</span>
+      <span class="vtile-num">{{ n_today + n_over }}</span>
+      <span class="vtile-sub">
+        <span>{{ n_today }} сейчас</span> ·
+        <span class="{{ 'is-bad' if n_over }}">{{ n_over }} просрочено</span> ·
+        <span class="{{ 'is-warn' if n_wait }}">{{ n_wait }} на проверке</span>
+      </span>
+    </a>
+    <a href="#upcoming" data-tab="upcoming" role="tab" class="vtile">
+      <span class="vtile-ico">{{ icons.i('clock') }}</span><span class="vtile-label">Ближайшие 7 дней</span><span class="vtile-num">{{ upcoming|length }}</span></a>
+    <a href="#custom" data-tab="custom" role="tab" class="vtile">
+      <span class="vtile-ico">{{ icons.i('founder') }}</span><span class="vtile-label">От фаундера</span><span class="vtile-num">{{ custom_tasks|length }}</span></a>
+    <a href="#strategic" data-tab="strategic" role="tab" class="vtile">
+      <span class="vtile-ico">{{ icons.i('strategic') }}</span><span class="vtile-label">Стратегические</span><span class="vtile-num">{{ strategic_tasks|length }}</span></a>
+    <a href="#issues" data-tab="issues" role="tab" class="vtile">
+      <span class="vtile-ico">{{ icons.i('analytics') }}</span><span class="vtile-label">Замечания</span><span class="vtile-num">{{ issues|length }}</span></a>
+    <a href="#done" data-tab="done" role="tab" class="vtile">
+      <span class="vtile-ico">{{ icons.i('all') }}</span><span class="vtile-label">Сданные</span><span class="vtile-num">{{ done|length }}</span></a>
+    <a href="#forecast" data-tab="forecast" role="tab" class="vtile">
+      <span class="vtile-ico">{{ icons.i('forecast') }}</span><span class="vtile-label">{{ 'Итог' if not calc.provisional else 'Прогноз' }}</span>
+      <span class="vtile-num">{{ (calc.score_pct if not calc.provisional else calc.potential_score_pct)|num }}<small>%</small></span></a>
+  </nav>
+
+  {# ── Задачи: просрочено (свёрнуто) + сейчас | на проверке ── #}
+  <section class="tab-pane" data-pane="tasks" id="tab-tasks">
+    {% if n_over %}
+    <details class="valert" id="overdue">
+      <summary>{{ icons.i('alert') }}<b>Просроченные задачи</b><span class="count-pill count-bad">{{ n_over }}</span><span class="valert-hint"></span></summary>
+      <div class="vscroll vscroll-sm"><div class="vgrid">
+        {% for r in overdue_tasks %}{% set mode = 'overdue' %}{% include "_emp_task_card.html" %}{% endfor %}
+      </div></div>
+    </details>
     {% endif %}
-    {% if can_submit and t.status != 'done' %}
-    <form method="post" action="/w/{{ dept.slug }}/strategic/{{ t.id }}/status">
-      <input type="hidden" name="status" value="done"><button class="primary">Выполнена</button>
-    </form>
-    {% endif %}
-  </div>
-  <div class="comments">
-    {% for c in t.comments %}
-    <div class="comment">
-      <span class="muted small">{{ c.author_name }} · {{ c.at|msk }}</span>
-      <div class="pre">{{ c.body }}</div>
+    <div class="vboard vboard-2">
+      <section class="vcol vcol-primary" id="today">
+        <header class="vcol-head"><h3>Сейчас · {{ today.strftime('%d.%m') }}</h3><span class="count-pill">{{ n_today }}</span></header>
+        <div class="vcol-body">
+          {% for r in today_tasks %}{% set mode = 'today' %}{% include "_emp_task_card.html" %}
+          {% else %}<p class="vempty">На сегодня всё сдано ✓</p>{% endfor %}
+        </div>
+      </section>
+      <section class="vcol vcol-warn" id="review">
+        <header class="vcol-head"><h3>На проверке у фаундера</h3><span class="count-pill count-warn">{{ n_wait }}</span></header>
+        <div class="vcol-body">
+          {% for it in awaiting_tasks %}{% set r = it.r %}{% set s = it.sub %}
+          <article class="vcard vcard-awaiting">
+            <div class="vcard-top">
+              <span class="vdot vdot-awaiting" aria-hidden="true"></span>
+              <b class="vcard-title">{{ r.task.title }}</b>
+              <span class="vchip">Б{{ r.task.block }}</span>
+            </div>
+            <div class="vcard-meta">
+              <span class="vmeta">срок {{ r.task.deadline|msk }}</span>
+              <span class="vstate vstate-warn">На проверке</span>
+            </div>
+            <div class="vsub">Сдано {{ s.at|msk }}{% if s.comment %} · «{{ s.comment }}»{% endif %}</div>
+            {% if s.attachment_url %}
+            <div class="attachment-pill">
+              <a href="{{ s.attachment_url }}" target="_blank" rel="noopener noreferrer" class="file-link">
+                <span class="file-icon">📎</span> {{ s.attachment_name or 'Прикреплённый документ' }} ↗
+              </a>
+            </div>
+            {% endif %}
+            <div class="vcrit">
+              <div class="vcrit-title">Пункты на проверке</div>
+              <ul>{% for c in r.task.checks %}<li>{{ c.label }}</li>{% endfor %}</ul>
+            </div>
+          </article>
+          {% else %}<p class="vempty">Ничего не ждёт проверки</p>{% endfor %}
+        </div>
+      </section>
     </div>
-    {% else %}<p class="muted small">Комментариев нет.</p>{% endfor %}
-    {% if can_submit %}
-    <form method="post" action="/w/{{ dept.slug }}/strategic/{{ t.id }}/comment" class="comment-field">
-      <span>Комментарий о прогрессе</span>
-      <textarea name="body" rows="2" maxlength="4000" placeholder="Что уже сделано и что дальше" required></textarea>
-      <button>Отправить</button>
-    </form>
-    {% endif %}
-  </div>
-</div>
-{% else %}<p class="muted">Стратегических задач нет.</p>{% endfor %}
-  </div>
-</details>
+  </section>
 
-<details class="fold" id="issues">
-  <summary class="section">Замечания <span class="muted">({{ issues|length }})</span></summary>
-  <div class="fold-body">
-{% for it in issues %}{% set i = it.r %}{% set p = it.pen %}
-<div class="card issue">
-  <div class="task-head">
-    <b>{{ i.category }}</b>
-    <span class="muted">{{ i.date }} · {{ rules.penalties.kind_labels.get(i.kind, i.kind) }} · {{ rules.penalties.severity_labels.get(i.severity, i.severity) }}</span>
-  </div>
-  <p>{{ i.description }}</p>
-  {% if p %}<p class="muted">Штраф: {{ p.total|num }} {{ rules.currency }} — {{ p.reason }}</p>{% endif %}
-  {% if i.analysis %}
-    <div class="pre">{{ i.analysis }}</div>
-    <p class="muted">Разбор сдан {{ i.analysis_at|msk }}</p>
-  {% elif p and not p.exempt %}
-    <p class="{{ 'bad' if p.analysis_late else 'warn' }}">Разбор нужен до {{ p.analysis_due|msk }}{% if p.analysis_late %} — срок прошёл (+{{ p.analysis_fee|num }} {{ rules.currency }}){% endif %}</p>
-  {% endif %}
+  {# ── Ближайшие 7 дней ── #}
+  <section class="tab-pane" data-pane="upcoming">
+    <details class="card vsec" id="upcoming">
+      <summary class="h2">Ближайшие 7 дней <span class="muted">({{ upcoming|length }})</span></summary>
+      {% if upcoming %}{{ tools() }}{% endif %}
+      {{ list_start() }}
+      {% for r in upcoming %}{% set mode = 'upcoming' %}{% include "_emp_task_card.html" %}{% endfor %}
+      {{ list_end() }}
+      {% if not upcoming %}<p class="vempty">Задач нет.</p>{% endif %}
+    </details>
+  </section>
 
-  {% if can_submit and not closed %}
-  <form method="post" action="/w/{{ dept.slug }}/{{ rec.month }}/analysis" class="stack">
-    <input type="hidden" name="issue_id" value="{{ i.id }}">
-    <input type="hidden" name="revision" value="{{ rec.revision }}">
-    <label class="comment-field">
-      <span>Разбор</span>
-      <textarea name="analysis" rows="3" maxlength="8000" required placeholder="Причина ошибки и что сделано, чтобы она не повторилась"></textarea>
-    </label>
-    <div><button class="primary">{{ 'Дополнить разбор' if i.analysis else 'Отправить разбор' }}</button></div>
-  </form>
-  {% endif %}
-</div>
-{% else %}<p class="muted">Замечаний нет.</p>{% endfor %}
-  </div>
-</details>
+  {# ── Задачи от фаундера ── #}
+  <section class="tab-pane" data-pane="custom">
+    <details class="card vsec" id="custom">
+      <summary class="h2">Задачи от фаундера <span class="muted">({{ custom_tasks|length }})</span></summary>
+      {% if custom_tasks %}{{ tools() }}{% endif %}
+      {{ list_start() }}
+      {% for t in custom_tasks %}
+      {% set late = t.status in ('todo', 'declined') and t.due_date < rec.start_date %}
+      <article class="vcard vitem" data-status="{{ t.status }}" data-text="{{ (t.title ~ ' ' ~ (t.detail or ''))|lower }}">
+        <div class="vcard-top">
+          <span class="vdot vdot-{{ 'awaiting' if t.status == 'submitted' else ('overdue' if t.status == 'declined' or late else 'pending') }}" aria-hidden="true"></span>
+          <b class="vcard-title">{{ t.title }}</b>
+          {% if t.status == 'submitted' %}<span class="vstate vstate-warn">На проверке</span>
+          {% elif t.status == 'declined' %}<span class="vstate vstate-bad">Возвращена</span>
+          {% else %}<span class="vstate">К выполнению</span>{% endif %}
+        </div>
+        <div class="vcard-meta">
+          <span class="vmeta">Дедлайн: {{ t.due_date }} {{ t.due_time }}</span>
+          {% if t.kpi_impact %}<span class="vmeta">KPI: +{{ t.bonus_amount|num }}{% if t.penalty_amount %} / −{{ t.penalty_amount|num }}{% endif %}</span>{% endif %}
+        </div>
+        {% if t.detail %}<p class="vdetail">{{ t.detail }}</p>{% endif %}
+        {% if t.status == 'declined' and t.review_comment %}
+        <div class="vnote">Фаундер: «{{ t.review_comment }}» — сдайте задачу снова.</div>
+        {% endif %}
+        {% if t.status in ('todo', 'declined') and can_submit and not closed %}
+        <form method="post" action="/w/{{ dept.slug }}/custom/{{ t.id }}/submit" class="vreview">
+          <textarea class="vauto" name="comment" rows="1" maxlength="4000" placeholder="Комментарий (необязательно)" aria-label="Комментарий"></textarea>
+          <div class="vactions"><button class="primary" type="submit">Сдано</button></div>
+        </form>
+        {% endif %}
+      </article>
+      {% endfor %}
+      {{ list_end() }}
+      {% if not custom_tasks %}<p class="vempty">Задач от фаундера нет.</p>{% endif %}
+    </details>
+  </section>
 
-<h2 class="section">Сданные задачи <span class="muted">({{ done|length }})</span></h2>
-<details>
-  <summary>Показать</summary>
-  <div class="scroll">
-  <table>
-    <thead><tr><th>Срок</th><th>Задача</th><th>Статус</th><th>Сдано</th><th>Проверки и комментарий</th></tr></thead>
-    <tbody>
-    {% for r in done %}
-    <tr>
-      <td>{{ r.task.deadline|msk }}</td>
-      <td>{{ r.task.title }}</td>
-      <td>{{ m.status_tag(r.status) }}</td>
-      <td>{{ r.submission.at|msk }}</td>
-      <td>{% set ns = namespace(failed=false) %}
+  {# ── Стратегические ── #}
+  <section class="tab-pane" data-pane="strategic">
+    <details class="card vsec" id="strategic">
+      <summary class="h2">Стратегические задачи <span class="muted">({{ strategic_tasks|length }})</span></summary>
+      {% if strategic_tasks %}{{ tools([('todo', 'Не начата', strategic_tasks|selectattr('status', 'equalto', 'todo')|list|length),
+                                        ('in_progress', 'В работе', strategic_tasks|selectattr('status', 'equalto', 'in_progress')|list|length),
+                                        ('done', 'Выполнена', strategic_tasks|selectattr('status', 'equalto', 'done')|list|length)]) }}{% endif %}
+      {{ list_start() }}
+      {% for t in strategic_tasks %}
+      <article class="vcard vitem" data-status="{{ t.status }}" data-text="{{ (t.title ~ ' ' ~ (t.detail or ''))|lower }}">
+        <div class="vcard-top">
+          <span class="vdot vdot-{{ 'done' if t.status == 'done' else ('pending' if t.status == 'todo' else 'awaiting') }}" aria-hidden="true"></span>
+          <b class="vcard-title">{{ t.title }}</b>
+          <span class="vstate {{ 'vstate-good' if t.status == 'done' else ('vstate-warn' if t.status == 'in_progress' else '') }}">{{ stg_labels.get(t.status, t.status) }}</span>
+        </div>
+        <div class="vcard-meta">
+          {% if t.deadline %}<span class="vmeta">Дедлайн: {{ t.deadline }}</span>{% endif %}
+          {% if t.kpi_impact %}<span class="vmeta">KPI: +{{ t.bonus_amount|num }}{% if t.penalty_amount %} / −{{ t.penalty_amount|num }}{% endif %}</span>{% endif %}
+        </div>
+        {% if t.detail %}<p class="vdetail">{{ t.detail }}</p>{% endif %}
+        {% if can_submit and t.status != 'done' %}
+        <div class="vrow-actions">
+          {% if t.status != 'in_progress' %}
+          <form method="post" action="/w/{{ dept.slug }}/strategic/{{ t.id }}/status">
+            <input type="hidden" name="status" value="in_progress"><button class="vbtn-sm">В работу</button>
+          </form>
+          {% endif %}
+          <form method="post" action="/w/{{ dept.slug }}/strategic/{{ t.id }}/status">
+            <input type="hidden" name="status" value="done"><button class="vbtn-sm primary">Выполнена</button>
+          </form>
+        </div>
+        {% endif %}
+        <details class="vmore-det"><summary>Комментарии <span class="muted">({{ t.comments|length }})</span></summary>
+          <div class="comments">
+            {% for c in t.comments %}
+            <div class="comment">
+              <span class="muted small">{{ c.author_name }} · {{ c.at|msk }}</span>
+              <div class="pre">{{ c.body }}</div>
+            </div>
+            {% else %}<p class="muted small">Комментариев нет.</p>{% endfor %}
+            {% if can_submit %}
+            <form method="post" action="/w/{{ dept.slug }}/strategic/{{ t.id }}/comment" class="vcomment-form">
+              <textarea class="vauto" name="body" rows="1" maxlength="4000" placeholder="Что уже сделано и что дальше" required></textarea>
+              <button class="vbtn-sm">Отправить</button>
+            </form>
+            {% endif %}
+          </div>
+        </details>
+      </article>
+      {% endfor %}
+      {{ list_end() }}
+      {% if not strategic_tasks %}<p class="vempty">Стратегических задач нет.</p>{% endif %}
+    </details>
+  </section>
+
+  {# ── Замечания ── #}
+  <section class="tab-pane" data-pane="issues">
+    <details class="card vsec" id="issues">
+      <summary class="h2">Замечания <span class="muted">({{ issues|length }})</span></summary>
+      {{ list_start() }}
+      {% for it in issues %}{% set i = it.r %}{% set p = it.pen %}
+      <article class="vcard vitem" data-text="{{ (i.category ~ ' ' ~ i.description)|lower }}">
+        <div class="vcard-top">
+          <span class="vdot vdot-{{ 'done' if i.analysis else 'overdue' }}" aria-hidden="true"></span>
+          <b class="vcard-title">{{ i.category }}</b>
+          <span class="vchip">{{ i.date }}</span>
+        </div>
+        <div class="vcard-meta"><span class="vmeta">{{ rules.penalties.kind_labels.get(i.kind, i.kind) }} · {{ rules.penalties.severity_labels.get(i.severity, i.severity) }}</span></div>
+        <p class="vdetail" style="-webkit-line-clamp: 5">{{ i.description }}</p>
+        {% if p %}<div class="vsub">Штраф: {{ p.total|num }} {{ rules.currency }} — {{ p.reason }}</div>{% endif %}
+        {% if i.analysis %}
+          <div class="pre">{{ i.analysis }}</div>
+          <div class="vsub">Разбор сдан {{ i.analysis_at|msk }}</div>
+        {% elif p and not p.exempt %}
+          <div class="vnote {{ 'vnote-bad' if p.analysis_late }}">Разбор нужен до {{ p.analysis_due|msk }}{% if p.analysis_late %} — срок прошёл (+{{ p.analysis_fee|num }} {{ rules.currency }}){% endif %}</div>
+        {% endif %}
+        {% if can_submit and not closed %}
+        <form method="post" action="/w/{{ dept.slug }}/{{ rec.month }}/analysis" class="vreview">
+          <input type="hidden" name="issue_id" value="{{ i.id }}">
+          <input type="hidden" name="revision" value="{{ rec.revision }}">
+          <textarea class="vauto" name="analysis" rows="2" maxlength="8000" required placeholder="Причина ошибки и что сделано, чтобы она не повторилась" aria-label="Разбор"></textarea>
+          <div class="vactions"><button class="primary">{{ 'Дополнить разбор' if i.analysis else 'Отправить разбор' }}</button></div>
+        </form>
+        {% endif %}
+      </article>
+      {% endfor %}
+      {{ list_end() }}
+      {% if not issues %}<p class="vempty">Замечаний нет.</p>{% endif %}
+    </details>
+  </section>
+
+  {# ── Сданные ── #}
+  <section class="tab-pane" data-pane="done">
+    <details class="card vsec" id="done">
+      <summary class="h2">Сданные задачи <span class="muted">({{ done|length }})</span></summary>
+      {% if done %}{{ tools([('done', 'Принято', done|selectattr('status', 'equalto', 'done')|list|length),
+                              ('violation', 'Нарушения', done|selectattr('status', 'equalto', 'violation')|list|length)]) }}{% endif %}
+      {{ list_start() }}
+      {% for r in done %}
+      <article class="vcard vitem" data-status="{{ r.status }}" data-text="{{ r.task.title|lower }}">
+        <div class="vcard-top">
+          <span class="vdot vdot-{{ 'done' if r.status == 'done' else 'overdue' }}" aria-hidden="true"></span>
+          <b class="vcard-title">{{ r.task.title }}</b>
+          <span class="vchip">Б{{ r.task.block }}</span>
+        </div>
+        <div class="vcard-meta">
+          <span class="vmeta">срок {{ r.task.deadline|msk }}</span>
+          {{ m.status_tag(r.status) }}
+        </div>
+        <div class="vsub">Сдано {{ r.submission.at|msk }}</div>
+        {% set ns = namespace(failed=false) %}
         {% for c in r.task.checks %}{% if r.submission.checks.get(c.key) is not sameas true %}
-          <div class="bad">✕ {{ c.label }}</div>{% set ns.failed = true %}
+          <div class="bad small">✕ {{ c.label }}</div>{% set ns.failed = true %}
         {% endif %}{% endfor %}
-        {% if not ns.failed %}<span class="good">Все проверки пройдены</span>{% endif %}
-        {% if r.submission.comment %}<div class="muted">{{ r.submission.comment }}</div>{% endif %}
+        {% if not ns.failed %}<div class="good small">Все проверки пройдены</div>{% endif %}
+        {% if r.submission.comment %}<div class="vsub">«{{ r.submission.comment }}»</div>{% endif %}
         {% if r.submission.attachment_url %}
         <div class="attachment-pill small">
           <a href="{{ r.submission.attachment_url }}" target="_blank" rel="noopener noreferrer" class="file-link">
@@ -229,15 +277,35 @@
         </div>
         {% endif %}
         {% if rv and rv.accepted_rows.get(r.task.id) %}
-        <div class="small">Принял {{ rv.accepted_rows[r.task.id].by_name }}{% if rv.accepted_rows[r.task.id].comment %}: «{{ rv.accepted_rows[r.task.id].comment }}»{% endif %}</div>
+        <div class="vsub">Принял {{ rv.accepted_rows[r.task.id].by_name }}{% if rv.accepted_rows[r.task.id].comment %}: «{{ rv.accepted_rows[r.task.id].comment }}»{% endif %}</div>
         {% endif %}
-      </td>
-    </tr>
-    {% else %}<tr><td colspan="5" class="muted">Пока ничего не принято.</td></tr>{% endfor %}
-    </tbody>
-  </table>
-  </div>
-</details>
+      </article>
+      {% endfor %}
+      {{ list_end() }}
+      {% if not done %}<p class="vempty">Пока ничего не принято.</p>{% endif %}
+    </details>
+  </section>
+
+  {# ── Итог / прогноз ── #}
+  <section class="tab-pane" data-pane="forecast">
+    <details class="card" id="forecast">
+      <summary class="h2">Прогноз и премия</summary>
+      {{ m.summary(calc, rules) }}
+      {% if calc.task_adjustments %}
+      <ul class="muted small adj-list">
+        {% for a in calc.task_adjustments %}
+        <li>«{{ a.title }}» —
+          {% if a.status == 'done' and a.plus %}+{{ a.plus|num }} {{ rules.currency }} (выполнена)
+          {% elif a.status == 'missed' and a.minus %}−{{ a.minus|num }} {{ rules.currency }} (не выполнена)
+          {% else %}срок не прошёл, KPI пока не меняется{% endif %}
+        </li>
+        {% endfor %}
+      </ul>
+      {% endif %}
+      <div class="scroll">{{ m.blocks_table(calc) }}</div>
+    </details>
+  </section>
+</div>
 {% endif %}
 {% endif %}
 {% endblock %}

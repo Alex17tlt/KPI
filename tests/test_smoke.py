@@ -99,12 +99,10 @@ def test_founder_flow(client, db):
         "kpi_impact": "on", "bonus_amount": "200", "penalty_amount": "0",
     }, follow_redirects=False)
     assert r.status_code == 303
-    # refined layouts render both lists as cards, with the overdue fold closed by default
-    for layout in ("c2a", "c2b"):
-        page = client.get(f"/d/finance?month={month}&layout={layout}").text
-        assert 'class="vcard vitem"' in page and "Сверка с банком" in page and "Автоматизация отчётности" in page
-        assert 'data-mode="scroll"' in page or 'data-mode="more"' in page
-        assert '<details class="valert" id="overdue" open' not in page
+    # strategic and founder tasks render as cards; the overdue fold is closed by default
+    page = client.get(f"/d/finance?month={month}").text
+    assert 'class="vcard vitem"' in page and "Сверка с банком" in page and "Автоматизация отчётности" in page
+    assert '<details class="valert" id="overdue" open' not in page
 
 
 def test_founder_sees_overdue_under_today(client, db, monkeypatch):
@@ -192,9 +190,8 @@ def test_employee_submit_and_founder_accept(client, db):
     _login(client, "e@x.io")
     page = client.get("/w")
     assert page.status_code == 200
-    assert '<details class="fold" id="custom"' in page.text
-    assert '<details class="fold" id="strategic"' in page.text
-    assert '<details class="fold" id="issues"' in page.text
+    assert 'id="custom"' in page.text and 'id="strategic"' in page.text and 'id="issues"' in page.text
+    assert 'class="vx"' in page.text and 'class="vtile' in page.text
     assert "Задачи от фаундера" in page.text
 
     # submit two of today's tasks
@@ -209,15 +206,12 @@ def test_employee_submit_and_founder_accept(client, db):
     assert "На проверке:" in client.get("/dashboard").text
     r = client.get(f"/d/finance?month={month}")
     assert "На проверке" in r.text
-    # every layout variant renders, and a submitted task appears in exactly one lane (one review form)
-    for layout in ("c2", "c2a", "c2b"):
-        page = client.get(f"/d/finance?month={month}&layout={layout}")
-        assert page.status_code == 200
-        for t in (t1, t2):
-            assert page.text.count(f'name="task_id" value="{t.id}"') == 1
-        assert 'id="review-queue"' in page.text
-        assert client.cookies.get("kpi_layout") == layout
-        assert 'class="vx v-c2' in page.text
+    # a submitted task appears in exactly one lane (one review form)
+    page = client.get(f"/d/finance?month={month}")
+    assert page.status_code == 200
+    for t in (t1, t2):
+        assert page.text.count(f'name="task_id" value="{t.id}"') == 1
+    assert 'id="review-queue"' in page.text
 
     # accept t1
     review_data = {

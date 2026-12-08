@@ -1,0 +1,53 @@
+{# Employee task card. Expects: r (task result), mode ('today'|'overdue'|'upcoming'), plus dept, rec, rv, can_submit, closed. #}
+{% set late = mode == 'overdue' or r.status == 'overdue' %}
+<article class="vcard vitem vcard-{{ 'overdue' if late else 'today' }}" data-status="{{ r.status }}" data-text="{{ r.task.title|lower }}">
+  <div class="vcard-top">
+    <span class="vdot vdot-{{ 'overdue' if late else 'pending' }}" aria-hidden="true"></span>
+    <b class="vcard-title">{{ r.task.title }}</b>
+    <span class="vchip">Б{{ r.task.block }}</span>
+  </div>
+  <div class="vcard-meta">
+    <span class="vmeta"><svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/></svg>
+      срок {{ r.task.deadline|msk }}</span>
+    {% if late %}<span class="vstate vstate-bad">Просрочено</span>{% else %}<span class="vstate">В работе</span>{% endif %}
+  </div>
+  {% if r.task.detail %}<p class="vdetail">{{ r.task.detail }}</p>{% endif %}
+
+  {% if rv and rv.declined.get(r.task.id) %}
+  <div class="vnote">Фаундер вернул задачу{% if rv.declined[r.task.id].comment %}: «{{ rv.declined[r.task.id].comment }}»{% endif %} — сдайте её снова.</div>
+  {% endif %}
+
+  {% if can_submit and not closed %}
+  <form method="post" action="/w/{{ dept.slug }}/{{ rec.month }}/submit" enctype="multipart/form-data" class="vreview">
+    <input type="hidden" name="task_id" value="{{ r.task.id }}">
+    <input type="hidden" name="revision" value="{{ rec.revision }}">
+    <div class="vcrit">
+      <div class="vcrit-title">Ключевые пункты проверки фаундером</div>
+      <ul>{% for c in r.task.checks %}<li>{{ c.label }}</li>{% endfor %}</ul>
+    </div>
+    {% if dept.slug == 'finance' %}
+    <details class="vmore-det">
+      <summary>Вложение к задаче <span class="muted small">(необязательно)</span></summary>
+      <div class="attachment-box">
+        <label class="field-item">
+          <span class="small muted">Ссылка на Google Таблицу или документ</span>
+          <input type="url" name="attachment_url" placeholder="https://docs.google.com/spreadsheets/d/...">
+        </label>
+        <label class="field-item">
+          <span class="small muted">Или прикрепить файл (.xlsx, .pdf, .csv и др.)</span>
+          <input type="file" name="attachment_file">
+        </label>
+      </div>
+    </details>
+    {% endif %}
+    <textarea class="vauto" name="comment" rows="1" maxlength="4000" placeholder="Комментарий (необязательно)" aria-label="Комментарий"></textarea>
+    {% if late %}<p class="bad small" style="margin:0">Срок прошёл — сдача засчитана как нарушение, но отметить её всё равно нужно.</p>{% endif %}
+    <div class="vactions"><button class="primary" type="submit">Сдать задачу</button></div>
+  </form>
+  {% else %}
+  <div class="vcrit">
+    <div class="vcrit-title">Пункты проверки</div>
+    <ul>{% for c in r.task.checks %}<li>{{ c.label }}</li>{% endfor %}</ul>
+  </div>
+  {% endif %}
+</article>

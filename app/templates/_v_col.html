@@ -5,7 +5,7 @@
     <span class="count-pill count-{{ col_tone }}">{{ col_items|length }}</span>
   </header>
   <div class="vcol-body">
-    {% for it in col_items %}{% set mode = col_mode %}{% include "_founder_task_card_v2.html" %}
+    {% for it in col_items %}{% set mode = col_mode %}{% include col_card %}
     {% else %}<p class="vempty">{{ col_empty }}</p>{% endfor %}
   </div>
 </section>

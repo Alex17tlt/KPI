@@ -26,21 +26,18 @@ from app.services.visuals import attention, overview
 from app.web import flash, form_dict, form_int, render, run_action
 
 router = APIRouter()
-LAYOUTS = ("c2", "c2a", "c2b")
 
 
 @router.get("/d/{slug}")
 def department_month(request: Request, slug: str, month: str | None = None, status: str = "",
-                     block: int | None = None, layout: str | None = None, user: User = Depends(current_user), db: Session = Depends(get_db)):
+                     block: int | None = None, user: User = Depends(current_user), db: Session = Depends(get_db)):
     ensure(can_view_overview(user))
     dept = get_department(db, slug)
     cur = current_month()
     month = month_param(month, cur)
     rec = ensure_current_month(db, dept, month) if user.is_founder else find_month(db, dept.id, month)
     months = month_list(db, dept.id)
-    chosen = layout if layout in LAYOUTS else None
-    layout = chosen or (request.cookies.get("kpi_layout") if request.cookies.get("kpi_layout") in LAYOUTS else "c2")
-    ctx = {"layout": layout, "dept": dept, "month": month, "rec": rec, "months": months, "status": status, "block": block}
+    ctx = {"dept": dept, "month": month, "rec": rec, "months": months, "status": status, "block": block}
     tzname = department_rules(dept).timezone
     today = local_date(utcnow(), tzname)
     ctx["default_start"] = today.isoformat() if (month == cur and not months) else f"{month}-01"
@@ -77,10 +74,7 @@ def department_month(request: Request, slug: str, month: str | None = None, stat
                                           .order_by(CustomTask.due_date, CustomTask.due_time)))
     ctx["strategic_tasks"] = list(db.scalars(select(StrategicTask).where(StrategicTask.department_id == dept.id)
                                              .order_by(StrategicTask.created_at)))
-    resp = render(request, "dept_month.html", **ctx)
-    if chosen:  # plain cookie (not the signed session) so the choice survives restarts and redirects
-        resp.set_cookie("kpi_layout", chosen, max_age=60 * 60 * 24 * 365, samesite="lax")
-    return resp
+    return render(request, "dept_month.html", **ctx)
 
 
 @router.post("/d/{slug}/months")

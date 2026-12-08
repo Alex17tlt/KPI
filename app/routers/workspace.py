@@ -76,6 +76,10 @@ def workspace(
         closed=closed,
         can_submit=can_submit and not closed,
         now_tasks=[],
+        overdue_tasks=[],
+        today_tasks=[],
+        awaiting_tasks=[],
+        today=None,
         upcoming=[],
         done=[],
         issues=[],
@@ -92,6 +96,9 @@ def workspace(
             if r.task.id not in await_ids and r.submission is None
             and (r.status == "overdue" or r.task.date <= today)
         ]
+        ctx["today"] = today
+        ctx["overdue_tasks"] = [r for r in ctx["now_tasks"] if r.status == "overdue"]
+        ctx["today_tasks"] = [r for r in ctx["now_tasks"] if r.status != "overdue"]
         ctx["upcoming"] = [
             r
             for r in calc.task_results

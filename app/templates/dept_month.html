@@ -31,11 +31,9 @@
 {% if error %}<div class="flash error">Ошибка расчёта: {{ error }}</div>{% endif %}
 
 {% if calc and today %}
-<div class="layout-switch" aria-label="Вариант макета">Макет:
-  {% for k in ['c2', 'c2a', 'c2b'] %}<a href="?month={{ month }}&amp;layout={{ k }}" class="{{ 'on' if layout == k }}">{{ k|upper }}</a>{% endfor %}
-</div>
-{% include "_founder_layout_" ~ layout ~ ".html" %}
+{% include "_founder_layout.html" %}
 {% else %}
+<div class="vx">
 {% include "_sec_strategic.html" %}
 {% include "_sec_custom.html" %}
 {% include "_sec_tasks.html" %}
@@ -44,6 +42,7 @@
 {% include "_sec_closure.html" %}
 {% include "_sec_audit.html" %}
 {% include "_sec_month.html" %}
+</div>
 {% endif %}
 
 {% endif %}
