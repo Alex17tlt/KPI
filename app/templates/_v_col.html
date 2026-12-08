@@ -1,0 +1,11 @@
+{# Column of cards. Expects: col_id, col_title, col_items, col_mode, col_tone, col_empty (+ card context). #}
+<section class="vcol vcol-{{ col_tone }}" id="{{ col_id }}">
+  <header class="vcol-head">
+    <h3>{{ col_title }}</h3>
+    <span class="count-pill count-{{ col_tone }}">{{ col_items|length }}</span>
+  </header>
+  <div class="vcol-body">
+    {% for it in col_items %}{% set mode = col_mode %}{% include "_founder_task_card_v2.html" %}
+    {% else %}<p class="vempty">{{ col_empty }}</p>{% endfor %}
+  </div>
+</section>

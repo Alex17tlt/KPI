@@ -7,7 +7,7 @@
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet">
-  <link rel="stylesheet" href="/static/app.css?v=20261208-1">
+  <link rel="stylesheet" href="/static/app.css?v=20261208-2">
 </head>
 <body>
 {% if impersonating and user %}
@@ -61,7 +61,7 @@
   // Layout C: panes are tabs; show the pane that holds the target (or the default one).
   (function () {
     var panes = document.querySelectorAll('.tab-pane');
-    var tabs = document.querySelectorAll('.tabs a');
+    var tabs = document.querySelectorAll('[data-tab]');
     function showPane(name) {
       panes.forEach(function (p) { p.classList.toggle('on', p.dataset.pane === name); });
       tabs.forEach(function (t) { t.classList.toggle('on', t.dataset.tab === name); });

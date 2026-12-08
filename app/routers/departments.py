@@ -26,6 +26,7 @@ from app.services.visuals import attention, overview
 from app.web import flash, form_dict, form_int, render, run_action
 
 router = APIRouter()
+LAYOUTS = ("c", "c1", "c2")
 
 
 @router.get("/d/{slug}")
@@ -37,9 +38,8 @@ def department_month(request: Request, slug: str, month: str | None = None, stat
     month = month_param(month, cur)
     rec = ensure_current_month(db, dept, month) if user.is_founder else find_month(db, dept.id, month)
     months = month_list(db, dept.id)
-    if layout in ("a", "b", "c"):
-        request.session["layout"] = layout  # remembered, so redirects after actions keep the variant
-    layout = request.session.get("layout", "a")
+    chosen = layout if layout in LAYOUTS else None
+    layout = chosen or (request.cookies.get("kpi_layout") if request.cookies.get("kpi_layout") in LAYOUTS else "c")
     ctx = {"layout": layout, "dept": dept, "month": month, "rec": rec, "months": months, "status": status, "block": block}
     tzname = department_rules(dept).timezone
     today = local_date(utcnow(), tzname)
@@ -77,7 +77,10 @@ def department_month(request: Request, slug: str, month: str | None = None, stat
                                           .order_by(CustomTask.due_date, CustomTask.due_time)))
     ctx["strategic_tasks"] = list(db.scalars(select(StrategicTask).where(StrategicTask.department_id == dept.id)
                                              .order_by(StrategicTask.created_at)))
-    return render(request, "dept_month.html", **ctx)
+    resp = render(request, "dept_month.html", **ctx)
+    if chosen:  # plain cookie (not the signed session) so the choice survives restarts and redirects
+        resp.set_cookie("kpi_layout", chosen, max_age=60 * 60 * 24 * 365, samesite="lax")
+    return resp
 
 
 @router.post("/d/{slug}/months")

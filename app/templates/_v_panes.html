@@ -1,0 +1,9 @@
+{# Non-task panes shared by C1 and C2. #}
+<section class="tab-pane" data-pane="strategic">{% include "_sec_strategic.html" %}</section>
+<section class="tab-pane" data-pane="custom">{% include "_sec_custom.html" %}</section>
+<section class="tab-pane" data-pane="all">{% include "_sec_tasks.html" %}</section>
+<section class="tab-pane" data-pane="analytics">{% include "_sec_issues.html" %}{% include "_sec_metrics.html" %}</section>
+<section class="tab-pane" data-pane="forecast">
+  <details class="card" id="forecast"><summary class="h2">Прогноз и премия</summary>{% include "_forecast.html" %}</details>
+</section>
+<section class="tab-pane" data-pane="admin">{% include "_sec_closure.html" %}{% include "_sec_audit.html" %}{% include "_sec_month.html" %}</section>
