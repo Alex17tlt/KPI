@@ -27,7 +27,7 @@
 {% set n_wait = awaiting_tasks|length %}
 {% set stg_labels = {'todo': 'Не начата', 'in_progress': 'В работе', 'done': 'Выполнена'} %}
 <div class="vx">
-  <nav class="vtiles" role="tablist" aria-label="Разделы">
+  <nav class="vtiles vtiles-6" role="tablist" aria-label="Разделы">
     <a href="#tab-tasks" data-tab="tasks" role="tab" class="vtile vtile-main">
       <span class="vtile-ico">{{ icons.i('tasks') }}</span>
       <span class="vtile-label">Задачи</span>
@@ -38,8 +38,6 @@
         <span class="{{ 'is-warn' if n_wait }}">{{ n_wait }} на проверке</span>
       </span>
     </a>
-    <a href="#upcoming" data-tab="upcoming" role="tab" class="vtile">
-      <span class="vtile-ico">{{ icons.i('clock') }}</span><span class="vtile-label">Ближайшие 7 дней</span><span class="vtile-num">{{ upcoming|length }}</span></a>
     <a href="#custom" data-tab="custom" role="tab" class="vtile">
       <span class="vtile-ico">{{ icons.i('founder') }}</span><span class="vtile-label">От фаундера</span><span class="vtile-num">{{ custom_tasks|length }}</span></a>
     <a href="#strategic" data-tab="strategic" role="tab" class="vtile">
@@ -63,7 +61,7 @@
       </div></div>
     </details>
     {% endif %}
-    <div class="vboard vboard-2">
+    <div class="vboard">
       <section class="vcol vcol-primary" id="today">
         <header class="vcol-head"><h3>Сейчас · {{ today.strftime('%d.%m') }}</h3><span class="count-pill">{{ n_today }}</span></header>
         <div class="vcol-body">
@@ -101,19 +99,14 @@
           {% else %}<p class="vempty">Ничего не ждёт проверки</p>{% endfor %}
         </div>
       </section>
+      <section class="vcol" id="upcoming">
+        <header class="vcol-head"><h3>Ближайшие 7 дней</h3><span class="count-pill">{{ upcoming|length }}</span></header>
+        <div class="vcol-body">
+          {% for r in upcoming %}{% set mode = 'upcoming' %}{% include "_emp_task_card.html" %}
+          {% else %}<p class="vempty">На ближайшую неделю задач нет</p>{% endfor %}
+        </div>
+      </section>
     </div>
-  </section>
-
-  {# ── Ближайшие 7 дней ── #}
-  <section class="tab-pane" data-pane="upcoming">
-    <details class="card vsec" id="upcoming">
-      <summary class="h2">Ближайшие 7 дней <span class="muted">({{ upcoming|length }})</span></summary>
-      {% if upcoming %}{{ tools() }}{% endif %}
-      {{ list_start() }}
-      {% for r in upcoming %}{% set mode = 'upcoming' %}{% include "_emp_task_card.html" %}{% endfor %}
-      {{ list_end() }}
-      {% if not upcoming %}<p class="vempty">Задач нет.</p>{% endif %}
-    </details>
   </section>
 
   {# ── Задачи от фаундера ── #}
