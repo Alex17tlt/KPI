@@ -1,4 +1,0 @@
-{# Temporary switcher for the two Tasks-tab density variants. #}
-<div class="layout-switch" aria-label="Вариант вкладки задач">Задачи:
-  {% for k, label in [('a', 'A · на всю ширину'), ('b', 'B · на весь экран')] %}<a href="?month={{ month }}&amp;tv={{ k }}" class="{{ 'on' if tv == k }}">{{ label }}</a>{% endfor %}
-</div>

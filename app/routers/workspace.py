@@ -17,7 +17,7 @@ from app.services.assignments import add_strategic_comment, set_strategic_status
 from app.services.daily import open_custom_tasks
 from app.services.departments import list_departments
 from app.services.months import current_month, find_month, month_list, review_state, rules_of, safe_calc
-from app.web import form_dict, form_int, remember_variant, render, run_action, task_variant
+from app.web import form_dict, form_int, render, run_action
 
 router = APIRouter()
 
@@ -116,8 +116,7 @@ def workspace(
             for i in sorted(rec.issues, key=lambda x: x.date, reverse=True)
             if not i.voided
         ]
-    ctx["tv"], chosen = task_variant(request)
-    return remember_variant(render(request, "workspace.html", **ctx), ctx["tv"], chosen)
+    return render(request, "workspace.html", **ctx)
 
 
 def _month_for_submission(db: Session, user: User, slug: str, month: str):

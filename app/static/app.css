@@ -994,33 +994,22 @@ textarea.vauto { width: 100%; min-height: 38px; resize: none; overflow: hidden; 
 .vx .attachment-box { display: flex; flex-direction: column; gap: 8px; }
 
 
-/* ── Tasks tab density variants ── */
-.layout-switch { position: fixed; right: 16px; bottom: 16px; z-index: 50; display: flex; gap: 6px; align-items: center; padding: 6px 10px; background: var(--card); border: 1px solid var(--line-strong); border-radius: 999px; box-shadow: var(--shadow-lg); font-size: 12.5px; font-weight: 600; color: var(--muted); }
-.layout-switch a { padding: 3px 10px; border-radius: 999px; color: var(--text-2); }
-.layout-switch a.on { background: var(--primary); color: #fff; }
-.layout-switch a:hover { text-decoration: none; }
-.vprog { display: none; }
+/* ── Tasks tab: columns fill the screen ── */
 
-/* A: both sections full width, cards flow in a multi-column grid */
-.vt-a .vboard { grid-template-columns: 1fr; }
-.vt-a .vcol-body { display: grid; grid-template-columns: repeat(auto-fill, minmax(300px, 1fr)); align-items: start; max-height: 58vh; }
-.vt-a .vcol-body:has(> .vempty:only-child) { display: flex; }
-.vt-a .vempty { grid-column: 1 / -1; }
 
-/* B: two columns that fill the screen, roomier cards, month progress line on top */
-.vt-b .vprog { display: flex; align-items: center; gap: 18px; flex-wrap: wrap; margin-bottom: 12px; padding: 10px 16px; background: var(--card); border: 1px solid var(--line); border-radius: 12px; font-size: 13px; color: var(--text-2); }
-.vt-b .vprog b { color: var(--text); }
-.vt-b .vprog .vbar { flex: 1 1 160px; height: 6px; border-radius: 999px; background: var(--neutral-bg); overflow: hidden; }
-.vt-b .vprog .vbar i { display: block; height: 100%; background: linear-gradient(90deg, var(--primary), #60a5fa); }
-.vt-b .vprog .is-bad, .vt-b .vprog .is-bad b { color: var(--bad); }
-.vt-b .vboard { min-height: calc(100vh - 360px); }
-.vt-b .vcol { padding: 18px; }
-.vt-b .vcol-head h3 { font-size: 16px; }
-.vt-b .vcol-body { max-height: calc(100vh - 330px); min-height: 260px; gap: 14px; }
-.vt-b .vcard { padding: 18px 20px; gap: 10px; }
-.vt-b .vcard-title { font-size: 16px; }
-.vt-b .vcard-meta { font-size: 13px; }
-.vt-b .vdetail { -webkit-line-clamp: 6; font-size: 13.5px; }
-.vt-b .vchecks li, .vt-b .vcrit ul { font-size: 13.5px; }
-.vt-b .vcol-body .vempty { font-size: 15px; }
-@media (max-width: 1000px) { .vt-a .vboard { grid-template-columns: 1fr; } }
+/* two columns that fill the screen, roomy cards, month progress line on top */
+.vx .vprog { display: flex; align-items: center; gap: 18px; flex-wrap: wrap; margin-bottom: 12px; padding: 10px 16px; background: var(--card); border: 1px solid var(--line); border-radius: 12px; font-size: 13px; color: var(--text-2); }
+.vx .vprog b { color: var(--text); }
+.vx .vprog .vbar { flex: 1 1 160px; height: 6px; border-radius: 999px; background: var(--neutral-bg); overflow: hidden; }
+.vx .vprog .vbar i { display: block; height: 100%; background: linear-gradient(90deg, var(--primary), #60a5fa); }
+.vx .vprog .is-bad, .vx .vprog .is-bad b { color: var(--bad); }
+.vx .vboard { min-height: calc(100vh - 360px); }
+.vx .vcol { padding: 18px; }
+.vx .vcol-head h3 { font-size: 16px; }
+.vx .vcol-body { max-height: calc(100vh - 330px); min-height: 260px; gap: 14px; }
+.vx .vcard { padding: 18px 20px; gap: 10px; }
+.vx .vcard-title { font-size: 16px; }
+.vx .vcard-meta { font-size: 13px; }
+.vx .vdetail { -webkit-line-clamp: 6; font-size: 13.5px; }
+.vx .vchecks li, .vx .vcrit ul { font-size: 13.5px; }
+.vx .vcol-body .vempty { font-size: 15px; }

@@ -26,8 +26,7 @@
 {% set n_today = today_tasks|length %}
 {% set n_wait = awaiting_tasks|length %}
 {% set stg_labels = {'todo': 'Не начата', 'in_progress': 'В работе', 'done': 'Выполнена'} %}
-{% include "_tv_switch.html" %}
-<div class="vx vt-{{ tv }}">
+<div class="vx">
   <nav class="vtiles" role="tablist" aria-label="Разделы">
     <a href="#tab-tasks" data-tab="tasks" role="tab" class="vtile vtile-main">
       <span class="vtile-ico">{{ icons.i('tasks') }}</span>

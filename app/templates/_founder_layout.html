@@ -4,8 +4,7 @@
 {% set n_check = today.to_check|length %}
 {% set n_over = today.overdue|length %}
 {% set n_work = today.today_work|length %}
-{% include "_tv_switch.html" %}
-<div class="vx vt-{{ tv }}">
+<div class="vx">
   <nav class="vtiles" role="tablist" aria-label="Разделы">
     <a href="#tab-tasks" data-tab="tasks" role="tab" class="vtile vtile-main">
       <span class="vtile-ico">{{ icons.i('tasks') }}</span>
