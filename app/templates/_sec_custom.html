@@ -1,0 +1,64 @@
+<details class="card" id="custom" {{ 'open' if custom_tasks|selectattr('status', 'equalto', 'submitted')|list else '' }}>
+  <summary class="h2">Задачи от фаундера <span class="muted">({{ custom_tasks|length }})</span></summary>
+  {% if user.is_founder and not closed %}
+  <details class="sub-fold"><summary>Добавить задачу</summary>
+    <form method="post" action="/d/{{ dept.slug }}/custom-tasks" class="grid-form">
+      <label>Название<input name="title" maxlength="300" required></label>
+      <label>Дедлайн<input type="date" name="due_date" required></label>
+      <label>Время<input type="time" name="due_time" value="18:00"></label>
+      <label class="wide">Описание<textarea name="detail" rows="2" maxlength="4000"></textarea></label>
+      <label class="checkbox"><input type="checkbox" name="kpi_impact"> Влияет на KPI</label>
+      <label>+ если выполнена<input name="bonus_amount" inputmode="decimal" value="0"></label>
+      <label>− если не выполнена<input name="penalty_amount" inputmode="decimal" value="0"></label>
+      <div><button class="primary">Создать задачу</button></div>
+    </form>
+  </details>
+  {% endif %}
+
+  {% set cust_labels = {'todo': 'К выполнению', 'submitted': 'На проверке', 'accepted': 'Принято', 'declined': 'Возвращена'} %}
+  <div class="scroll">
+  <table>
+    <thead><tr><th>Дедлайн</th><th>Задача</th><th>Статус</th><th>Сдача и проверки</th><th></th></tr></thead>
+    <tbody>
+    {% for t in custom_tasks %}
+    <tr>
+      <td>{{ t.due_date }} {{ t.due_time }}</td>
+      <td><b>{{ t.title }}</b>{% if t.detail %}<br><span class="muted">{{ t.detail }}</span>{% endif %}
+        {% if t.kpi_impact %}<br><span class="muted small">KPI: +{{ t.bonus_amount|num }} если выполнена{% if t.penalty_amount %}, −{{ t.penalty_amount|num }} если нет{% endif %}</span>{% endif %}</td>
+      <td><span class="tag st-{{ 'done' if t.status == 'accepted' else ('awaiting' if t.status == 'submitted' else 'pending') }}">{{ cust_labels.get(t.status, t.status) }}</span></td>
+      <td>{% if t.submitted_at %}<span class="muted small">Сдано {{ t.submitted_at|msk }} ({{ t.submitted_by }})</span>
+          {% if t.employee_comment %}<div class="muted small">«{{ t.employee_comment }}»</div>{% endif %}
+          {% if t.review_comment %}<div class="small">Фаундер: «{{ t.review_comment }}»</div>{% endif %}
+          {% else %}—{% endif %}</td>
+      <td class="actions">
+        {% if user.is_founder %}
+          {% if t.status == 'submitted' %}
+          <a class="small" href="#review-queue">На проверке ↑</a>
+          {% endif %}
+          {% if not closed %}
+          <details><summary>Изменить</summary>
+            <form method="post" action="/d/{{ dept.slug }}/custom-tasks/{{ t.id }}/edit" class="stack">
+              <label>Название<input name="title" value="{{ t.title }}" maxlength="300" required></label>
+              <label>Дедлайн<input type="date" name="due_date" value="{{ t.due_date }}" required></label>
+              <label>Время<input type="time" name="due_time" value="{{ t.due_time }}"></label>
+              <label>Описание<textarea name="detail" rows="2" maxlength="4000">{{ t.detail }}</textarea></label>
+              <label class="checkbox"><input type="checkbox" name="kpi_impact" {{ 'checked' if t.kpi_impact }}> Влияет на KPI</label>
+              <label>+ если выполнена<input name="bonus_amount" value="{{ t.bonus_amount|plain }}"></label>
+              <label>− если не выполнена<input name="penalty_amount" value="{{ t.penalty_amount|plain }}"></label>
+              <div class="row">
+                <button>Сохранить</button>
+              </div>
+            </form>
+          </details>
+          <form method="post" action="/d/{{ dept.slug }}/custom-tasks/{{ t.id }}/delete">
+            <button>Удалить</button>
+          </form>
+          {% endif %}
+        {% endif %}
+      </td>
+    </tr>
+    {% else %}<tr><td colspan="5" class="muted">Задач пока нет.</td></tr>{% endfor %}
+    </tbody>
+  </table>
+  </div>
+</details>

@@ -7,7 +7,7 @@
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet">
-  <link rel="stylesheet" href="/static/app.css?v=20261207-1">
+  <link rel="stylesheet" href="/static/app.css?v=20261208-1">
 </head>
 <body>
 {% if impersonating and user %}
@@ -58,10 +58,23 @@
 </main>
 <script>
   // After a redirect such as /d/finance#strategic, open the section the address points at.
+  // Layout C: panes are tabs; show the pane that holds the target (or the default one).
   (function () {
+    var panes = document.querySelectorAll('.tab-pane');
+    var tabs = document.querySelectorAll('.tabs a');
+    function showPane(name) {
+      panes.forEach(function (p) { p.classList.toggle('on', p.dataset.pane === name); });
+      tabs.forEach(function (t) { t.classList.toggle('on', t.dataset.tab === name); });
+    }
     function openTarget() {
-      if (!location.hash) return;
-      var el = document.getElementById(decodeURIComponent(location.hash.slice(1)));
+      var id = location.hash ? decodeURIComponent(location.hash.slice(1)) : '';
+      var el = id ? document.getElementById(id) : null;
+      if (panes.length) {
+        var pane = el ? el.closest('.tab-pane') : null;
+        showPane(pane ? pane.dataset.pane : (id === 'review-queue' || id === 'today' ? 'tasks' : null) || (document.querySelector('.tab-pane.on') ? document.querySelector('.tab-pane.on').dataset.pane : 'tasks'));
+        // inside a tab the section header is redundant: keep top-level details open
+        panes.forEach(function (p) { p.querySelectorAll(':scope > details.card').forEach(function (d) { d.open = true; }); });
+      }
       if (el && el.tagName === 'DETAILS') el.open = true;
     }
     openTarget();

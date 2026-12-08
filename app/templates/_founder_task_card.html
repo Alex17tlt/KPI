@@ -1,0 +1,76 @@
+{# One task card. Expects: it, mode ('today'|'check'|'overdue'), dept, rec, month, user, closed. #}
+{% set st = 'awaiting' if mode == 'check' else it.status %}
+<article class="fcard fcard-{{ 'overdue' if mode == 'overdue' else st }}">
+  <header class="fcard-head">
+    <b class="fcard-title">{{ it.title }}</b>
+    {% if st == 'awaiting' %}<span class="tag st-awaiting">Сдано — на проверке</span>
+    {% elif st == 'done' %}<span class="tag st-done">Принято</span>
+    {% elif st == 'violation' %}
+      <details class="violation-pop">
+        <summary class="tag st-violation">Нарушение</summary>
+        {% if it.violation %}
+        <div class="violation-body">
+          {% if it.violation.late %}<div class="bad">Сдано после срока: {{ it.violation.submitted_at|msk }}, срок {{ it.violation.deadline|msk }}</div>{% endif %}
+          <ul class="check-answers">
+            {% for a in it.violation.answers %}<li class="{{ 'good' if a.yes else 'bad' }}">{{ 'Да' if a.yes else 'Нет' }} — {{ a.label }}</li>{% endfor %}
+          </ul>
+          {% if it.violation.comment %}<div class="muted small">«{{ it.violation.comment }}»</div>{% endif %}
+          {% if it.violation.by %}<div class="muted small">{{ it.violation.by }}</div>{% endif %}
+        </div>
+        {% endif %}
+      </details>
+    {% elif st == 'overdue' %}<span class="tag st-overdue">Просрочено</span>
+    {% else %}<span class="tag st-pending">В работе</span>{% endif %}
+  </header>
+
+  <div class="fcard-meta muted small">
+    <span>{{ 'блок ' ~ it.block if it.kind == 'task' else 'задача фаундера' }}</span>
+    <span>⏱ {% if mode != 'today' %}{{ it.due.strftime('%d.%m') }} {% endif %}{{ it.time }}</span>
+  </div>
+
+  {% if it.returned %}
+    <div class="fcard-note muted small">Возвращена фаундером{% if it.review_comment %}: «{{ it.review_comment }}»{% endif %}</div>
+  {% endif %}
+
+  {% if mode == 'check' %}
+    <div class="muted small">Сдано {{ it.sub.at|msk if it.kind == 'task' else it.sub.submitted_at|msk }}{% if it.emp_comment %} · «{{ it.emp_comment }}»{% endif %}</div>
+    {% if it.sub and it.sub.attachment_url %}
+    <div class="attachment-pill">
+      <a href="{{ it.sub.attachment_url }}" target="_blank" rel="noopener noreferrer" class="file-link">
+        <span class="file-icon">📎</span> {{ it.sub.attachment_name or 'Прикреплённый документ / таблица' }} ↗
+      </a>
+    </div>
+    {% endif %}
+    {% if user.is_founder and not closed %}
+    <form method="post" action="{{ '/d/' ~ dept.slug ~ '/' ~ month ~ '/review' if it.kind == 'task' else '/d/' ~ dept.slug ~ '/custom-tasks/' ~ it.id ~ '/review' }}" class="today-review-form fcard-form">
+      {% if it.kind == 'task' %}
+        <input type="hidden" name="task_id" value="{{ it.id }}">
+        <input type="hidden" name="revision" value="{{ rec.revision }}">
+        {% if it.checks %}
+        <div class="founder-checks-box">
+          <div class="founder-checks-title">Проверка ключевых пунктов:</div>
+          {% for c in it.checks %}
+          <div class="founder-check-item">
+            <span class="founder-check-label">{{ c.label }}</span>
+            <span class="yn-group">
+              <label class="yn-option yn-yes"><input type="radio" name="check_{{ c.key }}" value="yes" checked> Да</label>
+              <label class="yn-option yn-no"><input type="radio" name="check_{{ c.key }}" value="no"> Нет</label>
+            </span>
+          </div>
+          {% endfor %}
+        </div>
+        {% endif %}
+      {% endif %}
+      <input name="comment" maxlength="2000" placeholder="Комментарий (необязательно)">
+      <div class="row">
+        <button name="decision" value="accept" class="primary">Принять</button>
+        <button name="decision" value="decline" class="danger">Вернуть в работу</button>
+      </div>
+    </form>
+    {% elif it.kind == 'task' and it.checks %}
+    <ul class="check-answers">
+      {% for c in it.checks %}<li class="muted"><i class="dot-pending" aria-hidden="true"></i>{{ c.label }} (ожидает проверки фаундером)</li>{% endfor %}
+    </ul>
+    {% endif %}
+  {% endif %}
+</article>

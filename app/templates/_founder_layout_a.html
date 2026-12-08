@@ -1,0 +1,21 @@
+{# Variant A: priority stack. Today + To check on top, accordions below, forecast last. #}
+{% include "_f_chips.html" %}
+<div class="hero2">
+  {% include "_f_today.html" %}
+  {% include "_f_check.html" %}
+</div>
+{% include "_f_overdue.html" %}
+
+<div class="acc">
+  {% include "_sec_strategic.html" %}
+  {% include "_sec_custom.html" %}
+  {% include "_sec_tasks.html" %}
+  {% include "_sec_issues.html" %}
+  {% include "_sec_metrics.html" %}
+  <details class="card" id="forecast"><summary class="h2">Прогноз и премия <span class="muted">{{ overview.score | num }}%</span></summary>
+    {% include "_forecast.html" %}
+  </details>
+  {% include "_sec_closure.html" %}
+  {% include "_sec_audit.html" %}
+  {% include "_sec_month.html" %}
+</div>

@@ -1,0 +1,16 @@
+<details class="card" id="metrics"><summary class="h2">Показатели <span class="muted">{{ rules.metrics|length }}</span></summary>
+  {% if rules.metrics %}
+  <form method="post" action="/d/{{ dept.slug }}/{{ month }}/metrics" class="stack">
+    <input type="hidden" name="revision" value="{{ rec.revision }}">
+    {% for mt in rules.metrics %}{% set cur = (rec.metrics_json or {}).get(mt.key, {}) %}
+    <div class="row">
+      <label>{{ mt.label }}{% if mt.unit %}, {{ mt.unit }}{% endif %}
+        <input name="metric_{{ mt.key }}" inputmode="decimal" value="{{ cur.get('value')|plain }}" {{ 'disabled' if closed or not user.is_founder }}></label>
+      <label class="grow">{{ mt.evidence_label }}
+        <input name="evidence_{{ mt.key }}" value="{{ cur.get('evidence', '') }}" {{ 'disabled' if closed or not user.is_founder }}></label>
+    </div>
+    {% endfor %}
+    {% if user.is_founder and not closed %}<div><button class="primary">Сохранить показатели</button></div>{% endif %}
+  </form>
+  {% else %}<p class="muted">У отдела нет вводимых вручную показателей.</p>{% endif %}
+</details>

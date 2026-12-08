@@ -1,45 +1,7 @@
 {% import "_macros.html" as m %}
 {% set ov = overview %}
 {% set money = ov.money %}
-
-{% set health = ov.level if money.max > 0 else 'neutral' %}
-{% set health_labels = {
-  'good': 'В норме',
-  'warn': 'Требует внимания',
-  'bad': 'Критический уровень',
-  'neutral': 'Без оценки'
-} %}
-<section class="card founder-overview" aria-labelledby="founder-overview-title">
-  <header class="kpi-heading">
-    <div>
-      <p class="kpi-eyebrow">Обзор отдела</p>
-      <h2 id="founder-overview-title">Сводка KPI за {{ month }}</h2>
-    </div>
-    <span class="kpi-health {{ health }}">{{ health_labels[health] }}</span>
-  </header>
-
-  <div class="kpi-tiles">
-    <div class="kpi-tile">
-      <span>Задач сдано</span>
-      <strong>{{ ov.done }} <small>из {{ ov.total }}</small></strong>
-    </div>
-    {% if ov.overdue %}
-      <a class="kpi-tile kpi-tile-alert" href="?month={{ month }}&amp;status=overdue#tasks">
-        <span>Просрочено и не сдано</span>
-        <strong>{{ ov.overdue }} <small>· к задачам →</small></strong>
-      </a>
-    {% else %}
-      <div class="kpi-tile">
-        <span>Просрочено и не сдано</span>
-        <strong>0</strong>
-      </div>
-    {% endif %}
-    <div class="kpi-tile">
-      <span>Ожидается сдача</span>
-      <strong>{{ ov.total - ov.done - ov.overdue }}</strong>
-    </div>
-  </div>
-
+<div class="forecast">
   <figure class="kpi-breakdown" aria-labelledby="kpi-breakdown-title">
     {% if money.max > 0 %}
       {% set bonus_share = [100, 100 * money.bonus / money.max] | min %}
@@ -97,12 +59,6 @@
       {% endif %}
     </figcaption>
   </figure>
-
-  {% if today %}
-    {% set tv = today %}
-    {% include "_today_tasks.html" %}
-  {% endif %}
-
   {% if calc.task_adjustments %}
   <div class="adj-list">
     <h3>Задачи фаундера, влияющие на KPI</h3>
@@ -162,5 +118,4 @@
       {{ m.block_card(b, "?month=" ~ month ~ "&block=" ~ b.id ~ "#tasks", ov.currency) }}
     {% endfor %}
   </div>
-
-</section>
+</div>

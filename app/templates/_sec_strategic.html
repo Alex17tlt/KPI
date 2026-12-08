@@ -1,0 +1,62 @@
+<details class="card" id="strategic">
+  <summary class="h2">Стратегические задачи <span class="muted">({{ strategic_tasks|length }})</span></summary>
+  {% if user.is_founder %}
+  <details class="sub-fold"><summary>Добавить стратегическую задачу</summary>
+    <form method="post" action="/d/{{ dept.slug }}/strategic" class="grid-form">
+      <label>Название<input name="title" maxlength="300" required></label>
+      <label>Дедлайн<input type="date" name="deadline"></label>
+      <label class="wide">Описание<textarea name="detail" rows="2" maxlength="4000"></textarea></label>
+      <label class="checkbox"><input type="checkbox" name="kpi_impact"> Влияет на KPI</label>
+      <label>+ если выполнена<input name="bonus_amount" inputmode="decimal" value="0"></label>
+      <label>− если не выполнена<input name="penalty_amount" inputmode="decimal" value="0"></label>
+      <div><button class="primary">Создать</button></div>
+    </form>
+  </details>
+  {% endif %}
+
+  {% set stg_labels = {'todo': 'Не начата', 'in_progress': 'В работе', 'done': 'Выполнена'} %}
+  {% for t in strategic_tasks %}
+  <div class="card task task-inset strategic-item">
+    <div class="task-head">
+      <b>{{ t.title }}</b>
+      <span class="tag st-{{ 'done' if t.status == 'done' else ('pending' if t.status == 'todo' else 'awaiting') }}">{{ stg_labels.get(t.status, t.status) }}</span>
+    </div>
+    <div class="muted small">{% if t.deadline %}Дедлайн: {{ t.deadline }}{% if t.kpi_impact %} · {% endif %}{% endif %}{% if t.kpi_impact %}KPI: +{{ t.bonus_amount|num }} если выполнена{% if t.penalty_amount %}, −{{ t.penalty_amount|num }} если нет{% endif %}{% endif %}</div>
+    {% if t.detail %}<p class="detail">{{ t.detail }}</p>{% endif %}
+
+    {% if user.is_founder %}
+    <div class="row actions">
+      <form method="post" action="/d/{{ dept.slug }}/strategic/{{ t.id }}/status">
+        <input type="hidden" name="status" value="{{ 'in_progress' if t.status != 'in_progress' else 'done' }}">
+        <button>{{ 'В работу' if t.status == 'todo' else ('Выполнена' if t.status == 'in_progress' else 'Снова в работу') }}</button>
+      </form>
+      <details><summary>Изменить</summary>
+        <form method="post" action="/d/{{ dept.slug }}/strategic/{{ t.id }}/edit" class="stack">
+          <label>Название<input name="title" value="{{ t.title }}" maxlength="300" required></label>
+          <label>Дедлайн<input type="date" name="deadline" value="{{ t.deadline or '' }}"></label>
+          <label>Описание<textarea name="detail" rows="2" maxlength="4000">{{ t.detail }}</textarea></label>
+          <label class="checkbox"><input type="checkbox" name="kpi_impact" {{ 'checked' if t.kpi_impact }}> Влияет на KPI</label>
+          <label>+ если выполнена<input name="bonus_amount" value="{{ t.bonus_amount|plain }}"></label>
+          <label>− если не выполнена<input name="penalty_amount" value="{{ t.penalty_amount|plain }}"></label>
+          <div class="row"><button>Сохранить</button></div>
+        </form>
+      </details>
+      <form method="post" action="/d/{{ dept.slug }}/strategic/{{ t.id }}/delete"><button>Удалить</button></form>
+    </div>
+    {% endif %}
+
+    <div class="comments">
+      {% for c in t.comments %}
+      <div class="comment">
+        <span class="muted small">{{ c.author_name }} · {{ c.at|msk }}</span>
+        <div class="pre">{{ c.body }}</div>
+      </div>
+      {% else %}<p class="muted small">Комментариев нет.</p>{% endfor %}
+      <form method="post" action="/d/{{ dept.slug }}/strategic/{{ t.id }}/comment" class="row">
+        <input name="body" class="grow" maxlength="4000" placeholder="Комментарий" required>
+        <button>Отправить</button>
+      </form>
+    </div>
+  </div>
+  {% else %}<p class="muted">Стратегических задач нет.</p>{% endfor %}
+</details>

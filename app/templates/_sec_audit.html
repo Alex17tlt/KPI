@@ -1,0 +1,17 @@
+<details class="card" id="audit">
+  <summary>Журнал действий ({{ audit|length }})</summary>
+  <div class="scroll">
+  <table>
+    <tbody>
+    {% for a in audit %}
+    <tr>
+      <td>{{ a.at|msk }}</td>
+      <td>{{ a.actor_name }}</td>
+      <td>{{ ACTION_LABELS.get(a.action, a.action) }}{% if a.details.title %}: {{ a.details.title }}{% endif %}</td>
+      <td class="muted">{{ a.reason }}{% if a.details.changes %} {{ a.details.changes|join('; ') }}{% endif %}</td>
+    </tr>
+    {% else %}<tr><td class="muted">Записей нет.</td></tr>{% endfor %}
+    </tbody>
+  </table>
+  </div>
+</details>

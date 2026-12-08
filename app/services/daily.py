@@ -89,8 +89,13 @@ def today_view(db: Session, dept: Department, rec: MonthRecord | None, calc, rul
     entries.sort(key=sort_key)
     awaiting.sort(key=sort_key)
     overdue.sort(key=lambda i: (i["due"], i["time"], i["title"]))
-    n_awaiting_total = sum(1 for i in entries + awaiting if i.get("status") == "awaiting")
+    # Disjoint lanes: a task lives in exactly one of today_work / to_check / overdue.
+    today_work = [i for i in entries if i["status"] != "awaiting"]
+    to_check = [i for i in entries if i["status"] == "awaiting"] + awaiting
+    to_check.sort(key=lambda i: (i["due"], i["time"], i["title"]))
+    n_awaiting_total = len(to_check)
     return {"date": today, "entries": entries, "awaiting": awaiting, "overdue": overdue,
+            "today_work": today_work, "to_check": to_check,
             "n_items": len(entries), "n_awaiting": len(awaiting), "n_overdue": len(overdue),
             "n_awaiting_total": n_awaiting_total}
 

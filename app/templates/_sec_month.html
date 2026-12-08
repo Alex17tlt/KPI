@@ -1,0 +1,11 @@
+{% if user.is_founder %}
+<details class="card">
+  <summary>Открыть другой месяц</summary>
+  <form method="post" action="/d/{{ dept.slug }}/months" class="row">
+    <label>Месяц<input type="month" name="month" required></label>
+    <label>Начало учёта<input type="date" name="start_date" required></label>
+    <button>Открыть</button>
+  </form>
+  <p class="muted">Начало учёта должно быть внутри выбранного месяца. Задачи раньше этой даты не оцениваются.</p>
+</details>
+{% endif %}

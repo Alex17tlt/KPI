@@ -1,0 +1,55 @@
+<details class="card" id="issues" {{ 'open' if analysis_pending }}><summary class="h2">Замечания и штрафы <span class="muted">({{ issues|length }})</span></summary>
+  <div class="scroll">
+  <table>
+    <thead><tr><th>Дата</th><th>Тип</th><th>Описание</th><th>Разбор</th><th>Штраф</th><th></th></tr></thead>
+    <tbody>
+    {% for it in issues %}{% set i = it.r %}{% set p = it.pen %}
+    <tr class="{{ 'voided' if i.voided }}">
+      <td>{{ i.date }}</td>
+      <td>{{ rules.penalties.kind_labels.get(i.kind, i.kind) }}<br><span class="muted">{{ rules.penalties.severity_labels.get(i.severity, i.severity) }}</span></td>
+      <td><b>{{ i.category }}</b> — {{ i.description }}<br>
+        <span class="muted">Обнаружил: {{ i.found_by }}{% if i.found_by_owner %} (сам сотрудник){% endif %}{% if i.corrected_before_sending %} · исправлено до отправки{% endif %}{% if i.repeat %} · повтор{% endif %}</span>
+        {% if i.voided %}<br><span class="bad">Отменено: {{ i.void_reason }}</span>{% endif %}</td>
+      <td>{% if i.analysis %}<div class="pre">{{ i.analysis }}</div><span class="muted">{{ i.analysis_at|msk }}</span>
+          {% elif p and not p.exempt %}<span class="{{ 'bad' if p.analysis_late else 'warn' }}">Ждём разбор до {{ p.analysis_due|msk }}</span>
+          {% else %}—{% endif %}</td>
+      <td>{% if p %}{{ p.total|num }} {{ rules.currency }}<br><span class="muted">{{ p.reason }}{% if p.analysis_late %}; разбор с опозданием +{{ p.analysis_fee|num }}{% endif %}</span>
+            {% if p.repeat_suggested and not i.repeat %}<br><span class="tag warn">Похоже на повтор</span>{% endif %}
+          {% else %}—{% endif %}</td>
+      <td class="actions">
+        {% if user.is_founder and not closed and not i.voided %}
+        <form method="post" action="/d/{{ dept.slug }}/{{ month }}/repeat">
+          <input type="hidden" name="revision" value="{{ rec.revision }}"><input type="hidden" name="issue_id" value="{{ i.id }}">
+          <input type="hidden" name="value" value="{{ '0' if i.repeat else '1' }}">
+          <button>{{ 'Снять повтор' if i.repeat else 'Отметить повтор' }}</button>
+        </form>
+        <form method="post" action="/d/{{ dept.slug }}/{{ month }}/void" class="row">
+          <input type="hidden" name="revision" value="{{ rec.revision }}"><input type="hidden" name="issue_id" value="{{ i.id }}">
+          <input name="reason" placeholder="Причина отмены" required><button>Отменить</button>
+        </form>
+        {% endif %}
+      </td>
+    </tr>
+    {% else %}<tr><td colspan="6" class="muted">Замечаний нет.</td></tr>{% endfor %}
+    </tbody>
+  </table>
+  </div>
+
+  {% if user.is_founder and not closed %}
+  <details class="sub-fold"><summary>Добавить замечание</summary>
+    <form method="post" action="/d/{{ dept.slug }}/{{ month }}/issue" class="grid-form">
+      <input type="hidden" name="revision" value="{{ rec.revision }}">
+      <label>Дата<input type="date" name="date" value="{{ today_max }}" min="{{ rec.start_date }}" max="{{ today_max }}" required></label>
+      <label>Тип<select name="kind">{% for kk, v in rules.penalties.kind_labels.items() %}<option value="{{ kk }}">{{ v }}</option>{% endfor %}</select></label>
+      <label>Уровень<select name="severity">{% for kk, v in rules.penalties.severity_labels.items() %}<option value="{{ kk }}">{{ v }} — {{ rules.penalties.severity_amounts.get(kk, 0)|num }} {{ rules.currency }}</option>{% endfor %}</select></label>
+      <label>Категория<input name="category" maxlength="120" required list="categories" placeholder="например: спенды"></label>
+      <datalist id="categories">{% for c in categories %}<option value="{{ c }}">{% endfor %}</datalist>
+      <label class="wide">Описание<textarea name="description" rows="2" maxlength="4000" required></textarea></label>
+      <label class="checkbox"><input type="checkbox" name="found_by_owner"> Нашёл сам сотрудник ({{ dept.kpi_holder or 'держатель KPI' }}) — без штрафа</label>
+      <label class="checkbox"><input type="checkbox" name="corrected_before_sending"> Исправлено до отправки</label>
+      <label class="checkbox"><input type="checkbox" name="repeat"> Подтверждённый повтор за {{ rules.penalties.repeat_window_months }} мес. (штраф ×{{ rules.penalties.repeat_multiplier|num }})</label>
+      <div><button class="primary">Добавить замечание</button></div>
+    </form>
+  </details>
+  {% endif %}
+</details>

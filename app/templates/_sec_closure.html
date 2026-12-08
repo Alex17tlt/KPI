@@ -1,0 +1,25 @@
+<details class="card" id="closure"><summary class="h2">Закрытие месяца</summary>
+  {% if user.is_founder %}
+    {% if closed %}
+    <form method="post" action="/d/{{ dept.slug }}/{{ month }}/reopen" class="row">
+      <input type="hidden" name="revision" value="{{ rec.revision }}">
+      <input name="reason" class="grow" placeholder="Причина повторного открытия" required>
+      <button>Открыть месяц для правок</button>
+    </form>
+    {% else %}
+      {% if rules.draft %}
+      <form method="post" action="/d/{{ dept.slug }}/{{ month }}/confirm-rules" class="row">
+        <input type="hidden" name="revision" value="{{ rec.revision }}">
+        <input name="reason" class="grow" placeholder="Основание подтверждения правил" required>
+        <button>Подтвердить правила месяца</button>
+      </form>
+      {% endif %}
+      <form method="post" action="/d/{{ dept.slug }}/{{ month }}/close" class="row">
+        <input type="hidden" name="revision" value="{{ rec.revision }}">
+        <input name="note" class="grow" placeholder="Основание закрытия: что проверено" required>
+        <button class="primary">Закрыть месяц</button>
+      </form>
+      <p class="muted small">Закрыть можно после окончания месяца, когда прошли все сроки, заполнены показатели и правила подтверждены.</p>
+    {% endif %}
+  {% else %}<p class="muted">{{ 'Месяц закрыт.' if closed else 'Месяц открыт.' }}</p>{% endif %}
+</details>

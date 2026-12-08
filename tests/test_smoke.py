@@ -201,6 +201,13 @@ def test_employee_submit_and_founder_accept(client, db):
     assert "На проверке:" in client.get("/dashboard").text
     r = client.get(f"/d/finance?month={month}")
     assert "Сдано — на проверке" in r.text
+    # every layout variant renders, and a submitted task appears in exactly one lane (one review form)
+    for layout in ("a", "b", "c"):
+        page = client.get(f"/d/finance?month={month}&layout={layout}")
+        assert page.status_code == 200
+        for t in (t1, t2):
+            assert page.text.count(f'name="task_id" value="{t.id}"') == 1
+        assert 'id="review-queue"' in page.text
 
     # accept t1
     review_data = {

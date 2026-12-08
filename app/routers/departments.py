@@ -30,14 +30,17 @@ router = APIRouter()
 
 @router.get("/d/{slug}")
 def department_month(request: Request, slug: str, month: str | None = None, status: str = "",
-                     block: int | None = None, user: User = Depends(current_user), db: Session = Depends(get_db)):
+                     block: int | None = None, layout: str | None = None, user: User = Depends(current_user), db: Session = Depends(get_db)):
     ensure(can_view_overview(user))
     dept = get_department(db, slug)
     cur = current_month()
     month = month_param(month, cur)
     rec = ensure_current_month(db, dept, month) if user.is_founder else find_month(db, dept.id, month)
     months = month_list(db, dept.id)
-    ctx = {"dept": dept, "month": month, "rec": rec, "months": months, "status": status, "block": block}
+    if layout in ("a", "b", "c"):
+        request.session["layout"] = layout  # remembered, so redirects after actions keep the variant
+    layout = request.session.get("layout", "a")
+    ctx = {"layout": layout, "dept": dept, "month": month, "rec": rec, "months": months, "status": status, "block": block}
     tzname = department_rules(dept).timezone
     today = local_date(utcnow(), tzname)
     ctx["default_start"] = today.isoformat() if (month == cur and not months) else f"{month}-01"

@@ -1,0 +1,14 @@
+{# Lane: today's work. Expects: today (view-model), plus card context. #}
+<section class="flane flane-today" id="today">
+  <div class="today-head">
+    <h3 class="h2">Сегодня <span class="muted">· {{ today.date.strftime('%d.%m.%Y') }}</span></h3>
+    <span class="count-pill">{{ today.today_work|length }}</span>
+  </div>
+  {% if not today.today_work %}
+    <p class="muted small">На сегодня задач в работе нет.</p>
+  {% else %}
+  <div class="fcards">
+    {% for it in today.today_work %}{% set mode = 'today' %}{% include "_founder_task_card.html" %}{% endfor %}
+  </div>
+  {% endif %}
+</section>
