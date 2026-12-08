@@ -107,3 +107,21 @@ def run_action(request: Request, db: Session, fn, ok_msg: str) -> bool:
         return False
     flash(request, ok_msg)
     return True
+
+
+TASK_VARIANTS = ("a", "b")
+
+
+def task_variant(request: Request) -> tuple[str, bool]:
+    """Tasks-tab layout variant: ?tv=a|b (remembered in a plain cookie). Returns (variant, chosen_now)."""
+    q = request.query_params.get("tv")
+    if q in TASK_VARIANTS:
+        return q, True
+    c = request.cookies.get("kpi_tv")
+    return (c if c in TASK_VARIANTS else "a"), False
+
+
+def remember_variant(resp, variant: str, chosen: bool):
+    if chosen:
+        resp.set_cookie("kpi_tv", variant, max_age=60 * 60 * 24 * 365, samesite="lax")
+    return resp

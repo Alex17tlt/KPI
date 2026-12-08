@@ -18,7 +18,6 @@
   {% endif %}
 
   {% if can_submit and not closed %}
-  {% if mode == 'upcoming' %}<details class="vmore-det"><summary>Сдать заранее</summary>{% endif %}
   <form method="post" action="/w/{{ dept.slug }}/{{ rec.month }}/submit" enctype="multipart/form-data" class="vreview">
     <input type="hidden" name="task_id" value="{{ r.task.id }}">
     <input type="hidden" name="revision" value="{{ rec.revision }}">
@@ -45,7 +44,6 @@
     {% if late %}<p class="bad small" style="margin:0">Срок прошёл — сдача засчитана как нарушение, но отметить её всё равно нужно.</p>{% endif %}
     <div class="vactions"><button class="primary" type="submit">Сдать задачу</button></div>
   </form>
-  {% if mode == 'upcoming' %}</details>{% endif %}
   {% else %}
   <div class="vcrit">
     <div class="vcrit-title">Пункты проверки</div>

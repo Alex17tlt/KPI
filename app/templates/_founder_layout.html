@@ -4,7 +4,8 @@
 {% set n_check = today.to_check|length %}
 {% set n_over = today.overdue|length %}
 {% set n_work = today.today_work|length %}
-<div class="vx">
+{% include "_tv_switch.html" %}
+<div class="vx vt-{{ tv }}">
   <nav class="vtiles" role="tablist" aria-label="Разделы">
     <a href="#tab-tasks" data-tab="tasks" role="tab" class="vtile vtile-main">
       <span class="vtile-ico">{{ icons.i('tasks') }}</span>
@@ -40,6 +41,12 @@
       </div></div>
     </details>
     {% endif %}
+    <div class="vprog">
+      <span>Месяц: сдано <b>{{ ov.done }}</b> из {{ ov.total }}</span>
+      <span class="vbar"><i style="width: {{ (100 * ov.done / ov.total)|round|int if ov.total else 0 }}%"></i></span>
+      <span class="{{ 'is-bad' if ov.overdue }}">Просрочено <b>{{ ov.overdue }}</b></span>
+      {% if ov.money.max > 0 %}<span>{{ 'Итог' if ov.final else 'Прогноз' }} <b>{{ ov.score | num }}%</b></span>{% endif %}
+    </div>
     <div class="vboard">
       {% set col_id = 'today' %}{% set col_title = 'Сегодня · ' ~ today.date.strftime('%d.%m') %}
       {% set col_items = today.today_work %}{% set col_mode = 'today' %}{% set col_tone = 'primary' %}
@@ -48,10 +55,6 @@
       {% set col_id = 'review-queue' %}{% set col_title = 'На проверке' %}
       {% set col_items = today.to_check %}{% set col_mode = 'check' %}{% set col_tone = 'warn' %}
       {% set col_card = "_founder_task_card.html" %}{% set col_empty = 'Всё проверено ✓' %}
-      {% include "_v_col.html" %}
-      {% set col_id = 'upcoming' %}{% set col_title = 'Ближайшие 7 дней' %}
-      {% set col_items = today.upcoming %}{% set col_mode = 'upcoming' %}{% set col_tone = 'neutral' %}
-      {% set col_card = "_founder_task_card.html" %}{% set col_empty = 'На ближайшую неделю задач нет' %}
       {% include "_v_col.html" %}
     </div>
   </section>

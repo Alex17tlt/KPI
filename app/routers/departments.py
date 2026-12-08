@@ -23,7 +23,7 @@ from app.services.departments import department_rules
 from app.services.months import current_month, find_month, month_list, rules_of, safe_calc
 from app.services.rules_edit import diff_rules, format_errors, parse_edits
 from app.services.visuals import attention, overview
-from app.web import flash, form_dict, form_int, render, run_action
+from app.web import flash, remember_variant, task_variant, form_dict, form_int, render, run_action
 
 router = APIRouter()
 
@@ -74,7 +74,8 @@ def department_month(request: Request, slug: str, month: str | None = None, stat
                                           .order_by(CustomTask.due_date, CustomTask.due_time)))
     ctx["strategic_tasks"] = list(db.scalars(select(StrategicTask).where(StrategicTask.department_id == dept.id)
                                              .order_by(StrategicTask.created_at)))
-    return render(request, "dept_month.html", **ctx)
+    ctx["tv"], chosen = task_variant(request)
+    return remember_variant(render(request, "dept_month.html", **ctx), ctx["tv"], chosen)
 
 
 @router.post("/d/{slug}/months")

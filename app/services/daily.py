@@ -1,7 +1,7 @@
 """"Сегодня" view-models: what a department owes today and what awaits founder review."""
 from __future__ import annotations
 
-from datetime import date, timedelta
+from datetime import date
 
 from sqlalchemy import select
 from sqlalchemy.orm import Session
@@ -38,8 +38,6 @@ def today_view(db: Session, dept: Department, rec: MonthRecord | None, calc, rul
     entries: list[dict] = []
     awaiting: list[dict] = []
     overdue: list[dict] = []
-    upcoming: list[dict] = []
-    horizon = today + timedelta(days=7)
     for r in calc.task_results:
         if r.task.id in await_ids:
             when = "today" if r.task.date == today else "awaiting"
@@ -48,8 +46,6 @@ def today_view(db: Session, dept: Department, rec: MonthRecord | None, calc, rul
             when, status = "today", r.status
         elif r.task.date < today and r.status not in ("done", "violation"):
             when, status = "overdue", "overdue"
-        elif today < r.task.date <= horizon and r.status not in ("done", "violation"):
-            when, status = "upcoming", "pending"
         else:
             continue
         sub = sub_by_id.get(r.task.id)
@@ -72,7 +68,7 @@ def today_view(db: Session, dept: Department, rec: MonthRecord | None, calc, rul
                 "checks": list(r.task.checks), "sub": sub, "violation": violation,
                 "emp_comment": (sub.comment or "") if sub else "",
                 "returned": decline is not None, "review_comment": (decline.comment or "") if decline else ""}
-        {"today": entries, "awaiting": awaiting, "overdue": overdue, "upcoming": upcoming}[when].append(item)
+        {"today": entries, "awaiting": awaiting, "overdue": overdue}[when].append(item)
 
     customs = list(db.scalars(select(CustomTask).where(CustomTask.department_id == dept.id)
                               .order_by(CustomTask.due_date, CustomTask.due_time)))
@@ -86,9 +82,6 @@ def today_view(db: Session, dept: Department, rec: MonthRecord | None, calc, rul
         elif item["due"] < today and t.status in ("todo", "declined"):
             item["status"] = "overdue"
             overdue.append(item)
-        elif today < item["due"] <= horizon and t.status in ("todo", "declined"):
-            item["status"] = "pending"
-            upcoming.append(item)
 
     def sort_key(i: dict):
         return (i["time"], i["title"])
@@ -96,14 +89,13 @@ def today_view(db: Session, dept: Department, rec: MonthRecord | None, calc, rul
     entries.sort(key=sort_key)
     awaiting.sort(key=sort_key)
     overdue.sort(key=lambda i: (i["due"], i["time"], i["title"]))
-    upcoming.sort(key=lambda i: (i["due"], i["time"], i["title"]))
     # Disjoint lanes: a task lives in exactly one of today_work / to_check / overdue.
     today_work = [i for i in entries if i["status"] != "awaiting"]
     to_check = [i for i in entries if i["status"] == "awaiting"] + awaiting
     to_check.sort(key=lambda i: (i["due"], i["time"], i["title"]))
     n_awaiting_total = len(to_check)
     return {"date": today, "entries": entries, "awaiting": awaiting, "overdue": overdue,
-            "today_work": today_work, "to_check": to_check, "upcoming": upcoming,
+            "today_work": today_work, "to_check": to_check,
             "n_items": len(entries), "n_awaiting": len(awaiting), "n_overdue": len(overdue),
             "n_awaiting_total": n_awaiting_total}
 
