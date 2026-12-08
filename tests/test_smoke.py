@@ -386,3 +386,15 @@ def test_finance_attachment_and_founder_radio_checks(client, db):
     sub = s.scalar(select(TaskReview).where(TaskReview.task_id == task.id, TaskReview.action == "accepted"))
     assert sub is not None
     assert sub.comment == "Всё проверено, остатки сходятся"
+
+
+
+def test_admin_users_page_renders_cards(client, db):
+    s = db[0]
+    s.add(User(email="a@x.io", password_hash=hash_password("pass-word-1"), role="admin", status="active"))
+    s.commit()
+    _login(client, "a@x.io")
+    r = client.get("/admin/users")
+    assert r.status_code == 200
+    assert 'class="vcard vitem ucard' in r.text and 'name="full_name"' in r.text
+    assert "<table" not in r.text.split('class="vx"')[1].split("Создать пользователя")[0]

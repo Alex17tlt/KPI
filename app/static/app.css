@@ -1013,3 +1013,17 @@ textarea.vauto { width: 100%; min-height: 38px; resize: none; overflow: hidden; 
 .vx .vdetail { -webkit-line-clamp: 6; font-size: 13.5px; }
 .vx .vchecks li, .vx .vcrit ul { font-size: 13.5px; }
 .vx .vcol-body .vempty { font-size: 15px; }
+
+/* ── Users (admin) cards ── */
+.ucard { gap: 12px; }
+.ucard-head { display: flex; justify-content: space-between; align-items: flex-start; gap: 10px; }
+.ucard-id { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+.ucard-id b { overflow-wrap: anywhere; font-size: 14.5px; }
+.ucard-pending { border-color: var(--warn-line); background: var(--warn-bg); }
+.ucard-form { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
+.ucard-form label { display: flex; flex-direction: column; gap: 4px; font-size: 12px; font-weight: 600; color: var(--muted); min-width: 0; }
+.ucard-form label input, .ucard-form label select { width: 100%; min-width: 0; font-weight: 400; }
+.ucard-form .wide { grid-column: 1 / -1; }
+.ucard-actions { display: flex; flex-wrap: wrap; gap: 8px; }
+.ucard-actions form { margin: 0; }
+.vx .vgrid:has(.ucard) { grid-template-columns: repeat(auto-fill, minmax(min(100%, 340px), 1fr)); }
