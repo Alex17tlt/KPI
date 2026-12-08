@@ -1,50 +1,102 @@
 {% import "_macros.html" as m %}
-{% from "_v_lists.html" import tools, list_start, list_end with context %}
-{% if calc %}
-<details class="card vsec" id="tasks" {{ 'open' if block or status }}>
-  <summary class="h2">Задачи{% if block %} · блок {{ block }}{% endif %} <span class="muted">({{ counts.get('', 0) }})</span></summary>
-  <div class="filters">
-    {% for s, label in [('', 'Все'), ('violation', 'Нарушения'), ('overdue', 'Просрочено'), ('pending', 'Ожидается'), ('done', 'Сдано')] %}
-    <a href="?month={{ month }}&status={{ s }}{% if block %}&block={{ block }}{% endif %}#tasks" class="{{ 'active' if status == s }}">{{ label }} ({{ counts.get(s, 0) }})</a>
+{% from "_v_lists.html" import list_start, list_end with context %}
+{% if task_calendar %}
+{% set cal = task_calendar %}
+<section class="card task-calendar" id="tasks" aria-labelledby="all-tasks-heading">
+  <header class="task-panel-head">
+    <div>
+      <p class="task-eyebrow">Календарь KPI</p>
+      <h2 id="all-tasks-heading">Все задачи</h2>
+      <p class="muted">Выберите дату, чтобы посмотреть задачи по сроку сдачи.</p>
+    </div>
+    {% if block is not none %}<a class="btn vbtn-sm" href="{{ cal.clear_block }}">Блок {{ block }} · сбросить</a>{% endif %}
+  </header>
+  <nav class="filters task-filters" aria-label="Статус задач за месяц">
+    {% for label, count, href, active in cal.filters %}
+    <a href="{{ href }}"{% if active %} class="active" aria-current="true"{% endif %}>{{ label }} <span>({{ count }})</span></a>
     {% endfor %}
-    {% if block %}<a href="?month={{ month }}&status={{ status }}#tasks">✕ все блоки</a>{% endif %}
-  </div>
-  {{ tools() }}
-  {{ list_start() }}
-  {% for r in tasks %}
-  {% set tone = 'done' if r.status == 'done' else ('overdue' if r.status in ('overdue', 'violation') else ('awaiting' if r.status == 'awaiting' else 'pending')) %}
-  <article class="vcard vitem" data-status="{{ r.status }}" data-text="{{ r.task.title|lower }}">
-    <div class="vcard-top">
-      <span class="vdot vdot-{{ tone }}" aria-hidden="true"></span>
-      <b class="vcard-title">{{ r.task.title }}</b>
-      <span class="vchip">Б{{ r.task.block }}</span>
+  </nav>
+  <div class="task-calendar-body">
+    <div class="task-calendar-grid-panel">
+      <div class="task-calendar-month">
+        <h3>{{ month|month_name }} {{ month[:4] }}</h3>
+        {% if cal.months|length > 1 %}
+        <details class="task-month-menu">
+          <summary>Сменить месяц</summary>
+          <ul>
+            {% for mo, href in cal.months %}
+            <li><a href="{{ href }}"{% if mo == month %} aria-current="true"{% endif %}>{{ mo|month_name }} {{ mo[:4] }}</a></li>
+            {% endfor %}
+          </ul>
+        </details>
+        {% endif %}
+      </div>
+      <table class="task-calendar-grid" aria-label="Календарь за {{ month|month_name|lower }} {{ month[:4] }}">
+        <thead><tr>{% for label in ('Пн', 'Вт', 'Ср', 'Чт', 'Пт', 'Сб', 'Вс') %}<th scope="col">{{ label }}</th>{% endfor %}</tr></thead>
+        <tbody>
+        {% for week in cal.weeks %}
+        <tr>
+          {% for day in week %}
+          <td>
+            {% if day %}
+            {% set is_today = day.date == cal.today %}
+            {% set selected = day.date == cal.selected %}
+            <a class="task-calendar-day{{ ' is-today' if is_today }}" href="{{ day.href }}"
+               {% if selected %}aria-current="true"{% elif is_today %}aria-current="date"{% endif %}
+               aria-label="{{ day.date.strftime('%d.%m.%Y') }}, задач: {{ day.count }}{{ ', сегодня' if is_today }}{{ ', выбрано' if selected }}">
+              <time datetime="{{ day.date.isoformat() }}">{{ day.date.day }}</time>
+              {% if day.count %}<span class="task-day-count">{{ day.count }}</span>{% endif %}
+            </a>
+            {% endif %}
+          </td>
+          {% endfor %}
+        </tr>
+        {% endfor %}
+        </tbody>
+      </table>
     </div>
-    <div class="vcard-meta">
-      <span class="vmeta">Срок: {{ r.task.deadline|msk }}</span>
-      {{ m.status_tag(r.status) }}
-    </div>
-    {% if r.submission %}
-      <div class="vsub">Сдано {{ r.submission.at|msk }} · {{ r.submission.by }}</div>
-      {% set ns = namespace(failed=false) %}
-      {% for c in r.task.checks %}{% if r.submission.checks.get(c.key) is not sameas true %}
-        <div class="bad small">✕ {{ c.label }}</div>{% set ns.failed = true %}
-      {% endif %}{% endfor %}
-      {% if not ns.failed %}<div class="good small">Все проверки пройдены</div>{% endif %}
-      {% if r.status == 'violation' and r.submission.at > r.task.deadline %}
-        <div class="bad small">Сдано после срока ({{ r.submission.at|msk }}, срок {{ r.task.deadline|msk }})</div>
+    <section class="task-day-panel" aria-labelledby="day-heading">
+      <h3 id="day-heading"><time datetime="{{ cal.selected.isoformat() }}">{{ cal.selected.strftime('%d.%m.%Y') }}</time><span class="count-pill" aria-label="Задач на день: {{ cal['items']|length }}">{{ cal['items']|length }}</span></h3>
+      {% if cal['items']|length > 1 %}
+      <div class="vtools"><input type="search" class="vsearch" data-vsearch placeholder="Поиск в задачах на этот день…" aria-label="Поиск в задачах на выбранный день"></div>
       {% endif %}
-      {% if r.submission.comment %}<div class="vsub">«{{ r.submission.comment }}»</div>{% endif %}
-      {% if r.submission.attachment_url %}
-        <div class="attachment-pill small">
-          <a href="{{ r.submission.attachment_url }}" target="_blank" rel="noopener noreferrer" class="file-link">
-            <span class="file-icon">📎</span> {{ r.submission.attachment_name or 'Вложение' }} ↗
-          </a>
+      {{ list_start() }}
+      {% for r, display_status in cal['items'] %}
+      {% set tone = 'overdue' if display_status == 'violation' else display_status %}
+      <article class="vcard vitem calendar-task" data-status="{{ display_status }}" data-text="{{ r.task.title|lower }}">
+        <div class="vcard-top">
+          <span class="vdot vdot-{{ tone }}" aria-hidden="true"></span>
+          <b class="vcard-title">{{ r.task.title }}</b>
+          <span class="vchip">Б{{ r.task.block }}</span>
         </div>
-      {% endif %}
-    {% elif r.task.detail %}<p class="vdetail">{{ r.task.detail|truncate(120) }}</p>{% endif %}
-  </article>
-  {% endfor %}
-  {{ list_end() }}
-  {% if not tasks %}<p class="vempty">Нет задач с таким статусом.</p>{% endif %}
-</details>
+        <div class="vcard-meta">
+          <time class="vmeta" datetime="{{ r.task.deadline.isoformat() }}">Срок: {{ r.task.time }}</time>
+          {{ m.status_tag(display_status) }}
+        </div>
+        {% if r.submission %}
+          <div class="vsub">Сдано {{ r.submission.at|msk }} · {{ r.submission.by }}</div>
+          {% set ns = namespace(failed=false) %}
+          {% for c in r.task.checks %}{% if r.submission.checks.get(c.key) is not sameas true %}
+            <div class="bad small">✕ {{ c.label }}</div>{% set ns.failed = true %}
+          {% endif %}{% endfor %}
+          {% if not ns.failed %}<div class="good small">Все проверки пройдены</div>{% endif %}
+          {% if r.status == 'violation' and r.submission.at > r.task.deadline %}
+            <div class="bad small">Сдано после срока ({{ r.submission.at|msk }}, срок {{ r.task.deadline|msk }})</div>
+          {% endif %}
+          {% if r.submission.comment %}<div class="vsub">«{{ r.submission.comment }}»</div>{% endif %}
+          {% if r.submission.attachment_url %}
+          <div class="attachment-pill small">
+            <a href="{{ r.submission.attachment_url }}" target="_blank" rel="noopener noreferrer" class="file-link">
+              <span class="file-icon">📎</span> {{ r.submission.attachment_name or 'Вложение' }} ↗
+            </a>
+          </div>
+          {% endif %}
+        {% elif r.task.detail %}<p class="vdetail">{{ r.task.detail }}</p>{% endif %}
+      </article>
+      {% endfor %}
+      {{ list_end() }}
+      {% if not cal['items'] %}<p class="vempty">На эту дату нет задач по выбранным фильтрам.</p>{% endif %}
+    </section>
+  </div>
+</section>
 {% endif %}

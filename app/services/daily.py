@@ -1,103 +1,88 @@
-""""Сегодня" view-models: what a department owes today and what awaits founder review."""
-from __future__ import annotations
-
-from datetime import date
+"""Open work, review requests and accepted tasks for the founder's daily view."""
+from datetime import datetime
 
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from app.engine import iso, local_date, parse_date, utcnow
+from app.engine import iso, local_date, parse_date, try_parse_ts, utcnow
+from app.engine.calendar import at_local
 from app.models import CustomTask, Department, MonthRecord
+from app.services.departments import department_rules
 from app.services.months import review_state
 
-CUSTOM_STATUS = {
-    "todo": "pending",
-    "submitted": "awaiting",
-    "accepted": "done",
-    "declined": "pending",
-}
 
-
-def _custom_item(t: CustomTask) -> dict:
-    return {"kind": "custom", "id": t.id, "title": t.title, "time": t.due_time, "block": None,
-            "detail": t.detail or "", "status": CUSTOM_STATUS.get(t.status, "pending"),
-            "sub": t, "emp_comment": t.employee_comment, "returned": t.status == "declined",
-            "review_comment": t.review_comment or ""}
-
-
-def today_view(db: Session, dept: Department, rec: MonthRecord | None, calc, rules, today: date | None = None):
-    """Founder-facing list: today's tasks, unfinished work from earlier days, and items awaiting review."""
-    if rec is None or calc is None:
-        return None
-    today = today or local_date(utcnow(), rules.timezone)
+def today_view(db: Session, dept: Department, rec: MonthRecord, calc, rules, *, now: datetime | None = None):
+    now = now or utcnow()
+    today = local_date(now, rules.timezone)
     rv = review_state(rec)
-    await_ids = {s.task_id for s in rv["awaiting"]}
-    sub_by_id = {s.task_id: s for s in rv["awaiting"]}
-    declined = rv["declined"]
+    awaiting = {s.task_id: s for s in rv["awaiting"]}
+    items = []
 
-    entries: list[dict] = []
-    awaiting: list[dict] = []
-    overdue: list[dict] = []
+    def accepted_for_day(due, reviewed_at, local_today, timezone):
+        reviewed = try_parse_ts(reviewed_at)
+        return due == local_today or (reviewed is not None and local_date(reviewed, timezone) == local_today)
+
+    def open_status(deadline, due, local_today):
+        if now > deadline:
+            return "overdue"
+        if due == local_today:
+            return "pending"
+        return None
+
     for r in calc.task_results:
-        if r.task.id in await_ids:
-            when = "today" if r.task.date == today else "awaiting"
+        task = r.task
+        sub = awaiting.get(task.id)
+        review = rv["accepted_rows"].get(task.id)
+        if sub is not None:
             status = "awaiting"
-        elif r.task.date == today:
-            when, status = "today", r.status
-        elif r.task.date < today and r.status not in ("done", "violation"):
-            when, status = "overdue", "overdue"
-        else:
+        elif review is not None:
+            if not accepted_for_day(task.date, review.at, today, rules.timezone):
+                continue
+            status, sub = "done", r.submission
+        elif r.submission is not None or r.status in ("done", "violation"):
             continue
-        sub = sub_by_id.get(r.task.id)
-        accepted = r.submission
-        violation = None
-        if status == "violation" and accepted is not None:
-            violation = {
-                "late": accepted.at > r.task.deadline,
-                "submitted_at": iso(accepted.at),
-                "deadline": iso(r.task.deadline),
-                "by": accepted.by or "",
-                "comment": accepted.comment or "",
-                "answers": [{"label": c.label, "yes": accepted.checks.get(c.key) is True}
-                            for c in r.task.checks],
-            }
-        still_open = when == "overdue" or (when == "today" and status in ("overdue", "pending"))
-        decline = declined.get(r.task.id) if still_open else None
-        item = {"kind": "task", "id": r.task.id, "title": r.task.title, "time": r.task.time,
-                "due": r.task.date, "block": r.task.block, "detail": r.task.detail or "", "status": status,
-                "checks": list(r.task.checks), "sub": sub, "violation": violation,
-                "emp_comment": (sub.comment or "") if sub else "",
-                "returned": decline is not None, "review_comment": (decline.comment or "") if decline else ""}
-        {"today": entries, "awaiting": awaiting, "overdue": overdue}[when].append(item)
+        else:
+            status = open_status(task.deadline, task.date, today)
+        if status is None:
+            continue
+        decline = rv["declined"].get(task.id) if status in ("pending", "overdue") else None
+        items.append(dict(kind="task", id=task.id, title=task.title, time=task.time,
+                          due=task.date, deadline=task.deadline, block=task.block,
+                          detail=task.detail or "", status=status, checks=task.checks, sub=sub,
+                          emp_comment=sub.comment if sub is not None else "", returned=decline is not None,
+                          review_comment=decline.comment if decline is not None else ""))
 
-    customs = list(db.scalars(select(CustomTask).where(CustomTask.department_id == dept.id)
-                              .order_by(CustomTask.due_date, CustomTask.due_time)))
-    for t in customs:
-        item = _custom_item(t)
-        item["due"] = parse_date(t.due_date)
-        if t.due_date == today.isoformat():
-            entries.append(item)
-        elif t.status == "submitted":
-            awaiting.append(item)
-        elif item["due"] < today and t.status in ("todo", "declined"):
-            item["status"] = "overdue"
-            overdue.append(item)
+    custom_tz = department_rules(dept).timezone
+    custom_today = local_date(now, custom_tz)
+    start_today = iso(at_local(custom_today, "00:00", custom_tz))
+    customs = select(CustomTask).where(
+        CustomTask.department_id == dept.id,
+        (CustomTask.status != "accepted") | (CustomTask.due_date == custom_today.isoformat())
+        | (CustomTask.reviewed_at >= start_today),
+    )
+    for t in db.scalars(customs):
+        due = parse_date(t.due_date)
+        deadline = at_local(due, t.due_time, custom_tz)
+        if t.status == "submitted":
+            status = "awaiting"
+        elif t.status == "accepted":
+            if not accepted_for_day(due, t.reviewed_at, custom_today, custom_tz):
+                continue
+            status = "done"
+        else:
+            status = open_status(deadline, due, custom_today)
+        if status is None:
+            continue
+        items.append(dict(kind="custom", id=t.id, title=t.title, time=t.due_time, due=due,
+                          deadline=deadline, detail=t.detail or "", status=status, sub=t,
+                          emp_comment=t.employee_comment, returned=t.status == "declined",
+                          review_comment=t.review_comment))
 
-    def sort_key(i: dict):
-        return (i["time"], i["title"])
-
-    entries.sort(key=sort_key)
-    awaiting.sort(key=sort_key)
-    overdue.sort(key=lambda i: (i["due"], i["time"], i["title"]))
-    # Disjoint lanes: a task lives in exactly one of today_work / to_check / overdue.
-    today_work = [i for i in entries if i["status"] != "awaiting"]
-    to_check = [i for i in entries if i["status"] == "awaiting"] + awaiting
-    to_check.sort(key=lambda i: (i["due"], i["time"], i["title"]))
-    n_awaiting_total = len(to_check)
-    return {"date": today, "entries": entries, "awaiting": awaiting, "overdue": overdue,
-            "today_work": today_work, "to_check": to_check,
-            "n_items": len(entries), "n_awaiting": len(awaiting), "n_overdue": len(overdue),
-            "n_awaiting_total": n_awaiting_total}
+    priority = {"awaiting": 0, "overdue": 1, "pending": 2, "done": 3}
+    items.sort(key=lambda i: (priority[i["status"]], i["deadline"], i["title"], i["kind"], i["id"]))
+    return {"date": today, "items": items,
+            "n_awaiting_total": sum(i["status"] == "awaiting" for i in items),
+            "n_overdue": sum(i["status"] == "overdue" for i in items)}
 
 
 def open_custom_tasks(db: Session, dept: Department) -> list[CustomTask]:

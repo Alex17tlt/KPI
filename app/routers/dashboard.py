@@ -3,7 +3,7 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from app.db import get_db
-from app.engine import local_date, utcnow
+from app.engine import utcnow
 from app.models import MonthRecord, User
 from app.permissions import can_view_overview, ensure
 from app.security import current_user
@@ -23,7 +23,7 @@ def dashboard(request: Request, user: User = Depends(current_user), db: Session 
     ensure(can_view_overview(user))
     month = current_month()
     rows = []
-    today = local_date(utcnow(), "Europe/Moscow")
+    now = utcnow()
     for dept in list_departments(db):
         if user.is_founder:
             ensure_current_month(db, dept, month)
@@ -41,7 +41,7 @@ def dashboard(request: Request, user: User = Depends(current_user), db: Session 
             current["blocks"] = block_views(current["rules"], current["calc"])
             current["money"] = money_split(current["calc"])
             current["today"] = today_view(db, dept, current["rec"], current["calc"],
-                                          current["rules"], today)
+                                          current["rules"], now=now)
         unclosed = [r.month for r in recs if r.month < month and not r.closure_json]
         att = attention(current.get("calc") if current else None, current.get("rules") if current else None, unclosed)
         rows.append({"dept": dept, "trend": trend, "current": current, "attention": att})

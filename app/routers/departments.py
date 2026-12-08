@@ -1,5 +1,3 @@
-from collections import Counter
-
 from fastapi import APIRouter, Depends, Form, HTTPException, Request
 from fastapi.responses import RedirectResponse
 from pydantic import ValidationError
@@ -20,8 +18,9 @@ from app.services.assignments import (add_strategic_comment, create_custom_task,
                                       set_strategic_status, update_custom_task, update_strategic_task)
 from app.services.daily import today_view
 from app.services.departments import department_rules
-from app.services.months import current_month, find_month, month_list, rules_of, safe_calc
+from app.services.months import current_month, find_month, month_list, review_state, rules_of, safe_calc
 from app.services.rules_edit import diff_rules, format_errors, parse_edits
+from app.services.task_calendar import task_calendar
 from app.services.visuals import attention, overview
 from app.web import flash, form_dict, form_int, render, run_action
 
@@ -30,38 +29,35 @@ router = APIRouter()
 
 @router.get("/d/{slug}")
 def department_month(request: Request, slug: str, month: str | None = None, status: str = "",
-                     block: int | None = None, user: User = Depends(current_user), db: Session = Depends(get_db)):
+                     block: int | None = None, day: str | None = None,
+                     user: User = Depends(current_user), db: Session = Depends(get_db)):
     ensure(can_view_overview(user))
     dept = get_department(db, slug)
     cur = current_month()
     month = month_param(month, cur)
     rec = ensure_current_month(db, dept, month) if user.is_founder else find_month(db, dept.id, month)
     months = month_list(db, dept.id)
-    ctx = {"dept": dept, "month": month, "rec": rec, "months": months, "status": status, "block": block}
-    tzname = department_rules(dept).timezone
-    today = local_date(utcnow(), tzname)
+    ctx = {"dept": dept, "month": month, "rec": rec, "months": months, "block": block}
+    now = utcnow()
+    today = local_date(now, department_rules(dept).timezone)
     ctx["default_start"] = today.isoformat() if (month == cur and not months) else f"{month}-01"
     if rec is None:
         return render(request, "dept_month.html", **ctx)
 
     rules = rules_of(rec)
     calc, error = safe_calc(db, rec)
-    ctx.update(rules=rules, calc=calc, error=error, closed=bool(rec.closure_json), issues=[], tasks=[],
-               counts={}, overview=None, attention=[], analysis_pending=False, today=None)
+    ctx.update(rules=rules, calc=calc, error=error, closed=bool(rec.closure_json), issues=[],
+               overview=None, attention=[], analysis_pending=False, today=None)
     if calc:
-        ctx["today"] = today_view(db, dept, rec, calc, rules, today)
-    if calc:
+        ctx["today"] = today_view(db, dept, rec, calc, rules, now=now)
         pen = {p.issue_id: p for p in calc.penalty_rows}
         ctx["issues"] = [{"r": i, "pen": pen.get(i.id)}
                          for i in sorted(rec.issues, key=lambda x: (x.date, x.created_at), reverse=True)]
         ctx["analysis_pending"] = any(not i.voided and not i.analysis and pen.get(i.id) and not pen[i.id].exempt
                                       for i in rec.issues)
-        base = [t for t in calc.task_results if block is None or t.task.block == block
-                or any(a.block == block for a in t.task.also_counts)]
-        counts = Counter(t.status for t in base)
-        counts[""] = len(base)
-        ctx["counts"] = counts
-        ctx["tasks"] = [t for t in base if not status or t.status == status]
+        awaiting_ids = {s.task_id for s in review_state(rec)["awaiting"]}
+        ctx["task_calendar"] = task_calendar(month, ctx["today"]["date"], day, calc.task_results,
+                                             awaiting_ids, block, status, months)
         ctx["overview"] = overview(rules, calc, rec.month, rec.start_date, today)
         earlier = db.scalars(select(MonthRecord).where(MonthRecord.department_id == dept.id, MonthRecord.month < cur))
         ctx["attention"] = attention(calc, rules, [r.month for r in earlier if not r.closure_json])
@@ -153,10 +149,13 @@ def custom_delete(request: Request, slug: str, task_id: str,
 def custom_review(request: Request, slug: str, task_id: str, form: dict = Depends(form_dict),
                   user: User = Depends(require_founder), db: Session = Depends(get_db)):
     dept = get_department(db, slug)
+    queue_month = form.get("queue_month")
+    if queue_month:
+        queue_month = month_param(queue_month, current_month())
     run_action(request, db, lambda: review_custom_task(db, dept, user, task_id,
                                                        form.get("decision", ""), form.get("comment", "")),
                "Решение по задаче сохранено.")
-    return _redirect(slug, "custom")
+    return _redirect(slug, "today", queue_month) if queue_month else _redirect(slug, "custom")
 
 
 @router.post("/d/{slug}/strategic")

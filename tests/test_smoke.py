@@ -8,7 +8,8 @@ from sqlalchemy.orm import sessionmaker
 from sqlalchemy.pool import StaticPool
 
 from app.db import Base, get_db
-from app.engine import generate_tasks, local_date, utcnow
+from app.engine import generate_tasks, iso, local_date, utcnow
+from app.engine.calendar import at_local
 from app.models import CustomTask, Department, IssueRecord, MonthRecord, StrategicTask, TaskReview, User
 from app.rules import load_template
 from app.security import hash_password
@@ -70,6 +71,7 @@ def _rev(db, slug="finance"):
 def test_founder_flow(client, db):
     s, dept, rec, maker = db
     month = current_month()
+    assert 'id="theme-toggle"' in client.get("/login").text
     _login(client, "f@x.io")
 
     # dashboard shows minimalistic overview without the big today section
@@ -80,9 +82,15 @@ def test_founder_flow(client, db):
     # dept view shows founder cards, today section, and no "Рабочее место" link
     r = client.get(f"/d/finance?month={month}")
     assert r.status_code == 200
-    assert 'id="today"' in r.text and "Сегодня" in r.text
+    assert 'id="today"' in r.text and "Задачи сегодня" in r.text
     assert 'id="custom"' in r.text and 'id="strategic"' in r.text
     assert "Рабочее место" not in r.text
+    assert 'id="theme-toggle"' in r.text
+    assert 'class="founder-sidebar"' in r.text and 'class="vtiles"' not in r.text
+    assert 'href="#tasks" data-tab="all"' in r.text
+    assert 'href="#tab-tasks" data-tab="tasks" class="on" aria-current="location"' in r.text
+    assert '<span class="sidebar-label">Стратегические задачи</span>' in r.text
+    assert '<span class="sidebar-label">Задачи от фаундера</span>' in r.text
 
     # founder cannot reach the workspace anymore
     assert client.get("/w/finance", follow_redirects=False).status_code in (303, 403)
@@ -99,10 +107,10 @@ def test_founder_flow(client, db):
         "kpi_impact": "on", "bonus_amount": "200", "penalty_amount": "0",
     }, follow_redirects=False)
     assert r.status_code == 303
-    # strategic and founder tasks render as cards; the overdue fold is closed by default
+    # Strategic and founder tasks still render in their own panes.
     page = client.get(f"/d/finance?month={month}").text
     assert 'class="vcard vitem"' in page and "Сверка с банком" in page and "Автоматизация отчётности" in page
-    assert '<details class="valert" id="overdue" open' not in page
+    assert 'Просроченные задачи' not in page
 
 
 def test_founder_sees_overdue_under_today(client, db, monkeypatch):
@@ -113,45 +121,99 @@ def test_founder_sees_overdue_under_today(client, db, monkeypatch):
     shown = first + timedelta(days=1)
     past_ids = {t.id for t in tasks if t.date < shown}
 
-    import app.routers.dashboard as dash
-    import app.routers.departments as dept_router
-    monkeypatch.setattr(dash, "local_date", lambda *_a, **_k: shown)
-    monkeypatch.setattr(dept_router, "local_date", lambda *_a, **_k: shown)
+    now = at_local(shown, "12:00", rules.timezone)
+    monkeypatch.setattr("app.routers.dashboard.utcnow", lambda: now)
+    monkeypatch.setattr("app.routers.departments.utcnow", lambda: now)
 
     _login(client, "f@x.io")
-    assert client.post("/d/finance/custom-tasks", data={
-        "title": "Вчерашний реестр", "due_date": first.isoformat(), "due_time": "12:00",
-    }, follow_redirects=False).status_code == 303
-    assert client.post("/d/finance/custom-tasks", data={
-        "title": "Сегодняшний реестр", "due_date": shown.isoformat(), "due_time": "18:00",
-    }, follow_redirects=False).status_code == 303
-
+    for title, due, time in (
+        ("Вчерашний реестр", first, "12:00"),
+        ("Утренний реестр", shown, "09:00"),
+        ("Сегодняшний реестр", shown, "18:00"),
+        ("Отправленный на проверку", first, "09:00"),
+        ("Принятый реестр", first, "09:00"),
+        ("Ожидается завтра", shown + timedelta(days=1), "12:00"),
+    ):
+        assert client.post("/d/finance/custom-tasks", data={
+            "title": title, "due_date": due.isoformat(), "due_time": time,
+        }, follow_redirects=False).status_code == 303
     s.expire_all()
+    for title, status in (("Отправленный на проверку", "submitted"), ("Принятый реестр", "accepted")):
+        task = s.scalar(select(CustomTask).where(CustomTask.title == title))
+        task.status = status
+        if status == "accepted":
+            task.reviewed_at = iso(now - timedelta(days=1))
+    s.commit()
+
     calc, error = safe_calc(s, rec)
     assert error is None
-    tv = today_view(s, dept, rec, calc, rules, shown)
-    assert {i["id"] for i in tv["overdue"] if i["kind"] == "task"} == past_ids
-    assert any(i["title"] == "Вчерашний реестр" for i in tv["overdue"])
-    assert any(i["title"] == "Сегодняшний реестр" for i in tv["entries"])
-    assert all(i["due"] < shown for i in tv["overdue"])
+    tv = today_view(s, dept, rec, calc, rules, now=now)
+    assert {i["id"] for i in tv["items"] if i["kind"] == "task" and i["due"] < shown} == past_ids
+    assert [(i["title"], i["status"]) for i in tv["items"] if i["kind"] == "custom"] == [
+        ("Отправленный на проверку", "awaiting"), ("Вчерашний реестр", "overdue"),
+        ("Утренний реестр", "overdue"), ("Сегодняшний реестр", "pending"),
+    ]
 
-    # dept view shows the full today and overdue section
     page = client.get(f"/d/finance?month={rec.month}")
-    html = page.text
-    over_at = html.find('id="overdue"')
-    today_at = html.find('id="today"')
-    check_at = html.find('id="review-queue"')
     assert page.status_code == 200
-    assert -1 not in (over_at, today_at, check_at) and over_at < today_at < check_at
-    assert "Просроченные задачи" in html
-    assert "Вчерашний реестр" in html[over_at:today_at]
-    assert "Сегодняшний реестр" in html[today_at:check_at]
-    assert first.strftime("%d.%m") in html[over_at:today_at]
+    queue = page.text.split('id="today"', 1)[1].split('</section>', 1)[0]
+    assert "Задачи сегодня" in queue and "Просроченные задачи" not in queue
+    assert 'id="overdue"' in queue and 'id="review-queue"' in queue
+    assert queue.count("Отправленный на проверку") == 1
+    assert "Принятый реестр" not in queue and "Ожидается завтра" not in queue
+    assert "Утренний реестр" in queue and "Сегодняшний реестр" in queue
 
-    # dashboard view is minimalistic and shows overdue badge instead of full list
     dash_html = client.get("/dashboard").text
     assert 'id="today"' not in dash_html
-    assert "Просрочено:" in dash_html
+    assert 'href="/d/finance#overdue"' in dash_html
+
+
+def test_calendar_shows_only_selected_day(client, db, monkeypatch):
+    s, dept, rec, maker = db
+    rules = rules_of(rec)
+    tasks = generate_tasks(rec.month, rules, rec.start_date)
+    due = tasks[0].date
+    empty = due.replace(day=1)
+    while any(t.date == empty for t in tasks):
+        empty += timedelta(days=1)
+    now = at_local(due, "10:00", rules.timezone)
+    monkeypatch.setattr("app.routers.departments.utcnow", lambda: now)
+    _login(client, "f@x.io")
+
+    def calendar(day):
+        response = client.get(f"/d/finance?month={rec.month}&day={day}")
+        assert response.status_code == 200
+        return response.context["task_calendar"]
+
+    cal = calendar(due.isoformat())
+    assert cal["selected"] == due
+    assert all(r.task.date == due for r, _ in cal["items"])
+    assert cal["items"]
+    assert calendar("9999-01-01")["selected"] == due
+    assert calendar("invalid")["selected"] == due
+    assert not calendar(empty.isoformat())["items"]
+
+
+def test_queue_review_controls_follow_role_and_month_closure(client, db):
+    s, dept, rec, maker = db
+    s.add(User(email="v@x.io", password_hash=hash_password("pass-word-1"), role="viewer", status="active"))
+    s.add(CustomTask(department_id=dept.id, title="Реестр на проверке", due_date=f"{rec.month}-01",
+                     status="submitted", submitted_at=iso(utcnow())))
+    s.commit()
+
+    _login(client, "v@x.io")
+    url = f"/d/finance?month={rec.month}"
+    response = client.get(url)
+    assert response.status_code == 200
+    assert "Реестр на проверке" in response.text and 'class="vreview"' not in response.text
+
+    _login(client, "f@x.io")
+    assert 'class="vreview"' in client.get(url).text
+    rec.closure_json = {"at": iso(utcnow()), "by": "Founder", "note": "Закрыт"}
+    s.commit()
+    response = client.get(url)
+    assert response.status_code == 200
+    assert "Реестр на проверке" in response.text and 'class="vreview"' not in response.text
 
 
 def test_issue_author_is_the_user_who_files_it(client, db):
@@ -212,6 +274,9 @@ def test_employee_submit_and_founder_accept(client, db):
     for t in (t1, t2):
         assert page.text.count(f'name="task_id" value="{t.id}"') == 1
     assert 'id="review-queue"' in page.text
+    response = client.get(f"/d/finance?month={month}&day={t1.date.isoformat()}&status=awaiting")
+    shown = {r.task.id: status for r, status in response.context["task_calendar"]["items"]}
+    assert shown[t1.id] == shown[t2.id] == "awaiting"
 
     # accept t1
     review_data = {
@@ -220,9 +285,13 @@ def test_employee_submit_and_founder_accept(client, db):
     review_data.update({f"check_{c.key}": "yes" for c in t1.checks})
     r = client.post(f"/d/finance/{month}/review", data=review_data, follow_redirects=False)
     assert r.status_code == 303
-    # accepted: shows as "Принято", or "Нарушение" when it was submitted late in dept view
-    dept_text = client.get(f"/d/finance?month={month}").text
-    assert "Принято" in dept_text or "Нарушение" in dept_text
+    # Acceptance updates the daily card without changing calendar scoring status.
+    response = client.get(f"/d/finance?month={month}&day={t1.date.isoformat()}")
+    assert [item["status"] for item in response.context["today"]["items"] if item["id"] == t1.id] == ["done"]
+    assert 'class="vcard vcard-done queue-item"' in response.text
+    assert f'name="task_id" value="{t1.id}"' not in response.text
+    assert any(r.task.id == t1.id and status in ("done", "violation")
+               for r, status in response.context["task_calendar"]["items"])
 
     # decline t2 with a comment → task becomes due again
     r = client.post(f"/d/finance/{month}/review", data={
@@ -283,8 +352,10 @@ def test_custom_task_review_flow(client, db):
 
     _login(client, "f@x.io")
     r = client.post(f"/d/finance/custom-tasks/{task.id}/review",
-                   data={"decision": "decline", "comment": "не полный реестр"}, follow_redirects=False)
+                   data={"decision": "decline", "comment": "не полный реестр", "queue_month": month},
+                   follow_redirects=False)
     assert r.status_code == 303
+    assert r.headers["location"] == f"/d/finance?month={month}#today"
     s.expire_all()
     assert s.get(CustomTask, task.id).status == "declined"
 
@@ -295,10 +366,16 @@ def test_custom_task_review_flow(client, db):
     _login(client, "e@x.io")
     client.post(f"/w/finance/custom/{task.id}/submit", data={"comment": ""}, follow_redirects=False)
     _login(client, "f@x.io")
-    client.post(f"/d/finance/custom-tasks/{task.id}/review",
-                data={"decision": "accept", "comment": ""}, follow_redirects=False)
+    accepted = client.post(f"/d/finance/custom-tasks/{task.id}/review",
+                           data={"decision": "accept", "comment": "", "queue_month": month},
+                           follow_redirects=False)
+    assert accepted.headers["location"] == f"/d/finance?month={month}#today"
     s.expire_all()
     assert s.get(CustomTask, task.id).status == "accepted"
+    page = client.get(accepted.headers["location"])
+    assert [item["status"] for item in page.context["today"]["items"] if item["id"] == task.id] == ["done"]
+    assert 'class="vcard vcard-done queue-item"' in page.text
+    assert f'action="/d/finance/custom-tasks/{task.id}/review"' not in page.text
 
 
 def test_strategic_task_flow(client, db):

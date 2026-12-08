@@ -1,0 +1,16 @@
+import assert from 'node:assert/strict';
+import {businessMetrics,changeBusinessPlan} from '../server/business-plan.mjs';
+let n=0;const eq=(a,b)=>{assert.deepEqual(a,b);n++;},at='2026-11-05T07:00:00Z';
+const base={tasks:[{id:'legacy',title:'Дневной план сохранён'}]};
+const value={title:'Внедрить процесс адаптации',month:'2026-11',deadline:'2026-11-30',description:'Результат: утверждённый процесс',priority:'P1',assignedBy:'administrator',steps:[{title:'Согласовать требования',deadline:'2026-11-10'},{title:'Провести пилот',deadline:'2026-11-20'}]};
+let board=changeBusinessPlan(base,'initiative',value,at),task=board.initiatives[0];eq(board.tasks,base.tasks);eq(base.initiatives,undefined);eq(task.steps.length,2);eq(task.status,'planned');eq(task.assignedBy,'administrator');
+let m=businessMetrics(board,'2026-11','2026-11-05');eq(m.total,1);eq(m.done,0);eq(m.steps,2);eq(m.overdue,0);eq(m.onTimeRate,null);eq(businessMetrics(board,'2026-12').total,0);
+board=changeBusinessPlan(board,'initiativeStep',{id:task.id,stepId:task.steps[0].id,done:true},at);eq(board.initiatives[0].status,'inProgress');eq(businessMetrics(board,'2026-11').stepsDone,1);
+board=changeBusinessPlan(board,'initiativeStep',{id:task.id,stepId:task.steps[1].id,done:true},at);eq(board.initiatives[0].status,'done');eq(board.initiatives[0].doneDay,'2026-11-05');eq(businessMetrics(board,'2026-11').completion,100);eq(businessMetrics(board,'2026-11').onTimeRate,100);
+board=changeBusinessPlan(board,'initiativeStep',{id:task.id,stepId:task.steps[1].id,done:false},at);eq(board.initiatives[0].status,'inProgress');eq(board.initiatives[0].doneDay,'');
+assert.throws(()=>changeBusinessPlan(board,'initiativeProgress',{id:task.id,status:'done'},at),e=>e.status===400);n++;
+board=changeBusinessPlan(board,'initiativeProgress',{id:task.id,status:'waiting',progressNote:'Ждём согласования',deadline:'2099-01-01',month:'2099-01'},at);eq(board.initiatives[0].deadline,'2026-11-30');eq(board.initiatives[0].month,'2026-11');eq(board.initiatives[0].progressNote,'Ждём согласования');eq(businessMetrics(board,'2026-11','2026-12-01').overdue,1);
+assert.throws(()=>changeBusinessPlan(board,'initiative',{...value,deadline:'2026-11-01'},at),e=>e.status===400);n++;assert.throws(()=>businessMetrics(board,'2026-13'),e=>e.status===400);n++;
+board=changeBusinessPlan(board,'initiativeStep',{id:task.id,stepId:task.steps[1].id,done:true},'2026-12-01T07:00:00Z');eq(businessMetrics(board,'2026-11').onTimeRate,0);eq(businessMetrics(board,'2026-11').done,1);
+task=board.initiatives[0];board=changeBusinessPlan(board,'initiative',{...task,title:'Уточнённый процесс',status:'canceled'},at);eq(board.initiatives[0].history.at(-1).title,value.title);eq(businessMetrics(board,'2026-11').total,0);eq(board.tasks,base.tasks);
+console.log(n+' monthly business plan, stages, deadlines, history and metric checks passed.');

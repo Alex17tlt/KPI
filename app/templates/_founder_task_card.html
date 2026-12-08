@@ -1,49 +1,34 @@
-{# Card for C1/C2. Expects: it, mode ('today'|'check'|'overdue'), today, dept, rec, month, user, closed. #}
-{% set st = 'awaiting' if mode == 'check' else ('overdue' if mode == 'overdue' else it.status) %}
-{% set late_days = (today.date - it.due).days if mode == 'overdue' else 0 %}
-<article class="vcard vcard-{{ st }}">
+{% import "_v_icons.html" as icons %}
+{% set st = it.status %}
+<article class="vcard vcard-{{ st }} queue-item">
   <div class="vcard-top">
-    <span class="vdot vdot-{{ st }}" aria-hidden="true"></span>
-    <b class="vcard-title">{{ it.title }}</b>
+    <h3 class="vcard-title">{{ it.title }}</h3>
     <span class="vchip">{{ 'Б' ~ it.block if it.kind == 'task' else 'Фаундер' }}</span>
   </div>
   <div class="vcard-meta">
-    <span class="vmeta"><svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/></svg>
-      {% if mode == 'today' %}до {{ it.time }}{% else %}{{ it.due.strftime('%d.%m') }}, {{ it.time }}{% endif %}</span>
-    {% if mode == 'overdue' %}<span class="vstate vstate-bad">Просрочено на {{ late_days }} дн.</span>
-    {% elif st == 'awaiting' %}<span class="vstate vstate-warn">На проверке</span>
-    {% elif st == 'done' %}<span class="vstate vstate-good">Принято</span>
-    {% elif st == 'overdue' %}<span class="vstate vstate-bad">Просрочено</span>
-    {% elif st == 'violation' %}
-      <details class="violation-pop">
-        <summary class="vstate vstate-bad">Нарушение</summary>
-        {% if it.violation %}
-        <div class="violation-body">
-          {% if it.violation.late %}<div class="bad">Сдано после срока: {{ it.violation.submitted_at|msk }}, срок {{ it.violation.deadline|msk }}</div>{% endif %}
-          <ul class="check-answers">
-            {% for a in it.violation.answers %}<li class="{{ 'good' if a.yes else 'bad' }}">{{ 'Да' if a.yes else 'Нет' }} — {{ a.label }}</li>{% endfor %}
-          </ul>
-          {% if it.violation.comment %}<div class="muted small">«{{ it.violation.comment }}»</div>{% endif %}
-          {% if it.violation.by %}<div class="muted small">{{ it.violation.by }}</div>{% endif %}
-        </div>
-        {% endif %}
-      </details>
-    {% else %}<span class="vstate">В работе</span>{% endif %}
+    <time class="vmeta" datetime="{{ it.deadline.isoformat() }}">Срок: {{ it.due.strftime('%d.%m.%Y') }}, {{ it.time }}</time>
+    {% if st == 'awaiting' %}<span class="vstate vstate-warn">{{ icons.i('tasks') }} На проверке</span>
+    {% elif st == 'overdue' %}<span class="vstate vstate-bad">{{ icons.i('alert') }} Просрочено</span>
+    {% elif st == 'done' %}<span class="vstate vstate-good">{{ icons.i('tasks') }} Принято</span>
+    {% else %}<span class="vstate">{{ icons.i('clock') }} В работе</span>{% endif %}
   </div>
+  {% if it.detail %}<p class="vdetail">{{ it.detail }}</p>{% endif %}
 
   {% if it.returned %}
     <div class="vnote">Возвращена фаундером{% if it.review_comment %}: «{{ it.review_comment }}»{% endif %}</div>
   {% endif %}
 
-  {% if mode == 'check' %}
+  {% if it.sub and st in ('awaiting', 'done') %}
     <div class="vsub">Сдано {{ it.sub.at|msk if it.kind == 'task' else it.sub.submitted_at|msk }}{% if it.emp_comment %} · «{{ it.emp_comment }}»{% endif %}</div>
-    {% if it.sub and it.sub.attachment_url %}
+    {% if it.sub.attachment_url %}
     <div class="attachment-pill">
       <a href="{{ it.sub.attachment_url }}" target="_blank" rel="noopener noreferrer" class="file-link">
         <span class="file-icon">📎</span> {{ it.sub.attachment_name or 'Прикреплённый документ / таблица' }} ↗
       </a>
     </div>
     {% endif %}
+  {% endif %}
+  {% if st == 'awaiting' %}
     {% if user.is_founder and not closed %}
     <form method="post" action="{{ '/d/' ~ dept.slug ~ '/' ~ month ~ '/review' if it.kind == 'task' else '/d/' ~ dept.slug ~ '/custom-tasks/' ~ it.id ~ '/review' }}" class="vreview">
       {% if it.kind == 'task' %}
@@ -62,6 +47,8 @@
           {% endfor %}
         </ul>
         {% endif %}
+      {% else %}
+        <input type="hidden" name="queue_month" value="{{ month }}">
       {% endif %}
       <textarea class="vauto" name="comment" rows="1" maxlength="2000" placeholder="Комментарий (необязательно)" aria-label="Комментарий"></textarea>
       <div class="vactions">

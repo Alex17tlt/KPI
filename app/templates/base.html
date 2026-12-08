@@ -7,7 +7,38 @@
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet">
-  <link rel="stylesheet" href="/static/app.css?v=20261208-8">
+  <script>
+    (function () {
+      var root = document.documentElement;
+      var scheme = window.matchMedia ? window.matchMedia('(prefers-color-scheme: light)') : null;
+      var key = 'kpi-theme';
+      var choice;
+      try { choice = localStorage.getItem(key); } catch (_) {}
+      if (choice !== 'light' && choice !== 'dark') choice = null;
+
+      function apply() {
+        root.dataset.theme = choice || (scheme && scheme.matches ? 'light' : 'dark');
+      }
+      apply();
+      document.addEventListener('DOMContentLoaded', function () {
+        var button = document.getElementById('theme-toggle');
+        function sync() { button.setAttribute('aria-pressed', String(root.dataset.theme === 'dark')); }
+        sync();
+        button.hidden = false;
+        button.addEventListener('click', function () {
+          choice = root.dataset.theme === 'dark' ? 'light' : 'dark';
+          try { localStorage.setItem(key, choice); } catch (_) {}
+          apply();
+          sync();
+        });
+        if (scheme && scheme.addEventListener) scheme.addEventListener('change', function () {
+          apply();
+          sync();
+        });
+      });
+    })();
+  </script>
+  <link rel="stylesheet" href="/static/app.css?v=20261208-10">
 </head>
 <body>
 {% if impersonating and user %}
@@ -22,6 +53,10 @@
       <span class="brand-badge">KPI</span>
       <span>Seven Group</span>
     </a>
+    <button type="button" class="theme-toggle" id="theme-toggle" aria-pressed="false" hidden>
+      <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true"><path d="M20 15a8 8 0 0 1-11-11 8.5 8.5 0 1 0 11 11Z"/></svg>
+      Тёмная тема
+    </button>
     {% if user %}
     <nav>
       {% if user.is_founder or user.role == 'viewer' %}
@@ -57,25 +92,46 @@
   {% block content %}{% endblock %}
 </main>
 <script>
-  // After a redirect such as /d/finance#strategic, open the section the address points at.
-  // Layout C: panes are tabs; show the pane that holds the target (or the default one).
+  // Reveal the pane containing the fragment, including links from review and calendar actions.
   (function () {
     var panes = document.querySelectorAll('.tab-pane');
     var tabs = document.querySelectorAll('[data-tab]');
     function showPane(name) {
       panes.forEach(function (p) { p.classList.toggle('on', p.dataset.pane === name); });
-      tabs.forEach(function (t) { t.classList.toggle('on', t.dataset.tab === name); });
+      tabs.forEach(function (t) {
+        var selected = t.dataset.tab === name;
+        t.classList.toggle('on', selected);
+        if (t.getAttribute('role') === 'tab') {
+          t.setAttribute('aria-selected', String(selected));
+        } else if (selected) {
+          t.setAttribute('aria-current', 'location');
+        } else {
+          t.removeAttribute('aria-current');
+        }
+      });
     }
     function openTarget() {
-      var id = location.hash ? decodeURIComponent(location.hash.slice(1)) : '';
+      var hash = location.hash;
+      var id = hash.slice(1);
+      try { id = decodeURIComponent(id); } catch (_) {}
       var el = id ? document.getElementById(id) : null;
+      var pane = el && el.closest('.tab-pane');
       if (panes.length) {
-        var pane = el ? el.closest('.tab-pane') : null;
-        showPane(pane ? pane.dataset.pane : (id === 'review-queue' || id === 'today' ? 'tasks' : null) || (document.querySelector('.tab-pane.on') ? document.querySelector('.tab-pane.on').dataset.pane : 'tasks'));
-        // inside a tab the section header is redundant: keep top-level details open
+        showPane(pane ? pane.dataset.pane : 'tasks');
         panes.forEach(function (p) { p.querySelectorAll(':scope > details.card').forEach(function (d) { d.open = true; }); });
       }
       if (el && el.tagName === 'DETAILS') el.open = true;
+      if (pane && pane.closest('.founder-view')) {
+        for (var parent = el.parentElement; parent && parent !== pane; parent = parent.parentElement) {
+          if (parent.tagName === 'DETAILS') parent.open = true;
+        }
+        // The native fragment jump may occur while the destination pane is hidden.
+        requestAnimationFrame(function () {
+          if (location.hash !== hash) return;
+          var header = document.querySelector('.top');
+          window.scrollBy(0, el.getBoundingClientRect().top - header.offsetHeight - 12);
+        });
+      }
     }
     openTarget();
     window.addEventListener('hashchange', openTarget);

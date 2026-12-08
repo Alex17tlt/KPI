@@ -1,61 +1,52 @@
-{# Founder department page: tile navigation, folded overdue, board of cards, card lists in scroll panels. #}
 {% import "_v_icons.html" as icons %}
 {% set ov = overview %}
-{% set n_check = today.to_check|length %}
-{% set n_over = today.overdue|length %}
-{% set n_work = today.today_work|length %}
-<div class="vx">
-  <nav class="vtiles" role="tablist" aria-label="Разделы">
-    <a href="#tab-tasks" data-tab="tasks" role="tab" class="vtile vtile-main">
-      <span class="vtile-ico">{{ icons.i('tasks') }}</span>
-      <span class="vtile-label">Задачи</span>
-      <span class="vtile-num">{{ n_check + n_work + n_over }}</span>
-      <span class="vtile-sub">
-        <span class="{{ 'is-warn' if n_check }}">{{ n_check }} на проверке</span> ·
-        <span>{{ n_work }} сегодня</span> ·
-        <span class="{{ 'is-bad' if n_over }}">{{ n_over }} просрочено</span>
-      </span>
-    </a>
-    <a href="#strategic" data-tab="strategic" role="tab" class="vtile">
-      <span class="vtile-ico">{{ icons.i('strategic') }}</span><span class="vtile-label">Стратегические</span><span class="vtile-num">{{ strategic_tasks|length }}</span></a>
-    <a href="#custom" data-tab="custom" role="tab" class="vtile">
-      <span class="vtile-ico">{{ icons.i('founder') }}</span><span class="vtile-label">От фаундера</span><span class="vtile-num">{{ custom_tasks|length }}</span></a>
-    <a href="#tasks" data-tab="all" role="tab" class="vtile">
-      <span class="vtile-ico">{{ icons.i('all') }}</span><span class="vtile-label">Все задачи</span><span class="vtile-num">{{ ov.done }}<small>/{{ ov.total }}</small></span></a>
-    <a href="#issues" data-tab="analytics" role="tab" class="vtile">
-      <span class="vtile-ico">{{ icons.i('analytics') }}</span><span class="vtile-label">Замечания</span><span class="vtile-num">{{ issues|length }}</span></a>
-    <a href="#forecast" data-tab="forecast" role="tab" class="vtile">
-      <span class="vtile-ico">{{ icons.i('forecast') }}</span><span class="vtile-label">{{ 'Итог' if ov.final else 'Прогноз' }}</span>
-      <span class="vtile-num">{% if ov.money.max > 0 %}{{ ov.score | num }}<small>%</small>{% else %}—{% endif %}</span></a>
-    <a href="#closure" data-tab="admin" role="tab" class="vtile">
-      <span class="vtile-ico">{{ icons.i('admin') }}</span><span class="vtile-label">Месяц</span><span class="vtile-num"><small>{{ month }}</small></span></a>
+{% set total = today['items']|length %}
+<div class="vx founder-view">
+  {% set sections = [
+    ('tasks', 'tab-tasks', 'tasks', 'Задачи', total),
+    ('strategic', 'strategic', 'strategic', 'Стратегические задачи', strategic_tasks|length),
+    ('custom', 'custom', 'founder', 'Задачи от фаундера', custom_tasks|length),
+    ('all', 'tasks', 'all', 'Все задачи', ov.done ~ '/' ~ ov.total),
+    ('analytics', 'issues', 'analytics', 'Замечания', issues|length),
+    ('forecast', 'forecast', 'forecast', 'Итог' if ov.final else 'Прогноз', (ov.score|num) ~ '%' if ov.money.max > 0 else '—'),
+    ('admin', 'closure', 'admin', 'Месяц', month),
+  ] %}
+  <nav class="founder-sidebar" aria-label="Разделы отдела">
+    <p class="sidebar-heading">Разделы</p>
+    <ul>
+      {% for key, target, icon, label, value in sections %}
+      <li><a href="#{{ target }}" data-tab="{{ key }}"{% if key == 'tasks' %} class="on" aria-current="location"{% endif %}>
+        {{ icons.i(icon) }}<span class="sidebar-label">{{ label }}</span><span class="sidebar-value">{{ value }}</span>
+      </a></li>
+      {% endfor %}
+    </ul>
   </nav>
 
-  <section class="tab-pane" data-pane="tasks" id="tab-tasks">
-    {% if n_over %}
-    <details class="valert" id="overdue">
-      <summary>{{ icons.i('alert') }}<b>Просроченные задачи</b><span class="count-pill count-bad">{{ n_over }}</span><span class="valert-hint"></span></summary>
-      <div class="vscroll vscroll-sm"><div class="vgrid">
-        {% for it in today.overdue %}{% set mode = 'overdue' %}{% include "_founder_task_card.html" %}{% endfor %}
-      </div></div>
-    </details>
-    {% endif %}
+  <div class="founder-content">
+  <section class="tab-pane on" data-pane="tasks" id="tab-tasks">
     <div class="vprog">
       <span>Месяц: сдано <b>{{ ov.done }}</b> из {{ ov.total }}</span>
       <span class="vbar"><i style="width: {{ (100 * ov.done / ov.total)|round|int if ov.total else 0 }}%"></i></span>
       <span class="{{ 'is-bad' if ov.overdue }}">Просрочено <b>{{ ov.overdue }}</b></span>
       {% if ov.money.max > 0 %}<span>{{ 'Итог' if ov.final else 'Прогноз' }} <b>{{ ov.score | num }}%</b></span>{% endif %}
     </div>
-    <div class="vboard">
-      {% set col_id = 'today' %}{% set col_title = 'Сегодня · ' ~ today.date.strftime('%d.%m') %}
-      {% set col_items = today.today_work %}{% set col_mode = 'today' %}{% set col_tone = 'primary' %}
-      {% set col_card = "_founder_task_card.html" %}{% set col_empty = 'На сегодня задач в работе нет' %}
-      {% include "_v_col.html" %}
-      {% set col_id = 'review-queue' %}{% set col_title = 'На проверке' %}
-      {% set col_items = today.to_check %}{% set col_mode = 'check' %}{% set col_tone = 'warn' %}
-      {% set col_card = "_founder_task_card.html" %}{% set col_empty = 'Всё проверено ✓' %}
-      {% include "_v_col.html" %}
-    </div>
+    <section class="card task-queue" id="today" aria-labelledby="today-heading">
+      <span id="overdue" class="task-anchor"></span>
+      <span id="review-queue" class="task-anchor"></span>
+      <header class="task-panel-head">
+        <div>
+          <p class="task-eyebrow"><time datetime="{{ today.date.isoformat() }}">{{ today.date.strftime('%d.%m.%Y') }}</time></p>
+          <h2 id="today-heading">Задачи сегодня</h2>
+          <p class="muted">Со сроком сегодня, просроченные, на проверке и принятые сегодня.</p>
+        </div>
+        <span class="count-pill" aria-label="Всего задач: {{ total }}">{{ total }}</span>
+      </header>
+      {% if total %}
+      <div class="task-queue-list">
+        {% for it in today['items'] %}{% include "_founder_task_card.html" %}{% endfor %}
+      </div>
+      {% else %}<p class="vempty">Нет задач, требующих внимания.</p>{% endif %}
+    </section>
   </section>
 
   <section class="tab-pane" data-pane="strategic">{% include "_sec_strategic.html" %}</section>
@@ -66,4 +57,5 @@
     <details class="card" id="forecast"><summary class="h2">Прогноз и премия</summary>{% include "_forecast.html" %}</details>
   </section>
   <section class="tab-pane" data-pane="admin">{% include "_sec_closure.html" %}{% include "_sec_audit.html" %}{% include "_sec_month.html" %}</section>
+  </div>
 </div>
