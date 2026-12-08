@@ -3,7 +3,8 @@
 <details class="card vsec" id="strategic">
   <summary class="h2">Стратегические задачи <span class="muted">({{ strategic_tasks|length }})</span></summary>
   {% if user.is_founder %}
-  <details class="sub-fold"><summary>Добавить стратегическую задачу</summary>
+  <details class="sub-fold task-create">
+    <summary><span class="task-create-plus" aria-hidden="true">+</span> Добавить стратегическую задачу</summary>
     <form method="post" action="/d/{{ dept.slug }}/strategic" class="grid-form">
       <label>Название<input name="title" maxlength="300" required></label>
       <label>Дедлайн<input type="date" name="deadline"></label>
@@ -33,7 +34,7 @@
       {% if t.deadline %}<span class="vmeta">Дедлайн: {{ t.deadline }}</span>{% endif %}
       {% if t.kpi_impact %}<span class="vmeta">KPI: +{{ t.bonus_amount|num }}{% if t.penalty_amount %} / −{{ t.penalty_amount|num }}{% endif %}</span>{% endif %}
     </div>
-    {% if t.detail %}<p class="vdetail">{{ t.detail }}</p>{% endif %}
+    {% if not user.is_founder and t.detail %}<p class="vdetail">{{ t.detail }}</p>{% endif %}
 
     {% if user.is_founder %}
     <div class="vrow-actions">

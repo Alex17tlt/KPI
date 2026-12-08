@@ -3,7 +3,8 @@
 <details class="card vsec" id="custom" {{ 'open' if custom_tasks|selectattr('status', 'equalto', 'submitted')|list else '' }}>
   <summary class="h2">Задачи от фаундера <span class="muted">({{ custom_tasks|length }})</span></summary>
   {% if user.is_founder and not closed %}
-  <details class="sub-fold"><summary>Добавить задачу</summary>
+  <details class="sub-fold task-create">
+    <summary><span class="task-create-plus" aria-hidden="true">+</span> Добавить задачу</summary>
     <form method="post" action="/d/{{ dept.slug }}/custom-tasks" class="grid-form">
       <label>Название<input name="title" maxlength="300" required></label>
       <label>Дедлайн<input type="date" name="due_date" required></label>
@@ -36,7 +37,7 @@
       <span class="vmeta">Дедлайн: {{ t.due_date }} {{ t.due_time }}</span>
       {% if t.kpi_impact %}<span class="vmeta">KPI: +{{ t.bonus_amount|num }}{% if t.penalty_amount %} / −{{ t.penalty_amount|num }}{% endif %}</span>{% endif %}
     </div>
-    {% if t.detail %}<p class="vdetail">{{ t.detail }}</p>{% endif %}
+    {% if not user.is_founder and t.detail %}<p class="vdetail">{{ t.detail }}</p>{% endif %}
     {% if t.submitted_at %}
     <div class="vsub">Сдано {{ t.submitted_at|msk }} ({{ t.submitted_by }})
       {% if t.employee_comment %}<br>«{{ t.employee_comment }}»{% endif %}

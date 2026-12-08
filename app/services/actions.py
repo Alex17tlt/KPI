@@ -14,6 +14,7 @@ from app.engine.calendar import check_month
 from app.engine.schema import Rules
 from app.models import CustomTask, Department, IssueRecord, MonthRecord, StrategicTask, TaskReview, TaskSubmission, \
     User, new_id, now_iso
+from app.services.attachments import AttachmentHistory
 from app.services.departments import department_rules, save_department_rules
 from app.services.months import (calculate_record, current_month, find_month, issue_history, latest_month,
                                  rules_of, state_from_record)
@@ -107,10 +108,12 @@ def ensure_current_month(db: Session, dept: Department, month: str) -> MonthReco
 # ── employee actions ──────────────────────────────────────────────────────────
 def submit_task(db: Session, rec: MonthRecord, user: User, task_id: str, answers: dict[str, str] | None = None,
                 comment: str = "", expected: int | None = None,
-                attachment_url: str | None = None, attachment_name: str | None = None) -> None:
+                attachment_url: str | None = None, attachment_name: str | None = None, *,
+                attachment_source_id: int | None = None) -> None:
     _ensure_open(rec)
     rules = rules_of(rec)
-    task = next((t for t in generate_tasks(rec.month, rules, rec.start_date) if t.id == task_id), None)
+    tasks = generate_tasks(rec.month, rules, rec.start_date)
+    task = next((t for t in tasks if t.id == task_id), None)
     if task is None:
         raise ActionError("Задача не относится к этому месяцу или текущим правилам.")
     if any(s.task_id == task_id for s in rec.submissions):
@@ -123,6 +126,12 @@ def submit_task(db: Session, rec: MonthRecord, user: User, task_id: str, answers
                 checks[c.key] = v == "yes"
     comment = _text(comment, "Комментарий", 4000, required=False)
     rev = _bump(db, rec, expected)
+    if attachment_source_id is not None:
+        choice = AttachmentHistory(db, rec, user.id, tasks).choice_for(task)
+        if choice is None or choice.source.submission.id != attachment_source_id:
+            raise ActionError("Это вложение больше недоступно. Выберите вложение заново.")
+        attachment_url = choice.source.submission.attachment_url
+        attachment_name = choice.source.submission.attachment_name
     db.add(TaskSubmission(month_id=rec.id, task_id=task_id, at=now_iso(), checks_json=checks,
                           comment=comment, attachment_url=attachment_url or None,
                           attachment_name=attachment_name or None,

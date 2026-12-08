@@ -26,9 +26,29 @@
       <ul>{% for c in r.task.checks %}<li>{{ c.label }}</li>{% endfor %}</ul>
     </div>
     {% if dept.slug == 'finance' %}
-    <details class="vmore-det">
-      <summary>Вложение к задаче <span class="muted small">(необязательно)</span></summary>
+    {% set choice = attachment_choices.get(r.task.id) %}
+    <details class="vmore-det"{% if choice and choice.preselected %} open{% endif %}>
+      <summary>Вложение к задаче <span class="muted small">{% if choice and not choice.preselected %}· есть недавнее вложение{% else %}(необязательно){% endif %}</span></summary>
       <div class="attachment-box">
+        {% if choice %}
+        {% set source = choice.source %}
+        <fieldset class="attachment-options">
+          <legend class="kpi-sr-only">Вложение к задаче</legend>
+          <label class="checkbox">
+            <input type="radio" name="attachment_source_id" value="{{ source.submission.id }}"{% if choice.preselected %} checked{% endif %}>
+            {{ 'Оставить предыдущее вложение' if choice.preselected else 'Использовать недавнее вложение' }}
+          </label>
+          <div class="attachment-source small">
+            <a href="{{ source.submission.attachment_url }}" class="file-link" target="_blank" rel="noopener noreferrer">{{ source.submission.attachment_name or 'Открыть вложение' }} ↗</a>
+            <span class="muted">{{ source.task.title }} · {{ source.task.date.strftime('%d.%m.%Y') }}</span>
+          </div>
+          <label class="checkbox">
+            <input type="radio" name="attachment_source_id" value=""{% if not choice.preselected %} checked{% endif %}>
+            Без вложения
+          </label>
+        </fieldset>
+        <div class="muted small">Чтобы заменить вложение, укажите новую ссылку или выберите файл.</div>
+        {% endif %}
         <label class="field-item">
           <span class="small muted">Ссылка на Google Таблицу или документ</span>
           <input type="url" name="attachment_url" placeholder="https://docs.google.com/spreadsheets/d/...">

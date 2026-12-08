@@ -509,6 +509,26 @@ details.sub-fold > summary {
 }
 details.sub-fold > summary:hover { text-decoration: underline; }
 details.sub-fold > summary + * { margin-top: var(--sp-4); }
+.task-create > summary {
+  display: flex;
+  align-items: center;
+  gap: var(--sp-2);
+  list-style: none;
+}
+.task-create > summary::-webkit-details-marker { display: none; }
+.task-create-plus {
+  display: grid;
+  place-items: center;
+  flex: none;
+  width: 36px;
+  height: 36px;
+  border-radius: var(--radius-sm);
+  background: var(--primary-solid);
+  color: #fff;
+  font-size: 24px;
+  line-height: 1;
+}
+.task-create > summary:hover .task-create-plus { background: var(--primary-solid-hover); }
 
 /* ── page header actions and filters ── */
 .inline-form { display: inline-block; }
@@ -769,6 +789,8 @@ details.sub-fold > summary + * { margin-top: var(--sp-4); }
 .attachment-box { padding: var(--sp-2) var(--sp-3) var(--sp-3); display: flex; flex-direction: column; gap: var(--sp-2); }
 .attachment-box .field-item { gap: var(--sp-1); font-size: 13px; }
 .attachment-box .field-item span { color: var(--muted); }
+.attachment-options { border: 0; padding: 0; margin: 0; min-width: 0; display: grid; gap: var(--sp-2); }
+.attachment-source { margin-inline-start: 26px; display: grid; justify-items: start; gap: var(--sp-1); overflow-wrap: anywhere; }
 .attachment-pill { display: inline-flex; align-items: center; margin: var(--sp-1) 0; }
 .file-link {
   display: inline-flex;

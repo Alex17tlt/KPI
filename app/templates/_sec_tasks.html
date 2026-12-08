@@ -91,7 +91,7 @@
             </a>
           </div>
           {% endif %}
-        {% elif r.task.detail %}<p class="vdetail">{{ r.task.detail }}</p>{% endif %}
+        {% elif not user.is_founder and r.task.detail %}<p class="vdetail">{{ r.task.detail }}</p>{% endif %}
       </article>
       {% endfor %}
       {{ list_end() }}

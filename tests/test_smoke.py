@@ -1,5 +1,5 @@
 """End-to-end smoke test: founder review workflow, today section, custom & strategic tasks."""
-from datetime import timedelta
+from datetime import date, timedelta
 
 import pytest
 from fastapi.testclient import TestClient
@@ -10,7 +10,7 @@ from sqlalchemy.pool import StaticPool
 from app.db import Base, get_db
 from app.engine import generate_tasks, iso, local_date, utcnow
 from app.engine.calendar import at_local
-from app.models import CustomTask, Department, IssueRecord, MonthRecord, StrategicTask, TaskReview, User
+from app.models import CustomTask, Department, IssueRecord, MonthRecord, StrategicTask, TaskReview, TaskSubmission, User
 from app.rules import load_template
 from app.security import hash_password
 from app.services.actions import open_month
@@ -103,7 +103,7 @@ def test_founder_flow(client, db):
     }, follow_redirects=False)
     assert r.status_code == 303
     r = client.post("/d/finance/strategic", data={
-        "title": "Автоматизация отчётности", "deadline": f"{month}-20",
+        "title": "Автоматизация отчётности", "deadline": f"{month}-20", "detail": "Обновить интеграции",
         "kpi_impact": "on", "bonus_amount": "200", "penalty_amount": "0",
     }, follow_redirects=False)
     assert r.status_code == 303
@@ -111,6 +111,12 @@ def test_founder_flow(client, db):
     page = client.get(f"/d/finance?month={month}").text
     assert 'class="vcard vitem"' in page and "Сверка с банком" in page and "Автоматизация отчётности" in page
     assert 'Просроченные задачи' not in page
+    plus = '<span class="task-create-plus" aria-hidden="true">+</span>'
+    for label in ("Добавить задачу", "Добавить стратегическую задачу"):
+        assert f"<summary>{plus} {label}</summary>" in page
+    assert 'class="vdetail"' not in page
+    assert '>Прислать реестр</textarea>' in page
+    assert '>Обновить интеграции</textarea>' in page
 
 
 def test_founder_sees_overdue_under_today(client, db, monkeypatch):
@@ -464,6 +470,144 @@ def test_finance_attachment_and_founder_radio_checks(client, db):
     assert sub is not None
     assert sub.comment == "Всё проверено, остатки сходятся"
 
+
+
+def _attachment_card(html, task_id):
+    return html.split(f'name="task_id" value="{task_id}"', 1)[1].split("</form>", 1)[0]
+
+
+@pytest.fixture()
+def attachment_calendar(db, monkeypatch):
+    s, dept, _, _ = db
+    # Friday → Monday is both a workweek and a month boundary.
+    for month in ("2026-07", "2026-08"):
+        if not s.scalar(select(MonthRecord).where(MonthRecord.department_id == dept.id, MonthRecord.month == month)):
+            open_month(s, dept, month, f"{month}-01", None)
+    now = at_local(date(2026, 8, 3), "11:00", "Europe/Moscow")
+    monkeypatch.setattr("app.routers.workspace.utcnow", lambda: now)
+    return s, dept
+
+
+def _attachment_post(client, s, dept, task_id, *, month=None, files=None, **fields):
+    month = month or task_id.split(":")[1][:7]
+    s.expire_all()
+    rec = s.scalar(select(MonthRecord).where(MonthRecord.department_id == dept.id, MonthRecord.month == month))
+    payload = {"task_id": task_id, "revision": str(rec.revision), **fields}
+    response = client.post(f"/w/{dept.slug}/{month}/submit", data=payload, files=files, follow_redirects=False)
+    assert response.status_code == 303
+    s.expire_all()
+    return s.scalar(select(TaskSubmission).where(TaskSubmission.month_id == rec.id, TaskSubmission.task_id == task_id))
+
+
+@pytest.mark.parametrize("keep_default", [True, False])
+def test_attachment_carries_to_next_workday_and_can_be_cleared(client, attachment_calendar, keep_default):
+    s, dept = attachment_calendar
+    _login(client, "e@x.io")
+    url = "https://docs.google.com/spreadsheets/d/example/edit"
+    first = _attachment_post(client, s, dept, "daily:2026-07-31:morning", attachment_url=url)
+    assert first and first.attachment_url == url
+    choice = f'name="attachment_source_id" value="{first.id}"'
+    page = client.get("/w/finance?month=2026-08").text
+    monday = "daily:2026-08-03:morning"
+    same = _attachment_card(page, monday)
+    assert f"{choice} checked" in same and url in same
+    assert "Охват: пятница и выходные." in page
+    other = _attachment_card(page, "daily:2026-08-03:evening")
+    assert choice in other and f"{choice} checked" not in other
+    assert 'name="attachment_source_id" value="" checked' in other
+    skipped = _attachment_card(page, "daily:2026-08-04:morning")
+    assert choice not in skipped
+
+    monday_sub = _attachment_post(client, s, dept, monday, attachment_source_id=str(first.id) if keep_default else "")
+    assert monday_sub.attachment_url == (url if keep_default else None)
+    assert monday_sub.attachment_name == ("Google Таблица" if keep_default else None)
+    assert first.attachment_url == url
+    tuesday = _attachment_card(client.get("/w/finance?month=2026-08").text, "daily:2026-08-04:morning")
+    assert ('name="attachment_source_id"' in tuesday) is keep_default
+
+
+def test_same_day_suggestion_can_be_used_but_declined_source_cannot(client, attachment_calendar):
+    s, dept = attachment_calendar
+    _login(client, "e@x.io")
+    previous_id = "daily:2026-08-03:morning"
+    previous = _attachment_post(client, s, dept, previous_id, attachment_url="https://example.test/register")
+    source_id = previous.id
+    evening = "daily:2026-08-03:evening"
+    target = "daily:2026-08-04:morning"
+    suggestion = _attachment_card(client.get("/w/finance?month=2026-08").text, evening)
+    assert f'name="attachment_source_id" value="{source_id}">' in suggestion
+    month = s.get(MonthRecord, previous.month_id)
+
+    _login(client, "f@x.io")
+    assert client.post("/d/finance/2026-08/review", data={
+        "task_id": previous_id, "revision": str(month.revision), "decision": "decline",
+    }, follow_redirects=False).status_code == 303
+    _login(client, "e@x.io")
+    page = client.get("/w/finance?month=2026-08").text
+    assert "example.test/register" not in _attachment_card(page, target)
+    assert _attachment_post(client, s, dept, target, attachment_source_id=source_id) is None
+
+    accepted_source = _attachment_post(client, s, dept, previous_id, attachment_url="https://example.test/revised")
+    assert accepted_source is not None
+    _login(client, "f@x.io")
+    page = client.get("/d/finance?month=2026-08").text
+    assert "https://example.test/revised" in page
+    assert client.post("/d/finance/2026-08/review", data={
+        "task_id": previous_id, "revision": str(month.revision), "decision": "accept",
+    }, follow_redirects=False).status_code == 303
+    _login(client, "e@x.io")
+    other = _attachment_post(client, s, dept, evening, attachment_source_id=accepted_source.id)
+    assert other.attachment_url == "https://example.test/revised"
+
+
+def test_attachment_upload_can_replace_a_default_and_is_reused_by_reference(client, attachment_calendar, monkeypatch, tmp_path):
+    monkeypatch.setattr("app.services.attachments.UPLOAD_DIR", tmp_path)
+    s, dept = attachment_calendar
+    _login(client, "e@x.io")
+    first = _attachment_post(client, s, dept, "daily:2026-07-31:morning", attachment_url="https://example.test/old")
+    monday = _attachment_post(client, s, dept, "daily:2026-08-03:morning", attachment_source_id=first.id,
+                              files={"attachment_file": ("Cash & payments.csv", b"amount,day\n10,1", "text/csv")})
+    assert monday.attachment_name == "Cash & payments.csv"
+    assert list(tmp_path.iterdir())[0].read_bytes() == b"amount,day\n10,1"
+    tuesday = _attachment_post(client, s, dept, "daily:2026-08-04:morning", attachment_source_id=monday.id)
+    assert (tuesday.attachment_url, tuesday.attachment_name) == (monday.attachment_url, monday.attachment_name)
+    assert len(list(tmp_path.iterdir())) == 1
+    weds = _attachment_post(client, s, dept, "daily:2026-08-05:morning", attachment_source_id=tuesday.id,
+                            attachment_url="https://example.test/new")
+    assert weds.attachment_url == "https://example.test/new"
+
+
+def test_ineligible_attachment_sources_do_not_save(client, attachment_calendar):
+    s, dept = attachment_calendar
+    employee = s.scalar(select(User).where(User.email == "e@x.io"))
+    founder = s.scalar(select(User).where(User.email == "f@x.io"))
+    august = s.scalar(select(MonthRecord).where(MonthRecord.department_id == dept.id, MonthRecord.month == "2026-08"))
+    other_dept = Department(slug="other", name="Other", rules_json=dept.rules_json)
+    s.add(other_dept)
+    s.flush()
+    other_month = open_month(s, other_dept, "2026-08", "2026-08-01", None)
+    foreign_sources = [
+        TaskSubmission(month_id=august.id, task_id="daily:2026-08-03:morning", user_id=founder.id),
+        TaskSubmission(month_id=other_month.id, task_id="daily:2026-08-03:morning", user_id=employee.id),
+        TaskSubmission(month_id=august.id, task_id="daily:2026-08-04:evening", user_id=employee.id),
+    ]
+    for sub in foreign_sources:
+        sub.at = iso(utcnow())
+        sub.checks_json = {}
+        sub.attachment_url = "https://example.test/not-eligible"
+    s.add_all(foreign_sources)
+    s.commit()
+    _login(client, "e@x.io")
+    target = "daily:2026-08-03:evening"
+    page = client.get("/w/finance?month=2026-08").text
+    assert "not-eligible" not in _attachment_card(page, target)
+    for source_id in [sub.id for sub in foreign_sources] + [99999]:
+        assert _attachment_post(client, s, dept, target, attachment_source_id=source_id) is None
+        page = client.get("/w/finance?month=2026-08").text
+        assert "Это вложение больше недоступно." in page
+    assert _attachment_post(client, s, dept, target, attachment_url="/uploads/finance/0123456789_fake.csv") is None
+    assert _attachment_post(client, s, dept, target, attachment_url="javascript:void(0)") is None
+    assert august.revision == 0
 
 
 def test_admin_users_page_renders_cards(client, db):

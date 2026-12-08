@@ -1,6 +1,5 @@
 from datetime import timedelta
-from pathlib import Path
-import uuid
+from urllib.parse import urlsplit
 
 from fastapi import APIRouter, Depends, HTTPException, Request
 from fastapi.responses import RedirectResponse
@@ -14,6 +13,7 @@ from app.permissions import can_submit_work, can_view_workspace, ensure, get_dep
 from app.security import current_user
 from app.services.actions import add_analysis, ensure_current_month, submit_task
 from app.services.assignments import add_strategic_comment, set_strategic_status, submit_custom_task
+from app.services.attachments import ATTACHMENT_DEPARTMENT, AttachmentHistory, attachment_upload, is_document_url
 from app.services.daily import open_custom_tasks
 from app.services.departments import list_departments
 from app.services.months import current_month, find_month, month_list, review_state, rules_of, safe_calc
@@ -105,6 +105,11 @@ def workspace(
             if r.task.id not in await_ids and r.submission is None and r.status == "pending"
             and today < r.task.date <= horizon
         ]
+        if can_submit and not closed and dept.slug == ATTACHMENT_DEPARTMENT:
+            cards = ctx["now_tasks"] + ctx["upcoming"]
+            if cards:
+                history = AttachmentHistory(db, rec, user.id, [r.task for r in calc.task_results])
+                ctx["attachment_choices"] = {r.task.id: history.choice_for(r.task) for r in cards}
         ctx["awaiting_tasks"] = [
             {"r": r, "sub": next(s for s in rv["awaiting"] if s.task_id == r.task.id)}
             for r in calc.task_results if r.task.id in await_ids
@@ -142,44 +147,42 @@ async def submit(
     form = await request.form()
     answers = {k[len("check_"):]: v for k, v in form.items() if isinstance(v, str) and k.startswith("check_")}
 
-    attachment_url = str(form.get("attachment_url") or "").strip()
-    attachment_name = "Google Таблица" if "docs.google.com" in attachment_url else ("Ссылка на документ" if attachment_url else None)
-
     upload = form.get("attachment_file")
-    if hasattr(upload, "filename") and upload.filename:
-        filename = Path(upload.filename).name
-        if filename:
-            upload_dir = Path("data/uploads/finance")
-            upload_dir.mkdir(parents=True, exist_ok=True)
-            saved_name = f"{uuid.uuid4().hex[:10]}_{filename}"
-            target_path = upload_dir / saved_name
-            contents = await upload.read()
-            if contents:
-                target_path.write_bytes(contents)
-                attachment_url = f"/uploads/finance/{saved_name}"
-                attachment_name = filename
+    contents = await upload.read() if getattr(upload, "filename", None) else b""
+    task_id = str(form.get("task_id") or "")
+    comment = str(form.get("comment") or "")
+    rev = form_int({"revision": str(form.get("revision") or "")})
 
-    task_id = str(form.get("task_id", "") or "")
-    comment = str(form.get("comment", "") or "")
-    rev_str = str(form.get("revision", "") or "")
-    rev = int(rev_str) if rev_str.isdigit() else None
+    def save_submission():
+        url = str(form.get("attachment_url") or "").strip()
+        source = str(form.get("attachment_source_id") or "")
+        name = path = source_id = None
+        if contents:
+            path, url, name = attachment_upload(upload.filename)
+        elif url:
+            if not is_document_url(url):
+                raise ValueError("Введите действительную ссылку на документ (http:// или https://).")
+            name = "Google Таблица" if urlsplit(url).hostname == "docs.google.com" else "Ссылка на документ"
+        elif source:
+            if dept.slug != ATTACHMENT_DEPARTMENT or not source.isascii() or not source.isdecimal() or len(source) > 19:
+                raise ValueError("Выберите доступное вложение.")
+            source_id = int(source)
 
-    run_action(
-        request,
-        db,
-        lambda: submit_task(
-            db,
-            rec,
-            user,
-            task_id,
-            answers if answers else None,
-            comment,
-            rev,
-            attachment_url=attachment_url or None,
-            attachment_name=attachment_name or None,
-        ),
-        "Задача сдана и ждёт проверки фаундера.",
-    )
+        saved = False
+        try:
+            if path is not None:
+                path.parent.mkdir(parents=True, exist_ok=True)
+                with path.open("xb") as stream:
+                    saved = True
+                    stream.write(contents)
+            submit_task(db, rec, user, task_id, answers or None, comment, rev,
+                        attachment_url=url or None, attachment_name=name, attachment_source_id=source_id)
+        except Exception:
+            if saved:
+                path.unlink(missing_ok=True)
+            raise
+
+    run_action(request, db, save_submission, "Задача сдана и ждёт проверки фаундера.")
     return RedirectResponse(f"/w/{slug}?month={rec.month}", status_code=303)
 
 

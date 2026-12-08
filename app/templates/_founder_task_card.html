@@ -12,7 +12,7 @@
     {% elif st == 'done' %}<span class="vstate vstate-good">{{ icons.i('tasks') }} Принято</span>
     {% else %}<span class="vstate">{{ icons.i('clock') }} В работе</span>{% endif %}
   </div>
-  {% if it.detail %}<p class="vdetail">{{ it.detail }}</p>{% endif %}
+  {% if not user.is_founder and it.detail %}<p class="vdetail">{{ it.detail }}</p>{% endif %}
 
   {% if it.returned %}
     <div class="vnote">Возвращена фаундером{% if it.review_comment %}: «{{ it.review_comment }}»{% endif %}</div>
