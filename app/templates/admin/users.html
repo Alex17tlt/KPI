@@ -65,4 +65,12 @@
     <div class="wide"><button class="primary">Создать и выдать временный пароль</button></div>
   </form>
 </section>
+
+<section class="card" style="margin-top: var(--sp-6)">
+  <h2>Очистить задачи</h2>
+  <p class="muted">Удаляются сданные и назначенные задачи. Пользователи, отделы и правила остаются.</p>
+  <form method="post" action="/admin/tasks/clear" onsubmit="return confirm('Удалить все сданные и назначенные задачи? Пользователи, отделы и правила останутся. Это нельзя отменить.')">
+    <button class="danger">Очистить задачи</button>
+  </form>
+</section>
 {% endblock %}

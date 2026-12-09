@@ -10,10 +10,12 @@ from sqlalchemy.pool import StaticPool
 from app.db import Base, get_db
 from app.engine import generate_tasks, iso, local_date, utcnow
 from app.engine.calendar import at_local
-from app.models import CustomTask, Department, IssueRecord, MonthRecord, StrategicTask, TaskReview, TaskSubmission, User
+from app.models import (AuditLog, CustomTask, Department, IssueRecord, MonthRecord, Notification, StrategicComment,
+                       StrategicTask, TaskReview, TaskSubmission, User)
 from app.rules import load_template
 from app.security import hash_password
 from app.services.actions import open_month
+from app.services.attachments import UPLOAD_DIR, UPLOAD_PREFIX
 from app.services.daily import today_view
 from app.services.months import current_month, rules_of, safe_calc
 from app.main import app
@@ -608,6 +610,56 @@ def test_ineligible_attachment_sources_do_not_save(client, attachment_calendar):
     assert _attachment_post(client, s, dept, target, attachment_url="/uploads/finance/0123456789_fake.csv") is None
     assert _attachment_post(client, s, dept, target, attachment_url="javascript:void(0)") is None
     assert august.revision == 0
+
+
+def test_admin_clears_submitted_and_assigned_tasks(client, db):
+    s, dept, rec, maker = db
+    admin = User(email="a@x.io", password_hash=hash_password("pass-word-1"), role="admin", status="active")
+    s.add(admin)
+    s.flush()
+    saved = UPLOAD_DIR / "0123456789_clear-me.txt"
+    saved.parent.mkdir(parents=True, exist_ok=True)
+    saved.write_text("x", encoding="utf-8")
+    try:
+        s.add(TaskSubmission(month_id=rec.id, task_id="daily:2026-08-03:morning", at=iso(utcnow()), checks_json={},
+                             attachment_url=UPLOAD_PREFIX + saved.name, user_id=admin.id))
+        s.add(TaskReview(month_id=rec.id, task_id="daily:2026-08-03:morning", action="accepted", snapshot_json={}))
+        s.add(CustomTask(department_id=dept.id, title="Назначенная", due_date=f"{rec.month}-01"))
+        task = StrategicTask(department_id=dept.id, title="Стратегическая")
+        s.add(task)
+        s.flush()
+        s.add(StrategicComment(task_id=task.id, body="ход"))
+        s.add(IssueRecord(month_id=rec.id, department_id=dept.id, date=f"{rec.month}-01", kind="error",
+                          severity="low", description="остаётся"))
+        s.add(Notification(user_id=admin.id, kind="submit", title="Сдана задача"))
+        s.add(Notification(user_id=admin.id, kind="signup", title="Новая заявка"))
+        s.commit()
+
+        _login(client, "e@x.io")
+        denied = client.post("/admin/tasks/clear", follow_redirects=False)
+        assert denied.status_code == 403
+
+        _login(client, "a@x.io")
+        page = client.get("/admin/users")
+        assert page.status_code == 200 and 'action="/admin/tasks/clear"' in page.text
+        cleared = client.post("/admin/tasks/clear", follow_redirects=True)
+        assert cleared.status_code == 200
+        assert "Сданных: 1, назначенных: 1, стратегических: 1" in cleared.text
+
+        s.expire_all()
+        assert s.scalar(select(TaskSubmission)) is None
+        assert s.scalar(select(TaskReview)) is None
+        assert s.scalar(select(CustomTask)) is None
+        assert s.scalar(select(StrategicTask)) is None
+        assert s.scalar(select(StrategicComment)) is None
+        assert s.scalar(select(User).where(User.email == "e@x.io")) is not None
+        assert s.scalar(select(IssueRecord)).description == "остаётся"
+        assert s.scalar(select(Notification).where(Notification.kind == "submit")) is None
+        assert s.scalar(select(Notification).where(Notification.kind == "signup")).title == "Новая заявка"
+        assert s.scalar(select(AuditLog).where(AuditLog.action == "tasks_clear")) is not None
+        assert not saved.exists()
+    finally:
+        saved.unlink(missing_ok=True)
 
 
 def test_admin_users_page_renders_cards(client, db):

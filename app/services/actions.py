@@ -4,7 +4,7 @@ from __future__ import annotations
 import math
 
 from pydantic import ValidationError
-from sqlalchemy import select, update
+from sqlalchemy import delete, select, update
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
@@ -12,9 +12,9 @@ from app.audit import log_action
 from app.engine import calculate_month, generate_tasks, local_date, month_of, parse_date, utcnow
 from app.engine.calendar import check_month
 from app.engine.schema import Rules
-from app.models import CustomTask, Department, IssueRecord, MonthRecord, StrategicTask, TaskReview, TaskSubmission, \
-    User, new_id, now_iso
-from app.services.attachments import AttachmentHistory
+from app.models import CustomTask, Department, IssueRecord, MonthRecord, Notification, StrategicComment, \
+    StrategicTask, TaskReview, TaskSubmission, User, new_id, now_iso
+from app.services.attachments import AttachmentHistory, local_attachment_path
 from app.services.departments import department_rules, save_department_rules
 from app.services.months import (calculate_record, current_month, find_month, issue_history, latest_month,
                                  rules_of, state_from_record)
@@ -399,3 +399,27 @@ def build_preview(db: Session, dept: Department, rec: MonthRecord | None, edits:
                            "max_before": b0.max if b0 else 0, "max_after": b1.max if b1 else 0})
     return {"diff": diff, "rows": rows, "blocks": blocks, "currency": base.currency,
             "block_month": rows[0]["month"] if rows else None}
+
+
+_TASK_NOTIFICATION_KINDS = ("submit", "review", "task", "strategic")
+
+
+def _deleted(result) -> int:
+    count = result.rowcount
+    return count if isinstance(count, int) and count > 0 else 0
+
+
+def clear_task_data(db: Session) -> tuple[dict, list]:
+    """Delete submitted and assigned tasks. Users, departments, rules, and months stay."""
+    paths = []
+    for url in db.scalars(select(TaskSubmission.attachment_url).where(TaskSubmission.attachment_url.is_not(None))):
+        path = local_attachment_path(url)
+        if path is not None:
+            paths.append(path)
+    db.execute(delete(StrategicComment))
+    strategic = _deleted(db.execute(delete(StrategicTask)))
+    custom = _deleted(db.execute(delete(CustomTask)))
+    db.execute(delete(TaskReview))
+    submissions = _deleted(db.execute(delete(TaskSubmission)))
+    db.execute(delete(Notification).where(Notification.kind.in_(_TASK_NOTIFICATION_KINDS)))
+    return {"submissions": submissions, "custom": custom, "strategic": strategic}, paths

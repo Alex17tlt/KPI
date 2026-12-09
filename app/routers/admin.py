@@ -10,6 +10,7 @@ from app.db import get_db
 from app.emails import send_email
 from app.models import ROLES, STATUSES, Department, User
 from app.security import hash_password, login_session, require_admin, temp_password
+from app.services.actions import clear_task_data
 from app.services.departments import list_departments
 from app.web import flash, render
 
@@ -171,4 +172,17 @@ def delete_user(request: Request, uid: int, admin: User = Depends(require_admin)
     db.delete(u)
     db.commit()
     flash(request, f"Пользователь {email} удалён.")
+    return RedirectResponse("/admin/users", status_code=303)
+
+
+@router.post("/tasks/clear")
+def clear_tasks(request: Request, admin: User = Depends(require_admin), db: Session = Depends(get_db)):
+    counts, paths = clear_task_data(db)
+    log_action(db, "tasks_clear", admin, details=counts)
+    db.commit()
+    for path in paths:
+        path.unlink(missing_ok=True)
+    flash(request,
+          f"Задачи очищены. Сданных: {counts['submissions']}, назначенных: {counts['custom']}, "
+          f"стратегических: {counts['strategic']}.")
     return RedirectResponse("/admin/users", status_code=303)

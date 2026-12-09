@@ -35,12 +35,28 @@ def is_document_url(value: str) -> bool:
         return False
 
 
+_LOCAL_NAME = re.compile(r"[a-f0-9]{10}_[^/\\\x00-\x1f]+")
+
+
+def local_attachment_path(url: str) -> Path | None:
+    """Path of a file this app stored, or None for links and anything outside the upload folder."""
+    if not url.startswith(UPLOAD_PREFIX):
+        return None
+    name = unquote(url[len(UPLOAD_PREFIX):])
+    if _LOCAL_NAME.fullmatch(name) is None:
+        return None
+    path = (UPLOAD_DIR / name).resolve()
+    try:
+        path.relative_to(UPLOAD_DIR.resolve())
+    except ValueError:
+        return None
+    return path
+
+
 def _is_saved_attachment(url: str) -> bool:
     if is_document_url(url):
         return True
-    return url.startswith(UPLOAD_PREFIX) and bool(
-        re.fullmatch(r"[a-f0-9]{10}_[^/\\\x00-\x1f]+", unquote(url[len(UPLOAD_PREFIX):]))
-    )
+    return local_attachment_path(url) is not None
 
 
 def _template_key(task: Task) -> str:
