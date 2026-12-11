@@ -100,7 +100,14 @@ class MetricScoring(Strict):
     else_coef: float = Field(default=0, ge=0, le=1)
 
 
-Scoring = Annotated[Union[ViolationScoring, MetricScoring], Field(discriminator="type")]
+class PercentOfMetricScoring(Strict):
+    """Bonus = metric value × rate (e.g. spend × 0.0025). Variable and, unless bonus_cap is set, uncapped."""
+    type: Literal["percent_of_metric"]
+    metric: str
+    rate: float = Field(gt=0, le=1)
+
+
+Scoring = Annotated[Union[ViolationScoring, MetricScoring, PercentOfMetricScoring], Field(discriminator="type")]
 
 
 class Block(Strict):
@@ -111,6 +118,13 @@ class Block(Strict):
     scoring: Scoring
 
 
+class Ratio(Strict):
+    """Derived metric: numerator / denominator × multiplier (e.g. expenses / spend × 100)."""
+    numerator: str
+    denominator: str
+    multiplier: float = 100
+
+
 class Metric(Strict):
     key: str = Field(pattern=KEY)
     label: str = Field(min_length=1, max_length=200)
@@ -119,6 +133,11 @@ class Metric(Strict):
     max_value: float = 100
     require_evidence: bool = True
     evidence_label: str = "Основание"
+    # Tracking only — none of these change the bonus (weight is stored for future use).
+    target: float | None = None
+    direction: Literal["higher", "lower"] = "higher"
+    weight: float = Field(default=0, ge=0)
+    ratio: Ratio | None = Field(default=None, description="Если задано, значение вычисляется и не вводится вручную")
 
 
 class PenaltyRules(Strict):
@@ -144,13 +163,14 @@ class Rules(Strict):
     timezone: str = "Europe/Moscow"
     currency: str = "$"
     fixed: float = Field(ge=0)
-    bonus_cap: float = Field(ge=0)
+    fixed_currency: str = Field(default="", description="Валюта оклада; пусто — как у бонуса")
+    bonus_cap: float | None = Field(default=None, ge=0, description="None — без потолка")
     times: dict[str, str] = Field(default_factory=dict)
     settings: dict[str, int | None] = Field(default_factory=dict)
     holidays: list[str] = Field(default_factory=list)
     working_dates: list[str] = Field(default_factory=list)
     metrics: list[Metric] = Field(default_factory=list)
-    blocks: list[Block] = Field(min_length=1)
+    blocks: list[Block] = Field(default_factory=list)
     tasks: list[TaskTemplate] = Field(default_factory=list)
     penalties: PenaltyRules = Field(default_factory=PenaltyRules)
     warnings: list[str] = Field(default_factory=list)
@@ -169,6 +189,14 @@ class Rules(Strict):
     def block_by_id(self, block_id: int) -> Block | None:
         return next((b for b in self.blocks if b.id == block_id), None)
 
+    @property
+    def fixed_cur(self) -> str:
+        return self.fixed_currency or self.currency
+
+    @property
+    def mixed_currency(self) -> bool:
+        return self.fixed_cur != self.currency
+
     @model_validator(mode="after")
     def _consistency(self):
         try:
@@ -181,16 +209,26 @@ class Rules(Strict):
         ids = [b.id for b in self.blocks]
         if len(ids) != len(set(ids)):
             raise ValueError("Номера блоков должны быть уникальными")
-        if any(not math.isfinite(b.amount) for b in self.blocks) or \
-                sum(b.amount for b in self.blocks) > self.bonus_cap + 1e-6:
+        if any(not math.isfinite(b.amount) for b in self.blocks):
+            raise ValueError("Суммы блоков должны быть неотрицательными числами")
+        if self.bonus_cap is not None and sum(b.amount for b in self.blocks) > self.bonus_cap + 1e-6:
             raise ValueError(f"Суммы блоков должны быть неотрицательными и в сумме не больше "
                              f"{fmt_num(self.bonus_cap)} {self.currency}")
         metric_keys = {m.key for m in self.metrics}
         if len(metric_keys) != len(self.metrics):
             raise ValueError("Ключи показателей должны быть уникальными")
+        derived = {m.key for m in self.metrics if m.ratio}
+        for m in self.metrics:
+            if m.ratio:
+                for ref in (m.ratio.numerator, m.ratio.denominator):
+                    if ref not in metric_keys or ref in derived:
+                        raise ValueError(f"Показатель «{m.key}»: «{ref}» должен быть обычным (не вычисляемым) показателем")
         for b in self.blocks:
-            if isinstance(b.scoring, MetricScoring) and b.scoring.metric not in metric_keys:
-                raise ValueError(f"Блок {b.id}: неизвестный показатель «{b.scoring.metric}»")
+            if isinstance(b.scoring, (MetricScoring, PercentOfMetricScoring)):
+                if b.scoring.metric not in metric_keys:
+                    raise ValueError(f"Блок {b.id}: неизвестный показатель «{b.scoring.metric}»")
+                if b.scoring.metric in derived:
+                    raise ValueError(f"Блок {b.id}: показатель «{b.scoring.metric}» вычисляемый, оценивать по нему нельзя")
         task_keys: set[str] = set()
         for t in self.tasks:
             if t.key in task_keys:

@@ -1,0 +1,82 @@
+{% extends "base.html" %}
+{% block title %}Отделы{% endblock %}
+{% block content %}
+<div class="page-head">
+  <div>
+    <h1>Отделы <span class="muted">({{ depts|length }})</span></h1>
+    <span class="muted small">Создание, переименование и архив. Оклад, ставки и нормативы настраиваются в «Веса и правила» отдела.</span>
+  </div>
+</div>
+
+<section class="card" id="new-dept">
+  <h2>Создать отдел</h2>
+  <form method="post" action="/admin/departments" class="stack" id="new-dept-form">
+    <div class="type-grid" role="radiogroup" aria-label="Тип отдела">
+      {% for t in types %}
+      <label class="type-card">
+        <input type="radio" name="type" value="{{ t.key }}" data-salary="{{ t.salary }}" data-currency="{{ t.salary_currency }}" {{ 'checked' if loop.first }} required>
+        <b>{{ t.title }}</b>
+        <span class="muted small">{{ t.description }}</span>
+      </label>
+      {% endfor %}
+    </div>
+    <div class="row">
+      <label class="grow">Название<input name="name" maxlength="200" placeholder="Например, Аккаунтинг" required></label>
+      <label class="grow">Ответственный<input name="kpi_holder" maxlength="200" placeholder="Например, Олеся"></label>
+    </div>
+    <div class="row">
+      <label>Оклад<input name="salary" inputmode="decimal" value="{{ types[0].salary }}" required></label>
+      <label>Валюта оклада<select name="salary_currency">{% for c in currencies %}<option value="{{ c }}" {{ 'selected' if c == types[0].salary_currency }}>{{ c }}</option>{% endfor %}</select></label>
+    </div>
+    <details class="vmore-det"><summary>Дополнительно</summary>
+      <div class="row">
+        <label class="grow">Описание<input name="description" maxlength="2000"></label>
+        <label>Адрес (латиницей, необязательно)<input name="slug" maxlength="60" pattern="[a-z0-9][a-z0-9\-]*" placeholder="создаётся из названия"></label>
+      </div>
+    </details>
+    <div><button class="primary">Создать отдел</button></div>
+  </form>
+</section>
+
+<div class="vx" style="margin-top: var(--sp-6)">
+  {% for d in depts %}
+  <article class="vcard vitem ucard {{ 'ucard-pending' if not d.active }}">
+    <header class="ucard-head">
+      <div class="ucard-id">
+        <b>{{ d.name }}</b>
+        <span class="muted small">/{{ d.slug }} · пользователей: {{ members.get(d.id, 0) }}{% if d.active %} · <a href="/d/{{ d.slug }}">открыть</a> · <a href="/d/{{ d.slug }}/rules">веса и правила</a>{% endif %}</span>
+      </div>
+      {% if not d.active %}<span class="vstate vstate-warn">в архиве</span>{% endif %}
+    </header>
+
+    <form method="post" action="/admin/departments/{{ d.id }}" class="ucard-form">
+      <label class="wide">Название<input name="name" value="{{ d.name }}" maxlength="200" required></label>
+      <label class="wide">Ответственный<input name="kpi_holder" value="{{ d.kpi_holder }}" maxlength="200"></label>
+      <label class="wide">Описание<input name="description" value="{{ d.description }}" maxlength="2000"></label>
+      <div class="wide"><button class="primary">Сохранить</button></div>
+    </form>
+
+    <details class="vmore-det ucard-more"><summary>Ещё действия</summary>
+      <div class="ucard-actions">
+        {% if d.active %}
+        <form method="post" action="/admin/departments/{{ d.id }}/archive" onsubmit="return confirm({{ ('Перенести отдел «' ~ d.name ~ '» в архив? Данные сохранятся, отдел пропадёт из дашборда и рабочих мест; его можно восстановить.')|tojson }})"><button class="danger small-btn">В архив</button></form>
+        {% else %}
+        <form method="post" action="/admin/departments/{{ d.id }}/restore"><button class="btn-quiet small-btn">Восстановить</button></form>
+        {% endif %}
+      </div>
+    </details>
+  </article>
+  {% else %}<p class="muted">Отделов пока нет.</p>{% endfor %}
+</div>
+
+<script>
+  // Picking a type pre-fills its default salary and currency; both stay editable.
+  document.querySelectorAll('#new-dept-form input[name=type]').forEach(function (r) {
+    r.addEventListener('change', function () {
+      var f = r.form;
+      f.elements.salary.value = r.dataset.salary;
+      f.elements.salary_currency.value = r.dataset.currency;
+    });
+  });
+</script>
+{% endblock %}

@@ -2,6 +2,17 @@
 {% set ov = overview %}
 {% set money = ov.money %}
 <div class="forecast">
+  {% if ov.variable or not ov.has_kpi %}
+  <div class="stats">
+    {% if ov.variable %}
+    <div class="stat-main"><b>{{ money.bonus | num }} {{ ov.currency }}</b><span>бонус, {{ 'итог' if ov.final else 'прогноз' }}</span></div>
+    {% endif %}
+    <div class="stat-main"><b>{{ ov.fixed | num }} {{ ov.fixed_currency }}</b><span>оклад{% if ov.variable %} (отдельно){% endif %}</span></div>
+    {% if money.penalties %}<div><b>{{ money.penalties | num }} {{ ov.currency }}</b><span>применённые штрафы</span></div>{% endif %}
+  </div>
+  {% if not ov.has_kpi %}<p class="muted">У отдела фиксированный оклад, KPI-бонуса нет.</p>{% endif %}
+  {% if metric_cards %}{{ m.metric_grid(metric_cards) }}{% endif %}
+  {% else %}
   <figure class="kpi-breakdown" aria-labelledby="kpi-breakdown-title">
     {% if money.max > 0 %}
       {% set bonus_share = [100, 100 * money.bonus / money.max] | min %}
@@ -59,6 +70,7 @@
       {% endif %}
     </figcaption>
   </figure>
+  {% endif %}
   {% if calc.task_adjustments %}
   <div class="adj-list">
     <h3>Задачи фаундера, влияющие на KPI</h3>
@@ -74,6 +86,7 @@
   </div>
   {% endif %}
 
+  {% if calc.needs_tasks %}
   <section class="deadline-overview" aria-labelledby="deadline-title">
     <div class="deadline-heading">
       <h3 id="deadline-title">Сроки задач по дням месяца</h3>
@@ -106,6 +119,7 @@
       <a class="btn" href="/chat?dept={{ dept.slug | urlencode }}">Спросить ассистента</a>
     </div>
   </section>
+  {% endif %}
 
   {% if attention %}
     <ul class="attention">
@@ -114,7 +128,7 @@
   {% endif %}
 
   <div class="blocks-v">
-    {% for b in ov.blocks %}
+    {% for b in ov.blocks if not b.variable %}
       {{ m.block_card(b, "?month=" ~ month ~ "&block=" ~ b.id ~ "#tasks", ov.currency) }}
     {% endfor %}
   </div>

@@ -25,6 +25,22 @@
   {% elif c.error %}
     <div class="flash error">{{ c.month }}: {{ c.error }}</div>
   {% else %}
+    {% if not c.calc.needs_tasks %}
+    <div class="ov-top"><div class="ov-main">
+      {% if c.calc.variable_bonus %}
+      <div class="money-summary">
+        <b>{{ c.money.bonus|num }} {{ c.rules.currency }}</b>
+        <span class="muted">бонус, {{ 'итог' if c.final else 'прогноз' }} · оклад {{ c.rules.fixed|num }} {{ c.rules.fixed_cur }}</span>
+      </div>
+      {{ m.metric_grid(c.metric_cards) }}
+      {% else %}
+      <div class="money-summary">
+        <b>{{ c.rules.fixed|num }} {{ c.rules.fixed_cur }}</b>
+        <span class="muted">оклад · без KPI-бонуса</span>
+      </div>
+      {% endif %}
+    </div></div>
+    {% else %}
     <div class="ov-top">
       <div class="donut {{ m.score_class(c.score) }}" style="--p: {{ c.score }}">
         <div>
@@ -60,6 +76,7 @@
 
       </div>
     </div>
+    {% endif %}
 
     <!-- Minimalistic Helicopter Status Badges -->
     <div class="dept-quick-status">
@@ -74,7 +91,7 @@
           <span class="badge-chip chip-good">Задачи в графике</span>
         {% endif %}
       {% endif %}
-      <span class="badge-chip chip-neutral">{{ c.blocks|length }} {{ 'блок' if c.blocks|length == 1 else 'блоков' }}</span>
+      {% if c.calc.needs_tasks %}<span class="badge-chip chip-neutral">{{ c.blocks|length }} {{ 'блок' if c.blocks|length == 1 else 'блоков' }}</span>{% endif %}
     </div>
   {% endif %}
 

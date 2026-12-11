@@ -1,0 +1,18 @@
+{
+  "schema_version": 1,
+  "version": "fixed1",
+  "title": "Фиксированный оклад",
+  "draft": false,
+  "timezone": "Europe/Moscow",
+  "currency": "₽",
+  "fixed": 0,
+  "bonus_cap": 0,
+  "times": {},
+  "settings": {},
+  "holidays": [],
+  "working_dates": [],
+  "metrics": [],
+  "blocks": [],
+  "tasks": [],
+  "warnings": []
+}

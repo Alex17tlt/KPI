@@ -12,3 +12,37 @@ def load_template(name: str) -> Rules:
     if not path.is_file():
         raise FileNotFoundError(f"Шаблон правил «{name}» не найден")
     return Rules.model_validate(json.loads(path.read_text(encoding="utf-8")))
+
+
+# Department types offered by the admin "create department" form.
+# `salary_currency`/`salary` are defaults shown in the form; everything else is edited later in the rules editor.
+TEMPLATE_TYPES = [
+    {"key": "accounting_olesya", "title": "Процент от показателя",
+     "description": "Бонус — процент от месячного показателя (например, спенда), без потолка. "
+                    "Дополнительные показатели (кост, выполнение заявок) отслеживаются.",
+     "salary": 80000, "salary_currency": "₽"},
+    {"key": "fixed_salary", "title": "Только оклад",
+     "description": "Фиксированный оклад без KPI-бонуса. Работа ставится фаундером задачами "
+                    "(разовыми и стратегическими) — подходит, например, разработке.",
+     "salary": 0, "salary_currency": "₽"},
+    {"key": "finance_notion5", "title": "Задачи и блоки (копия «Финансов»)",
+     "description": "Копия задач и блоков отдела «Финансы»: ежедневные и периодические задачи со сроками. "
+                    "Суммы и сроки можно менять, состав задач — нет.",
+     "salary": 2500, "salary_currency": "$"},
+]
+SALARY_CURRENCIES = ("₽", "$")
+
+
+def build_rules(type_key: str, title: str, salary: float, salary_currency: str) -> Rules:
+    """Rules for a new department: a bundled template with the chosen title and salary."""
+    if type_key not in {t["key"] for t in TEMPLATE_TYPES}:
+        raise ValueError("Неизвестный тип отдела")
+    if salary_currency not in SALARY_CURRENCIES:
+        raise ValueError("Валюта оклада: ₽ или $")
+    data = load_template(type_key).model_dump(mode="json")
+    data["title"], data["fixed"] = title, salary
+    if data["blocks"]:                      # bonus currency stays; salary may be in another one
+        data["fixed_currency"] = "" if salary_currency == data["currency"] else salary_currency
+    else:                                   # no bonus: a single currency
+        data["currency"], data["fixed_currency"] = salary_currency, ""
+    return Rules.model_validate(data)

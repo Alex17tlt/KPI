@@ -25,6 +25,8 @@ ACTION_LABELS = {
     "metrics": "Показатели изменены", "close": "Месяц закрыт", "reopen": "Месяц открыт повторно",
     "rules_month": "Правила месяца изменены", "rules_template": "Шаблон правил изменён",
     "rules_confirm": "Правила подтверждены",
+    "department_create": "Отдел создан", "department_update": "Отдел изменён",
+    "department_archive": "Отдел в архиве", "department_restore": "Отдел восстановлен",
     "review_accept": "Задача принята", "review_decline": "Задача возвращена сотруднику",
     "custom_task_add": "Задача фаундера создана", "custom_task_edit": "Задача фаундера изменена",
     "custom_task_delete": "Задача фаундера удалена", "custom_task_submit": "Задача фаундера сдана",

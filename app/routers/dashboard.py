@@ -11,7 +11,7 @@ from app.services.actions import ensure_current_month
 from app.services.daily import today_view
 from app.services.departments import list_departments
 from app.services.months import current_month, rules_of, safe_calc
-from app.services.visuals import attention, block_views, is_final, money_split, score
+from app.services.visuals import attention, block_views, is_final, metric_cards, money_split, score
 from app.web import render
 
 router = APIRouter()
@@ -40,10 +40,15 @@ def dashboard(request: Request, user: User = Depends(current_user), db: Session 
         if current and current.get("calc"):
             current["blocks"] = block_views(current["rules"], current["calc"])
             current["money"] = money_split(current["calc"])
+            current["metric_cards"] = metric_cards(current["rules"], current["calc"])
             current["today"] = today_view(db, dept, current["rec"], current["calc"],
                                           current["rules"], now=now)
         unclosed = [r.month for r in recs if r.month < month and not r.closure_json]
         att = attention(current.get("calc") if current else None, current.get("rules") if current else None, unclosed)
         rows.append({"dept": dept, "trend": trend, "current": current, "attention": att})
-    rows.sort(key=lambda r: r["current"]["score"] if r["current"] and "score" in r["current"] else 1000)
+    def sort_key(r):  # worst score first; departments without a score % (variable/fixed pay) go last
+        c = r["current"]
+        return c["score"] if c and "score" in c and c["calc"].needs_tasks else 1000
+
+    rows.sort(key=sort_key)
     return render(request, "dashboard.html", rows=rows, month=month)

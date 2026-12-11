@@ -269,6 +269,8 @@ def set_metrics(db: Session, rec: MonthRecord, user: User, form: dict, expected:
     old = dict(rec.metrics_json or {})
     new = dict(old)
     for m in rules.metrics:
+        if m.ratio:  # derived from other metrics, never entered by hand
+            continue
         raw = (form.get(f"metric_{m.key}") or "").strip().replace(" ", "").replace(",", ".")
         evidence = _text(form.get(f"evidence_{m.key}"), m.evidence_label, 4000, required=False)
         value = None
@@ -302,7 +304,7 @@ def close_month(db: Session, rec: MonthRecord, user: User, note: str, expected: 
     if calc.missing_metrics:
         labels = {m.key: m.label for m in rules.metrics}
         raise ActionError("Для закрытия заполните: " + ", ".join(labels[k] for k in calc.missing_metrics))
-    if not calc.period_ended or not calc.total_tasks or any(b.pending > 0 for b in calc.blocks):
+    if not calc.period_ended or (calc.needs_tasks and not calc.total_tasks) or any(b.pending > 0 for b in calc.blocks):
         raise ActionError("Для закрытия должны наступить все сроки и быть сформирован календарь задач.")
     rev = _bump(db, rec, expected)
     rec.closure_json = {"at": now_iso(), "by": user.display_name, "note": note}

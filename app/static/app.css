@@ -1162,3 +1162,10 @@ textarea.vauto { width: 100%; min-height: 38px; resize: none; overflow: hidden; 
 .task-day-panel .vempty { border: 1px dashed var(--line-strong); border-radius: var(--radius-sm); }
 @container (max-width: 640px) { .task-calendar-body { grid-template-columns: minmax(0, 1fr); } }
 @media (max-width: 400px) { .task-calendar-day { min-height: 44px; } }
+
+/* admin: department type cards */
+.type-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: var(--sp-3, 12px); }
+.type-card { display: flex; flex-direction: column; gap: 6px; padding: 12px 14px; border: 1px solid var(--line);
+  border-radius: 10px; cursor: pointer; }
+.type-card input { width: auto; margin: 0 0 4px; align-self: flex-start; }
+.type-card:has(input:checked) { border-color: var(--primary); box-shadow: 0 0 0 1px var(--primary); }

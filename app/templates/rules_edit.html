@@ -57,25 +57,51 @@
   <input type="hidden" name="month" value="{{ month }}">
   <input type="hidden" name="revision" value="{{ rec.revision if rec else -1 }}">
 
+  {% set pct_blocks = base.blocks|selectattr('scoring.type', 'equalto', 'percent_of_metric')|list %}
+  {% set tier_metrics = base.blocks|selectattr('scoring.type', 'equalto', 'metric_tiers')|map(attribute='scoring.metric')|list %}
   <h2>Деньги</h2>
   <div class="row">
-    <label>Фикс, {{ base.currency }}<input name="fixed" inputmode="decimal" value="{{ values.get('fixed', base.fixed|plain) }}" required></label>
-    <label>Максимум KPI, {{ base.currency }}<input name="bonus_cap" inputmode="decimal" value="{{ values.get('bonus_cap', base.bonus_cap|plain) }}" required></label>
+    <label>Оклад, {{ base.fixed_cur }}<input name="fixed" inputmode="decimal" value="{{ values.get('fixed', base.fixed|plain) }}" required></label>
+    <label>Максимум KPI, {{ base.currency }}<input name="bonus_cap" inputmode="decimal" value="{{ values.get('bonus_cap', base.bonus_cap|plain) }}" {% if pct_blocks %}placeholder="без потолка"{% else %}required{% endif %}></label>
   </div>
 
-  <h2>Веса блоков</h2>
-  <p class="muted small">Сумма блоков не больше максимума KPI. 0 — блок отключён.</p>
+  {% if base.blocks %}
+  <h2>{{ 'Бонус и веса блоков' if pct_blocks else 'Веса блоков' }}</h2>
+  <p class="muted small">{% if pct_blocks %}Бонус = процент от показателя. Пустой максимум KPI — бонус без потолка.{% else %}Сумма блоков не больше максимума KPI. 0 — блок отключён.{% endif %}</p>
   <table>
     <tbody>
     {% for b in base.blocks %}
     <tr>
       <td>{{ b.id }}. {{ b.name }}</td>
+      {% if b.scoring.type == 'percent_of_metric' %}
+      <td><label>% от показателя<input name="rate_{{ b.id }}" inputmode="decimal" value="{{ values.get('rate_' ~ b.id, (b.scoring.rate * 100)|round(4)|plain) }}" required></label></td>
+      {% else %}
       <td><input name="amount_{{ b.id }}" inputmode="decimal" value="{{ values.get('amount_' ~ b.id, b.amount|plain) }}" required></td>
+      {% endif %}
       <td class="muted">{{ b.description }}</td>
     </tr>
     {% endfor %}
     </tbody>
   </table>
+  {% endif %}
+
+  {% set tracked = base.metrics|rejectattr('key', 'in', tier_metrics)|list %}
+  {% if tracked %}
+  <h2>Нормативы и веса показателей</h2>
+  <p class="muted small">Норматив — целевое значение, с которым сравнивается показатель (пусто — не задан). Вес пока только сохраняется и не влияет на бонус.</p>
+  <table>
+    <thead><tr><th>Показатель</th><th>Норматив</th><th>Вес</th></tr></thead>
+    <tbody>
+    {% for mt in tracked %}
+    <tr>
+      <td>{{ mt.label }}{% if mt.unit %}, {{ mt.unit }}{% endif %}<br><span class="muted small">{{ 'чем меньше, тем лучше' if mt.direction == 'lower' else 'чем больше, тем лучше' }}</span></td>
+      <td><input name="target_{{ mt.key }}" inputmode="decimal" value="{{ values.get('target_' ~ mt.key, mt.target|plain) }}" placeholder="не задан"></td>
+      <td><input name="weight_{{ mt.key }}" inputmode="decimal" value="{{ values.get('weight_' ~ mt.key, mt.weight|plain) }}"></td>
+    </tr>
+    {% endfor %}
+    </tbody>
+  </table>
+  {% endif %}
 
   <h2>Сроки (время по Москве)</h2>
   <div class="row">

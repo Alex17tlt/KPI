@@ -9,7 +9,8 @@ from datetime import date, datetime, timedelta
 from .calendar import (MONTHS_GEN, at_local, calendar_months_before, check_month, end_of_local_date,
                        first_date, iso, last_date, local_date, month_of, nominal_date, parse_date,
                        parse_ts, shift_month, utcnow)
-from .schema import AlsoCounts, Check, MetricScoring, MetricTier, Rules, ViolationScoring, fmt_num
+from .schema import (AlsoCounts, Check, MetricScoring, MetricTier, PercentOfMetricScoring, Rules,
+                     ViolationScoring, fmt_num)
 
 
 # ── data ──────────────────────────────────────────────────────────────────────
@@ -157,6 +158,10 @@ class MonthCalculation:
     task_adjustments: list[TaskAdjustment]
     warnings: list[str]
     evaluated_at: datetime
+    has_kpi: bool = True                # False for fixed-salary departments (no scored blocks)
+    needs_tasks: bool = True            # any active block is scored by task results
+    variable_bonus: bool = False        # bonus is a % of a metric: no maximum, so no score %
+    metric_values: dict[str, float | None] = field(default_factory=dict)  # entered + derived
 
 
 # ── tasks ─────────────────────────────────────────────────────────────────────
@@ -280,13 +285,20 @@ def calculate_month(state: MonthState, now=None, history: list[Issue] | tuple = 
 
     for key, mv in state.metrics.items():
         m = metric_defs.get(key)
-        if m is None or mv.value is None:
+        if m is None or m.ratio or mv.value is None:
             continue
         v = mv.value
         if isinstance(v, bool) or not isinstance(v, (int, float)) or not math.isfinite(v) \
                 or v < m.min_value or v > m.max_value:
             raise ValueError(f"{m.label}: значение должно быть от {fmt_num(m.min_value)} "
                              f"до {fmt_num(m.max_value)} либо оставаться незаполненным")
+
+    metric_values: dict[str, float | None] = {
+        k: (state.metrics[k].value if k in state.metrics else None) for k, m in metric_defs.items() if not m.ratio}
+    for k, m in metric_defs.items():
+        if m.ratio:  # zero or unknown denominator -> not calculated (None), never an error
+            num, den = metric_values.get(m.ratio.numerator), metric_values.get(m.ratio.denominator)
+            metric_values[k] = num / den * m.ratio.multiplier if num is not None and den else None
 
     effective = state.closure.at if state.closure and state.closure.at <= now else now
     today = local_date(effective, tzname)
@@ -323,8 +335,10 @@ def calculate_month(state: MonthState, now=None, history: list[Issue] | tuple = 
     issues = [i for i in unique if not i.voided and month_of(parse_date(i.date)) == state.month
               and start <= parse_date(i.date) <= today]
 
-    active = [b for b in rules.blocks if b.amount > 0]
-    required = {b.scoring.metric for b in active if isinstance(b.scoring, MetricScoring)}
+    active = [b for b in rules.blocks if b.amount > 0 or isinstance(b.scoring, PercentOfMetricScoring)]
+    needs_tasks = any(not isinstance(b.scoring, PercentOfMetricScoring) for b in active)
+    variable_bonus = any(isinstance(b.scoring, PercentOfMetricScoring) for b in active)
+    required = {b.scoring.metric for b in active if isinstance(b.scoring, (MetricScoring, PercentOfMetricScoring))}
 
     def is_missing(key: str) -> bool:
         mv, m = state.metrics.get(key), metric_defs[key]
@@ -341,12 +355,22 @@ def calculate_month(state: MonthState, now=None, history: list[Issue] | tuple = 
     if start > first_date(state.month) and has_eligible:
         warnings.append(f"Учёт начат {start.isoformat()}. Более ранние обязанности не оцениваются; "
                         f"автоматического пропорционального пересчёта бонуса нет.")
-    if not has_eligible or not tasks:
+    if not has_eligible or (needs_tasks and not tasks):
         warnings.append("В периоде нет оцениваемых задач. Начисление автоматически не подтверждается.")
 
     blocks: list[BlockResult] = []
     for b in active:
-        if isinstance(b.scoring, MetricScoring):
+        if isinstance(b.scoring, PercentOfMetricScoring):
+            sc, m = b.scoring, metric_defs[b.scoring.metric]
+            value = metric_values.get(sc.metric)
+            miss = sc.metric in missing
+            potential = value * sc.rate if value is not None and has_eligible else 0.0
+            not_ready = miss or not period_ended
+            reason = (f"Нужны значение «{m.label}» и основание" if miss
+                      else f"{m.label}: {fmt_num(value)}{m.unit} × {fmt_num(sc.rate * 100)}%")
+            blocks.append(BlockResult(b.id, b.name, 0.0, 0, 1.0, 0.0 if not_ready else potential,
+                                      potential, 1 if not_ready else 0, reason))
+        elif isinstance(b.scoring, MetricScoring):
             sc, m = b.scoring, metric_defs[b.scoring.metric]
             mv = state.metrics.get(sc.metric)
             events = sum(1 for i in issues if i.kind == sc.event_kind) if sc.event_kind else 0
@@ -394,7 +418,7 @@ def calculate_month(state: MonthState, now=None, history: list[Issue] | tuple = 
             reason = "Ошибка обнаружена другим сотрудником"
         rows.append(PenaltyRow(i.id, base, mult, late, fee, base * mult + fee, exempt, reason, due, repeat_suggested))
 
-    cap = rules.bonus_cap
+    cap = math.inf if rules.bonus_cap is None else rules.bonus_cap
     plus_earned = sum(a.plus for a in adjustments if a.status == "done")
     plus_potential = sum(a.plus for a in adjustments if a.status in ("done", "pending"))
     minus_earned = sum(a.minus for a in adjustments if a.status == "missed")
@@ -403,14 +427,16 @@ def calculate_month(state: MonthState, now=None, history: list[Issue] | tuple = 
     raw = sum(r.total for r in rows) + minus_earned
     applied, p_applied = min(gross, raw), min(potential_gross, raw)
     bonus, p_bonus = max(0.0, gross - applied), max(0.0, potential_gross - p_applied)
-    max_bonus = min(cap, sum(b.amount for b in active))
+    max_bonus = 0.0 if variable_bonus else min(cap, sum(b.amount for b in active))
     provisional = (state.closure is None or not period_ended or bool(missing) or rules.draft
-                   or not tasks or any(b.pending > 0 for b in blocks)
+                   or (needs_tasks and not tasks) or any(b.pending > 0 for b in blocks)
                    or any(a.status == "pending" for a in adjustments))
+    # Salary in another currency can't be added to the bonus: then total is the bonus only.
+    fixed_part = 0.0 if rules.mixed_currency else rules.fixed
 
     return MonthCalculation(
         blocks=blocks, penalties_raw=raw, penalties_applied=applied, potential_penalties_applied=p_applied,
-        bonus=bonus, potential_bonus=p_bonus, total=rules.fixed + bonus, potential_total=rules.fixed + p_bonus,
+        bonus=bonus, potential_bonus=p_bonus, total=fixed_part + bonus, potential_total=fixed_part + p_bonus,
         gross=gross, potential_gross=potential_gross, max_bonus=max_bonus,
         score_pct=min(100.0, round(bonus / max_bonus * 100, 1)) if max_bonus else 0.0,
         potential_score_pct=min(100.0, round(p_bonus / max_bonus * 100, 1)) if max_bonus else 0.0,
@@ -420,4 +446,5 @@ def calculate_month(state: MonthState, now=None, history: list[Issue] | tuple = 
         total_tasks=len(tasks), provisional=provisional, period_ended=period_ended, zeroed_blocks=zeroed,
         penalty_rows=rows, task_results=results, task_adjustments=list(adjustments),
         warnings=warnings, evaluated_at=effective,
+        has_kpi=bool(active), needs_tasks=needs_tasks, variable_bonus=variable_bonus, metric_values=metric_values,
     )

@@ -6,17 +6,25 @@
 {% set final = not k.provisional %}
 {% set p = k.score_pct if final else k.potential_score_pct %}
 <div class="stats">
+  {% if k.has_kpi and not k.variable_bonus %}
   <div class="stat-main">
     <b class="{{ score_class(p) }}">{{ p|num }}%</b>
     <span>{{ 'итог' if final else 'прогноз' }} от максимума</span>
   </div>
+  {% endif %}
+  {% if k.has_kpi %}
   <div class="stat-main">
     <b>{{ (k.bonus if final else k.potential_bonus)|num }} {{ rules.currency }}</b>
-    <span>KPI из {{ k.max_bonus|num }} {{ rules.currency }}</span>
+    <span>{% if k.variable_bonus %}бонус, {{ 'итог' if final else 'прогноз' }}{% else %}KPI из {{ k.max_bonus|num }} {{ rules.currency }}{% endif %}</span>
   </div>
+  {% endif %}
+  {% if rules.mixed_currency or not k.has_kpi %}
+  <div class="{{ 'stat-main' if not k.has_kpi }}"><b>{{ rules.fixed|num }} {{ rules.fixed_cur }}</b><span>оклад{% if k.has_kpi %} (отдельно){% endif %}</span></div>
+  {% else %}
   <div><b>{{ (k.total if final else k.potential_total)|num }} {{ rules.currency }}</b><span>итого с фиксом {{ rules.fixed|num }}</span></div>
-  <div><b>{{ k.penalties_raw|num }} {{ rules.currency }}</b><span>штрафы{% if k.penalties_applied != k.penalties_raw %}, применено {{ k.penalties_applied|num }}{% endif %}</span></div>
-  <div><b>{{ k.completed_count }}/{{ k.total_tasks }}</b><span>сдано{% if k.overdue_count %}, <span class="bad">просрочено {{ k.overdue_count }}</span>{% endif %}</span></div>
+  {% endif %}
+  {% if k.has_kpi %}<div><b>{{ k.penalties_raw|num }} {{ rules.currency }}</b><span>штрафы{% if k.penalties_applied != k.penalties_raw %}, применено {{ k.penalties_applied|num }}{% endif %}</span></div>{% endif %}
+  {% if k.needs_tasks %}<div><b>{{ k.completed_count }}/{{ k.total_tasks }}</b><span>сдано{% if k.overdue_count %}, <span class="bad">просрочено {{ k.overdue_count }}</span>{% endif %}</span></div>{% endif %}
 </div>
 <p>
   <span class="tag {{ 'good' if final else 'warn' }}">{{ 'Итог подтверждён' if final else 'Предварительно' }}</span>
@@ -31,8 +39,10 @@
   <tbody>
   {% for b in k.blocks %}
     <tr>
-      <td>{{ b.id }}. {{ b.name }}</td><td class="num">{{ b.max|num }}</td><td class="num">{{ b.violations }}</td>
-      <td class="num"><span class="{{ score_class(b.coefficient * 100) }}">{{ (b.coefficient * 100)|num }}%</span></td>
+      <td>{{ b.id }}. {{ b.name }}</td>
+      {% if b.max == 0 %}<td class="num">—</td><td class="num">—</td><td class="num">—</td>{% else %}
+      <td class="num">{{ b.max|num }}</td><td class="num">{{ b.violations }}</td>
+      <td class="num"><span class="{{ score_class(b.coefficient * 100) }}">{{ (b.coefficient * 100)|num }}%</span></td>{% endif %}
       <td class="num">{{ b.potential|num }}</td><td class="num">{{ b.earned|num }}</td><td class="muted">{{ b.reason }}</td>
     </tr>
   {% endfor %}
@@ -41,6 +51,7 @@
 {% endmacro %}
 
 {% macro money_bar(mo, cur) %}
+{% if not mo.variable %}
 <div class="split" title="KPI {{ mo.bonus|num }} · штрафы {{ mo.penalties|num }} · потеряно на блоках {{ mo.lost|num }}">
   <span class="seg good" style="width: {{ mo.w_bonus }}%"></span><span class="seg pen" style="width: {{ mo.w_pen }}%"></span><span class="seg lost" style="width: {{ mo.w_lost }}%"></span>
 </div>
@@ -49,6 +60,7 @@
   {% if mo.lost %}<span><i class="seg lost"></i>потеряно на блоках {{ mo.lost|num }}</span>{% endif %}
   {% if mo.penalties %}<span><i class="seg pen"></i>штрафы {{ mo.penalties|num }}</span>{% endif %}
 </div>
+{% endif %}
 {% endmacro %}
 
 {% macro block_card(b, href, cur, compact=false) %}
@@ -72,4 +84,20 @@
     {% for mo in months %}<option value="{{ mo }}" {{ 'selected' if mo == month }}>{{ mo }}</option>{% endfor %}
   </select>
 </form>
+{% endmacro %}
+
+{% macro metric_grid(cards) %}
+<div class="blocks-v">
+  {% for c in cards %}
+  <div class="bv">
+    <div class="bv-head"><span class="bv-name">{{ c.label }}{% if c.derived %} <small class="muted">· расчётный</small>{% endif %}</span> <span class="pill {{ c.status }}">{{ c.label_text }}</span></div>
+    {% if c.pct is not none %}<div class="bv-bar"><span class="{{ c.status }}" style="width: {{ c.pct }}%"></span></div>{% endif %}
+    <div class="bv-foot">
+      <span><b>{% if c.value is none %}—{% else %}{{ c.value|num }} {{ c.unit }}{% endif %}</b>
+        {% if c.target is not none %}<span class="muted"> · норматив {{ '≥' if c.direction == 'higher' else '≤' }} {{ c.target|num }} {{ c.unit }}</span>{% endif %}</span>
+    </div>
+    {% if c.hint %}<div class="bv-hint muted">{{ c.hint }}</div>{% endif %}
+  </div>
+  {% endfor %}
+</div>
 {% endmacro %}

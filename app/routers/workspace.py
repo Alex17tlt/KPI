@@ -17,6 +17,7 @@ from app.services.attachments import ATTACHMENT_DEPARTMENT, AttachmentHistory, a
 from app.services.daily import open_custom_tasks
 from app.services.departments import list_departments
 from app.services.months import current_month, find_month, month_list, review_state, rules_of, safe_calc
+from app.services.visuals import metric_cards
 from app.web import form_dict, form_int, render, run_action
 
 router = APIRouter()
@@ -31,6 +32,13 @@ def workspace_index(request: Request, user: User = Depends(current_user), db: Se
                 "error.html",
                 title="Отдел не назначен",
                 text="Администратор ещё не назначил вам отдел.",
+            )
+        if not user.department.active:
+            return render(
+                request,
+                "error.html",
+                title="Отдел в архиве",
+                text="Ваш отдел перенесён в архив. Обратитесь к администратору.",
             )
         return RedirectResponse(f"/w/{user.department.slug}", status_code=303)
     ensure(user.is_admin)
@@ -97,6 +105,8 @@ def workspace(
             and (r.status == "overdue" or r.task.date <= today)
         ]
         ctx["today"] = today
+        ctx["metric_cards"] = metric_cards(rules, calc)
+        ctx["default_pane"] = "forecast" if calc.variable_bonus else "tasks"
         ctx["overdue_tasks"] = [r for r in ctx["now_tasks"] if r.status == "overdue"]
         ctx["today_tasks"] = [r for r in ctx["now_tasks"] if r.status != "overdue"]
         ctx["upcoming"] = [

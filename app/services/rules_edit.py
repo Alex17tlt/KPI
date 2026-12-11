@@ -4,12 +4,12 @@ from __future__ import annotations
 
 import math
 import re
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 
 from pydantic import ValidationError
 
 from app.engine.calendar import TIME_RE, parse_date
-from app.engine.schema import Rules, fmt_num
+from app.engine.schema import PercentOfMetricScoring, Rules, fmt_num
 
 DEFAULT_LABELS = {
     "time.morning": "Утренняя сдача", "time.evening": "Вечерняя сдача", "time.dz": "Сверка ДЗ",
@@ -38,12 +38,15 @@ def format_errors(e: ValidationError) -> str:
 @dataclass
 class RuleEdits:
     fixed: float
-    bonus_cap: float
+    bonus_cap: float | None
     amounts: dict[int, float]
     times: dict[str, str]
     settings: dict[str, int | None]
     holidays: list[str]
     working_dates: list[str]
+    rates: dict[int, float] = field(default_factory=dict)          # percent-of-metric blocks, as fractions
+    targets: dict[str, float | None] = field(default_factory=dict)  # metric key -> norm / target
+    weights: dict[str, float] = field(default_factory=dict)        # metric key -> weight (stored only)
 
 
 def _money(raw: str | None, label: str) -> float:
@@ -55,6 +58,18 @@ def _money(raw: str | None, label: str) -> float:
     if not math.isfinite(v) or v < 0:
         raise EditError(f"{label}: нужно неотрицательное число.")
     return round(v, 2)
+
+
+def _number(raw: str | None, label: str) -> float:
+    """Any non-negative finite number (no rounding to cents: used for rates, norms, weights)."""
+    s = (raw or "").strip().replace(" ", "").replace("\u00a0", "").replace(",", ".")
+    try:
+        v = float(s)
+    except ValueError:
+        raise EditError(f"{label}: нужно число.") from None
+    if not math.isfinite(v) or v < 0:
+        raise EditError(f"{label}: нужно неотрицательное число.")
+    return v
 
 
 def _dates(raw: str | None, label: str) -> list[str]:
@@ -85,13 +100,33 @@ def parse_edits(form: dict[str, str], rules: Rules) -> RuleEdits:
         if not raw.isdigit() or not 1 <= int(raw) <= 31:
             raise EditError(f"{rule_label(rules, 'setting.' + key)}: число от 1 до 31 либо пусто.")
         settings[key] = int(raw)
+    percent_blocks = [b for b in rules.blocks if isinstance(b.scoring, PercentOfMetricScoring)]
+    # Departments with a %-of-metric bonus may leave the cap empty (= no cap); others must set it.
+    cap_raw = (form.get("bonus_cap") or "").strip()
+    bonus_cap = None if (not cap_raw and percent_blocks) else _money(cap_raw, "Максимум KPI")
+    rates = {}
+    for b in percent_blocks:
+        if f"rate_{b.id}" in form:
+            pct = _number(form.get(f"rate_{b.id}"), f"Ставка блока {b.id}")
+            if not 0 < pct <= 100:
+                raise EditError(f"Ставка блока {b.id}: процент от 0 до 100.")
+            rates[b.id] = round(pct / 100, 6)
+    targets, weights = {}, {}
+    for m in rules.metrics:
+        if f"target_{m.key}" in form:
+            raw = (form.get(f"target_{m.key}") or "").strip()
+            targets[m.key] = _number(raw, f"Норматив «{m.label}»") if raw else None
+        if f"weight_{m.key}" in form:
+            raw = (form.get(f"weight_{m.key}") or "").strip()
+            weights[m.key] = _number(raw, f"Вес «{m.label}»") if raw else 0.0
     return RuleEdits(
-        fixed=_money(form.get("fixed"), "Фикс"),
-        bonus_cap=_money(form.get("bonus_cap"), "Максимум KPI"),
-        amounts={b.id: _money(form.get(f"amount_{b.id}"), f"Блок {b.id}") for b in rules.blocks},
+        fixed=_money(form.get("fixed"), "Фикс"), bonus_cap=bonus_cap,
+        amounts={b.id: _money(form.get(f"amount_{b.id}"), f"Блок {b.id}")
+                 for b in rules.blocks if not isinstance(b.scoring, PercentOfMetricScoring)},
         times=times, settings=settings,
         holidays=_dates(form.get("holidays"), "Нерабочие даты"),
         working_dates=_dates(form.get("working_dates"), "Дополнительные рабочие даты"),
+        rates=rates, targets=targets, weights=weights,
     )
 
 
@@ -102,6 +137,13 @@ def apply_edits(rules: Rules, e: RuleEdits) -> Rules:
     for b in data["blocks"]:
         if b["id"] in e.amounts:
             b["amount"] = e.amounts[b["id"]]
+        if b["id"] in e.rates:
+            b["scoring"]["rate"] = e.rates[b["id"]]
+    for m in data["metrics"]:
+        if m["key"] in e.targets:
+            m["target"] = e.targets[m["key"]]
+        if m["key"] in e.weights:
+            m["weight"] = e.weights[m["key"]]
     for k, v in e.times.items():
         if k in data["times"]:
             data["times"][k] = v
@@ -115,14 +157,25 @@ def apply_edits(rules: Rules, e: RuleEdits) -> Rules:
 def diff_rules(old: Rules, new: Rules) -> list[str]:
     cur, out = new.currency, []
     if old.fixed != new.fixed:
-        out.append(f"Фикс: {fmt_num(old.fixed)} → {fmt_num(new.fixed)} {cur}")
+        out.append(f"Фикс: {fmt_num(old.fixed)} → {fmt_num(new.fixed)} {new.fixed_cur}")
     if old.bonus_cap != new.bonus_cap:
-        out.append(f"Максимум KPI: {fmt_num(old.bonus_cap)} → {fmt_num(new.bonus_cap)} {cur}")
+        cap = lambda r: "без потолка" if r.bonus_cap is None else f"{fmt_num(r.bonus_cap)} {cur}"  # noqa: E731
+        out.append(f"Максимум KPI: {cap(old)} → {cap(new)}")
     old_blocks = {b.id: b for b in old.blocks}
     for b in new.blocks:
         o = old_blocks.get(b.id)
         if o and o.amount != b.amount:
             out.append(f"Блок {b.id} «{b.name}»: {fmt_num(o.amount)} → {fmt_num(b.amount)} {cur}")
+        if o and isinstance(o.scoring, PercentOfMetricScoring) and isinstance(b.scoring, PercentOfMetricScoring) \
+                and o.scoring.rate != b.scoring.rate:
+            out.append(f"Блок {b.id} «{b.name}»: ставка {fmt_num(o.scoring.rate * 100)}% → {fmt_num(b.scoring.rate * 100)}%")
+    old_metrics = {m.key: m for m in old.metrics}
+    for m in new.metrics:
+        o = old_metrics.get(m.key)
+        if o and o.target != m.target:
+            out.append(f"«{m.label}», норматив: {fmt_num(o.target)} → {fmt_num(m.target)}")
+        if o and o.weight != m.weight:
+            out.append(f"«{m.label}», вес: {fmt_num(o.weight)} → {fmt_num(m.weight)}")
     for k, v in new.times.items():
         if old.times.get(k) != v:
             out.append(f"{rule_label(new, 'time.' + k)}: {old.times.get(k, '—')} → {v}")

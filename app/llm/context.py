@@ -7,7 +7,7 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from app.engine import local_date, utcnow
-from app.engine.schema import MetricScoring, Rules
+from app.engine.schema import MetricScoring, PercentOfMetricScoring, Rules
 from app.models import AuditLog, Department, MonthRecord
 from app.services.departments import department_rules
 from app.services.months import rules_of, safe_calc
@@ -40,18 +40,22 @@ def _metric_tiers(sc: MetricScoring) -> str:
 def rules_summary(rules: Rules) -> dict:
     blocks = []
     for b in rules.blocks:
-        if b.amount <= 0:
-            continue
         sc = b.scoring
-        if isinstance(sc, MetricScoring):
+        if b.amount <= 0 and not isinstance(sc, PercentOfMetricScoring):
+            continue
+        if isinstance(sc, PercentOfMetricScoring):
+            scoring = f"бонус = {sc.rate * 100:g}% от показателя «{sc.metric}» (без потолка, если максимум не задан)"
+        elif isinstance(sc, MetricScoring):
             scoring = _metric_tiers(sc)
         else:
             scoring = "; ".join(f"≤{t.max_violations} нарушений → {t.coef * 100:g}%" for t in sc.tiers) + \
                       f"; больше → {sc.else_coef * 100:g}%"
         blocks.append({"id": b.id, "name": b.name, "max": b.amount, "description": b.description, "scoring": scoring})
     p = rules.penalties
+    metrics = [{"key": m.key, "label": m.label, "unit": m.unit, "target": m.target, "direction": m.direction,
+                "weight": m.weight, "derived": bool(m.ratio)} for m in rules.metrics]
     return {"title": rules.title, "draft": rules.draft, "currency": rules.currency, "fixed": rules.fixed,
-            "bonus_cap": rules.bonus_cap, "blocks": blocks,
+            "fixed_currency": rules.fixed_cur, "bonus_cap": rules.bonus_cap, "blocks": blocks, "metrics": metrics,
             "penalties": {"by_severity": p.severity_amounts, "repeat_multiplier": p.repeat_multiplier,
                           "analysis_deadline_working_days": p.analysis_deadline_working_days,
                           "late_analysis_fee": p.late_analysis_fee}}
@@ -64,7 +68,8 @@ def month_facts(db: Session, rec: MonthRecord, detailed: bool) -> dict:
         out["error"] = err
         return out
     rules, final = rules_of(rec), is_final(calc)
-    out.update(status="итог" if final else "прогноз", score_pct=score(calc),
+    out.update(status="итог" if final else "прогноз", score_pct=None if calc.variable_bonus else score(calc),
+               metric_values=calc.metric_values,
                kpi=calc.bonus if final else calc.potential_bonus, kpi_max=calc.max_bonus,
                total_with_fixed=calc.total if final else calc.potential_total, penalties=calc.penalties_raw,
                tasks_total=calc.total_tasks, tasks_submitted=calc.completed_count, tasks_overdue=calc.overdue_count)

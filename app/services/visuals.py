@@ -5,7 +5,7 @@ from datetime import date, timedelta
 
 from app.engine.calculator import MonthCalculation
 from app.engine.calendar import first_date, last_date, parse_date
-from app.engine.schema import MetricScoring, Rules, ViolationScoring, fmt_num
+from app.engine.schema import MetricScoring, PercentOfMetricScoring, Rules, ViolationScoring, fmt_num
 
 GOOD, WARN = 85, 60
 
@@ -60,7 +60,8 @@ def block_views(rules: Rules, calc: MonthCalculation) -> list[dict]:
             status, label = "bad", "Потерян"
         view = {"id": b.id, "name": b.name, "max": b.max, "shown": shown,
                 "pct": round(shown / b.max * 100, 1) if b.max else 0, "status": status, "label": label,
-                "violations": b.violations, "pending": b.pending, "dots": [], "extra": 0, "hint": b.reason}
+                "violations": b.violations, "pending": b.pending, "dots": [], "extra": 0, "hint": b.reason,
+                "variable": False}
         if b.id in calc.zeroed_blocks:
             view["hint"] = calc.zeroed_blocks[b.id]
         elif isinstance(sc, ViolationScoring):
@@ -70,6 +71,9 @@ def block_views(rules: Rules, calc: MonthCalculation) -> list[dict]:
             view["hint"] = _headroom(sc, b.violations)
         elif isinstance(sc, MetricScoring) and sc.metric in calc.missing_metrics:
             view.update(status="idle", label="Нет данных")
+        elif isinstance(sc, PercentOfMetricScoring):
+            view.update(variable=True, status="idle" if sc.metric in calc.missing_metrics else "good",
+                        label="Нет данных" if sc.metric in calc.missing_metrics else "Начислено")
         out.append(view)
     return out
 
@@ -85,8 +89,31 @@ def money_split(calc: MonthCalculation) -> dict:
     def w(v):
         return round(v / mx * 100, 2) if mx else 0
 
-    return {"max": mx, "bonus": bonus, "lost": lost, "penalties": pen,
+    return {"max": mx, "bonus": bonus, "lost": lost, "penalties": pen, "variable": calc.variable_bonus,
             "w_bonus": w(bonus), "w_lost": w(lost), "w_pen": w(pen), "final": final}
+
+
+def metric_cards(rules: Rules, calc: MonthCalculation) -> list[dict]:
+    """Tracked metrics (entered and derived) with their norm/target status. Display only: never affects pay."""
+    out = []
+    for m in rules.metrics:
+        v = calc.metric_values.get(m.key)
+        status, label, hint, pct = "idle", "Нет данных", "", None
+        if v is not None:
+            label = "Значение есть"
+            if m.target is not None:
+                ok = v >= m.target if m.direction == "higher" else v <= m.target
+                status, label = ("good", "В норме") if ok else ("bad", "Вне норматива")
+                if m.direction == "higher" and m.target > 0:
+                    pct = min(100.0, round(v / m.target * 100, 1))
+            else:
+                status, hint = "idle", "Норматив не задан — укажите его в «Веса и правила»."
+        elif m.ratio:
+            hint = "Не рассчитывается: нет данных или нулевой знаменатель (например, нулевой спенд)."
+        out.append({"key": m.key, "label": m.label, "unit": m.unit, "value": v, "target": m.target,
+                    "direction": m.direction, "status": status, "label_text": label, "hint": hint, "pct": pct,
+                    "weight": m.weight, "derived": bool(m.ratio)})
+    return out
 
 
 def day_strip(calc: MonthCalculation, month: str, start_date: str, today: date) -> list[dict]:
@@ -141,4 +168,5 @@ def overview(rules: Rules, calc: MonthCalculation, month: str, start_date: str, 
     return {"score": s, "level": level(s), "final": is_final(calc), "money": money_split(calc),
             "blocks": block_views(rules, calc), "days": day_strip(calc, month, start_date, today),
             "done": calc.completed_count, "total": calc.total_tasks, "overdue": calc.overdue_count,
-            "currency": rules.currency}
+            "currency": rules.currency, "variable": calc.variable_bonus, "has_kpi": calc.has_kpi,
+            "fixed": rules.fixed, "fixed_currency": rules.fixed_cur, "mixed": rules.mixed_currency}

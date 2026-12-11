@@ -11,11 +11,29 @@
     ('forecast', 'forecast', 'forecast', 'Итог' if ov.final else 'Прогноз', (ov.score|num) ~ '%' if ov.money.max > 0 else '—'),
     ('admin', 'closure', 'admin', 'Месяц', month),
   ] %}
+  {% if calc.variable_bonus %}
+    {% set sections = [
+      ('forecast', 'forecast', 'forecast', 'Бонус и показатели', (ov.money.bonus|num) ~ ' ' ~ ov.currency),
+      ('metrics', 'metrics', 'analytics', 'Ввод показателей', rules.metrics|length),
+      ('tasks', 'tab-tasks', 'tasks', 'Задачи', total),
+      ('strategic', 'strategic', 'strategic', 'Стратегические задачи', strategic_tasks|length),
+      ('custom', 'custom', 'founder', 'Задачи от фаундера', custom_tasks|length),
+      ('analytics', 'issues', 'analytics', 'Замечания', issues|length),
+      ('admin', 'closure', 'admin', 'Месяц', month),
+    ] %}
+  {% elif not calc.has_kpi %}
+    {% set sections = [
+      ('tasks', 'tab-tasks', 'tasks', 'Задачи', total),
+      ('strategic', 'strategic', 'strategic', 'Стратегические задачи', strategic_tasks|length),
+      ('custom', 'custom', 'founder', 'Задачи от фаундера', custom_tasks|length),
+      ('admin', 'closure', 'admin', 'Месяц', month),
+    ] %}
+  {% endif %}
   <nav class="founder-sidebar" aria-label="Разделы отдела">
     <p class="sidebar-heading">Разделы</p>
     <ul>
       {% for key, target, icon, label, value in sections %}
-      <li><a href="#{{ target }}" data-tab="{{ key }}"{% if key == 'tasks' %} class="on" aria-current="location"{% endif %}>
+      <li><a href="#{{ target }}" data-tab="{{ key }}"{% if key == (default_pane or 'tasks') %} class="on" aria-current="location"{% endif %}>
         {{ icons.i(icon) }}<span class="sidebar-label">{{ label }}</span><span class="sidebar-value">{{ value }}</span>
       </a></li>
       {% endfor %}
@@ -23,7 +41,7 @@
   </nav>
 
   <div class="founder-content">
-  <section class="tab-pane on" data-pane="tasks" id="tab-tasks">
+  <section class="tab-pane{{ ' on' if (default_pane or 'tasks') == 'tasks' }}" data-pane="tasks" id="tab-tasks">
     <div class="vprog">
       <span>Месяц: сдано <b>{{ ov.done }}</b> из {{ ov.total }}</span>
       <span class="vbar"><i style="width: {{ (100 * ov.done / ov.total)|round|int if ov.total else 0 }}%"></i></span>
@@ -51,11 +69,18 @@
 
   <section class="tab-pane" data-pane="strategic">{% include "_sec_strategic.html" %}</section>
   <section class="tab-pane" data-pane="custom">{% include "_sec_custom.html" %}</section>
-  <section class="tab-pane" data-pane="all">{% include "_sec_tasks.html" %}</section>
+  {% if calc.needs_tasks %}<section class="tab-pane" data-pane="all">{% include "_sec_tasks.html" %}</section>{% endif %}
+  {% if calc.variable_bonus %}
+  <section class="tab-pane" data-pane="metrics">{% include "_sec_metrics.html" %}</section>
+  <section class="tab-pane" data-pane="analytics">{% include "_sec_issues.html" %}</section>
+  {% else %}
   <section class="tab-pane" data-pane="analytics">{% include "_sec_issues.html" %}{% include "_sec_metrics.html" %}</section>
-  <section class="tab-pane" data-pane="forecast">
-    <details class="card" id="forecast"><summary class="h2">Прогноз и премия</summary>{% include "_forecast.html" %}</details>
+  {% endif %}
+  {% if calc.has_kpi %}
+  <section class="tab-pane{{ ' on' if default_pane == 'forecast' }}" data-pane="forecast">
+    <details class="card" id="forecast"><summary class="h2">{{ 'Бонус и показатели' if calc.variable_bonus else 'Прогноз и премия' }}</summary>{% include "_forecast.html" %}</details>
   </section>
+  {% endif %}
   <section class="tab-pane" data-pane="admin">{% include "_sec_closure.html" %}{% include "_sec_audit.html" %}{% include "_sec_month.html" %}</section>
   </div>
 </div>

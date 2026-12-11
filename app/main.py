@@ -13,7 +13,7 @@ from app import models  # noqa: F401  (registers tables)
 from app.bootstrap import bootstrap
 from app.config import settings
 from app.db import Base, SessionLocal, engine
-from app.routers import admin, auth, chat, dashboard, departments, notifications, pages, workspace
+from app.routers import admin, admin_departments, auth, chat, dashboard, departments, notifications, pages, workspace
 from app.security import Forbidden, LoginRequired, PasswordChangeRequired
 from app.services.telegram import start_polling, stop_polling
 from app.web import render
@@ -56,6 +56,7 @@ app.mount("/uploads", StaticFiles(directory=upload_dir), name="uploads")
 
 app.include_router(auth.router)
 app.include_router(admin.router)
+app.include_router(admin_departments.router)
 app.include_router(notifications.router)
 app.include_router(chat.router)
 app.include_router(dashboard.router)

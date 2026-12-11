@@ -50,7 +50,9 @@
       <span class="vtile-ico">{{ icons.i('all') }}</span><span class="vtile-label">Сданные</span><span class="vtile-num">{{ done|length }}</span></a>
     <a href="#forecast" data-tab="forecast" role="tab" class="vtile">
       <span class="vtile-ico">{{ icons.i('forecast') }}</span><span class="vtile-label">{{ 'Итог' if not calc.provisional else 'Прогноз' }}</span>
-      <span class="vtile-num">{{ (calc.score_pct if not calc.provisional else calc.potential_score_pct)|num }}<small>%</small></span></a>
+      {% if calc.variable_bonus %}<span class="vtile-num">{{ (calc.bonus if not calc.provisional else calc.potential_bonus)|num }}<small>{{ rules.currency }}</small></span>
+      {% elif calc.has_kpi %}<span class="vtile-num">{{ (calc.score_pct if not calc.provisional else calc.potential_score_pct)|num }}<small>%</small></span>
+      {% else %}<span class="vtile-num">{{ rules.fixed|num }}<small>{{ rules.fixed_cur }}</small></span>{% endif %}</a>
   </nav>
 
   {# ── Задачи: просрочено (свёрнуто) + сейчас | на проверке ── #}
@@ -67,7 +69,8 @@
       <span>Месяц: сдано <b>{{ calc.completed_count }}</b> из {{ calc.total_tasks }}</span>
       <span class="vbar"><i style="width: {{ (100 * calc.completed_count / calc.total_tasks)|round|int if calc.total_tasks else 0 }}%"></i></span>
       <span class="{{ 'is-bad' if calc.overdue_count }}">Просрочено <b>{{ calc.overdue_count }}</b></span>
-      <span>{{ 'Итог' if not calc.provisional else 'Прогноз' }} <b>{{ (calc.score_pct if not calc.provisional else calc.potential_score_pct)|num }}%</b></span>
+      {% if calc.variable_bonus %}<span>{{ 'Итог' if not calc.provisional else 'Прогноз' }} бонуса <b>{{ (calc.bonus if not calc.provisional else calc.potential_bonus)|num }} {{ rules.currency }}</b></span>
+      {% elif calc.has_kpi %}<span>{{ 'Итог' if not calc.provisional else 'Прогноз' }} <b>{{ (calc.score_pct if not calc.provisional else calc.potential_score_pct)|num }}%</b></span>{% endif %}
     </div>
     <div class="vboard">
       <section class="vcol vcol-primary" id="today">
@@ -297,6 +300,7 @@
     <details class="card" id="forecast">
       <summary class="h2">Прогноз и премия</summary>
       {{ m.summary(calc, rules) }}
+      {% if metric_cards %}{{ m.metric_grid(metric_cards) }}{% endif %}
       {% if calc.task_adjustments %}
       <ul class="muted small adj-list">
         {% for a in calc.task_adjustments %}
@@ -308,7 +312,7 @@
         {% endfor %}
       </ul>
       {% endif %}
-      <div class="scroll">{{ m.blocks_table(calc) }}</div>
+      {% if calc.needs_tasks %}<div class="scroll">{{ m.blocks_table(calc) }}</div>{% endif %}
     </details>
   </section>
 </div>

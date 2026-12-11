@@ -38,7 +38,7 @@
       });
     })();
   </script>
-  <link rel="stylesheet" href="/static/app.css?v=20261208-11">
+  <link rel="stylesheet" href="/static/app.css?v=20261211-1">
 </head>
 <body>
 {% if impersonating and user %}
@@ -69,7 +69,8 @@
         <a href="/w" class="{{ 'active' if request.url.path.startswith('/w') }}">Рабочее место</a>
       {% endif %}
       {% if user.is_admin %}
-        <a href="/admin/users" class="{{ 'active' if request.url.path.startswith('/admin') }}">Пользователи</a>
+        <a href="/admin/users" class="{{ 'active' if request.url.path.startswith('/admin/users') }}">Пользователи</a>
+        <a href="/admin/departments" class="{{ 'active' if request.url.path.startswith('/admin/departments') }}">Отделы</a>
       {% endif %}
       {% if user.is_admin and not impersonating %}
         <span class="view-switch">
@@ -87,7 +88,7 @@
     {% endif %}
   </div>
 </header>
-<main class="container">
+<main class="container" data-default-pane="{{ default_pane|default('tasks') }}">
   {% for f in flashes %}<div class="flash {{ f.kind }}">{{ f.msg }}</div>{% endfor %}
   {% block content %}{% endblock %}
 </main>
@@ -117,7 +118,7 @@
       var el = id ? document.getElementById(id) : null;
       var pane = el && el.closest('.tab-pane');
       if (panes.length) {
-        showPane(pane ? pane.dataset.pane : 'tasks');
+        showPane(pane ? pane.dataset.pane : (document.querySelector('main').dataset.defaultPane || 'tasks'));
         panes.forEach(function (p) { p.querySelectorAll(':scope > details.card').forEach(function (d) { d.open = true; }); });
       }
       if (el && el.tagName === 'DETAILS') el.open = true;

@@ -1,0 +1,39 @@
+{
+  "schema_version": 1,
+  "version": "accounting1",
+  "title": "Аккаунтинг — бонус 0,25% от спенда",
+  "draft": false,
+  "timezone": "Europe/Moscow",
+  "currency": "$",
+  "fixed": 80000,
+  "fixed_currency": "₽",
+  "bonus_cap": null,
+  "times": {},
+  "settings": {},
+  "holidays": [],
+  "working_dates": [],
+  "metrics": [
+    {"key": "spend", "label": "Подтверждённый коммерческий спенд", "unit": "$",
+     "min_value": 0, "max_value": 100000000, "require_evidence": true,
+     "evidence_label": "Источник подтверждения спенда", "target": 300000, "direction": "higher"},
+    {"key": "expenses", "label": "Учитываемые расходы направления", "unit": "$",
+     "min_value": 0, "max_value": 100000000, "require_evidence": false,
+     "evidence_label": "Состав расходов"},
+    {"key": "fulfilment_percent", "label": "Выполнение заявок баинга", "unit": "%",
+     "min_value": 0, "max_value": 100, "require_evidence": false,
+     "evidence_label": "Основание (реестр заявок)", "target": 100, "direction": "higher"},
+    {"key": "cost_percent", "label": "Кост направления", "unit": "%",
+     "min_value": 0, "max_value": 100, "require_evidence": false, "direction": "lower",
+     "ratio": {"numerator": "expenses", "denominator": "spend", "multiplier": 100}}
+  ],
+  "blocks": [
+    {"id": 1, "name": "Бонус от спенда", "amount": 0,
+     "description": "0,25% от подтверждённого спенда: при $300 000 — $750. Без потолка.",
+     "scoring": {"type": "percent_of_metric", "metric": "spend", "rate": 0.0025}}
+  ],
+  "tasks": [],
+  "warnings": [
+    "Норматив кост направления пока не задан — укажите его в «Веса и правила». Показатели кост и выполнения заявок пока только отслеживаются и на бонус не влияют.",
+    "Оклад в рублях и бонус в долларах показываются отдельно; курс и дата пересчёта для выплаты в рублях определяются заранее."
+  ]
+}
