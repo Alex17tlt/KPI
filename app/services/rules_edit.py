@@ -101,9 +101,9 @@ def parse_edits(form: dict[str, str], rules: Rules) -> RuleEdits:
             raise EditError(f"{rule_label(rules, 'setting.' + key)}: число от 1 до 31 либо пусто.")
         settings[key] = int(raw)
     percent_blocks = [b for b in rules.blocks if isinstance(b.scoring, PercentOfMetricScoring)]
-    # Departments with a %-of-metric bonus may leave the cap empty (= no cap); others must set it.
+    # Departments with a %-of-metric bonus or with no scored blocks may leave the cap empty (= no cap).
     cap_raw = (form.get("bonus_cap") or "").strip()
-    bonus_cap = None if (not cap_raw and percent_blocks) else _money(cap_raw, "Максимум KPI")
+    bonus_cap = None if (not cap_raw and (percent_blocks or not rules.blocks)) else _money(cap_raw, "Максимум KPI")
     rates = {}
     for b in percent_blocks:
         if f"rate_{b.id}" in form:

@@ -4,13 +4,11 @@
 <div class="forecast">
   {% if ov.variable or not ov.has_kpi %}
   <div class="stats">
-    {% if ov.variable %}
     <div class="stat-main"><b>{{ money.bonus | num }} {{ ov.currency }}</b><span>бонус, {{ 'итог' if ov.final else 'прогноз' }}</span></div>
-    {% endif %}
-    <div class="stat-main"><b>{{ ov.fixed | num }} {{ ov.fixed_currency }}</b><span>оклад{% if ov.variable %} (отдельно){% endif %}</span></div>
+    <div class="stat-main"><b>{{ ov.fixed | num }} {{ ov.fixed_currency }}</b><span>оклад{% if ov.mixed %} (отдельно){% endif %}</span></div>
     {% if money.penalties %}<div><b>{{ money.penalties | num }} {{ ov.currency }}</b><span>применённые штрафы</span></div>{% endif %}
   </div>
-  {% if not ov.has_kpi %}<p class="muted">У отдела фиксированный оклад, KPI-бонуса нет.</p>{% endif %}
+  {% if not ov.has_kpi %}<p class="muted">Фиксированный оклад. Бонус складывается только из задач фаундера с отметкой «Влияет на KPI».</p>{% endif %}
   {% if metric_cards %}{{ m.metric_grid(metric_cards) }}{% endif %}
   {% else %}
   <figure class="kpi-breakdown" aria-labelledby="kpi-breakdown-title">

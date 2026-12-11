@@ -36,7 +36,7 @@
       {% else %}
       <div class="money-summary">
         <b>{{ c.rules.fixed|num }} {{ c.rules.fixed_cur }}</b>
-        <span class="muted">оклад · без KPI-бонуса</span>
+        <span class="muted">оклад · бонус за задачи фаундера: {{ c.money.bonus|num }} {{ c.rules.currency }}</span>
       </div>
       {% endif %}
     </div></div>

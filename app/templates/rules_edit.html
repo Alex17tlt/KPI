@@ -62,7 +62,7 @@
   <h2>Деньги</h2>
   <div class="row">
     <label>Оклад, {{ base.fixed_cur }}<input name="fixed" inputmode="decimal" value="{{ values.get('fixed', base.fixed|plain) }}" required></label>
-    <label>Максимум KPI, {{ base.currency }}<input name="bonus_cap" inputmode="decimal" value="{{ values.get('bonus_cap', base.bonus_cap|plain) }}" {% if pct_blocks %}placeholder="без потолка"{% else %}required{% endif %}></label>
+    <label>Максимум KPI, {{ base.currency }}<input name="bonus_cap" inputmode="decimal" value="{{ values.get('bonus_cap', base.bonus_cap|plain) }}" {% if pct_blocks or not base.blocks %}placeholder="без потолка"{% else %}required{% endif %}></label>
   </div>
 
   {% if base.blocks %}

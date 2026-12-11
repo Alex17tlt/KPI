@@ -190,7 +190,7 @@ def generate_tasks(month: str, rules: Rules, start_date: str) -> list[Task]:
             return
         hhmm = rules.resolve_time(tpl.time)
         detail = tpl.detail
-        if tpl.detail_monday and tpl.schedule.type == "daily_working" and d.weekday() == 0:
+        if tpl.detail_monday and tpl.schedule.type in ("daily", "daily_working") and d.weekday() == 0:
             detail = tpl.detail_monday
         out.append(Task(
             id=task_id, date=d, time=hhmm, deadline=at_local(d, hhmm, rules.timezone),
@@ -202,10 +202,10 @@ def generate_tasks(month: str, rules: Rules, start_date: str) -> list[Task]:
 
     for tpl in rules.tasks:
         s = tpl.schedule
-        if s.type == "daily_working":
+        if s.type in ("daily", "daily_working"):   # "daily" = every calendar day, weekends and holidays included
             d = first
             while d <= last:
-                if cal.is_working(d):
+                if s.type == "daily" or cal.is_working(d):
                     add(f"daily:{d.isoformat()}:{tpl.key}", d, tpl, month)
                 d += timedelta(days=1)
         elif s.type == "weekly":

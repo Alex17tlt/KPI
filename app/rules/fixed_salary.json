@@ -6,7 +6,7 @@
   "timezone": "Europe/Moscow",
   "currency": "₽",
   "fixed": 0,
-  "bonus_cap": 0,
+  "bonus_cap": null,
   "times": {},
   "settings": {},
   "holidays": [],

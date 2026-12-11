@@ -289,3 +289,115 @@ def test_fixed_salary_department_pages_render(client, db, admin):
         r = client.get(url)
         assert r.status_code == 200, url
     assert "150 000" in client.get("/dashboard").text
+
+
+# ── fixed salary: founder tasks still move the bonus ─────────────────────────
+def test_fixed_salary_bonus_comes_only_from_founder_tasks():
+    from app.engine import TaskAdjustment
+    rules = build_rules("fixed_salary", "Разработка", 150000, "₽")
+    assert rules.bonus_cap is None
+    st = MonthState(month="2026-11", rules=rules, start_date="2026-11-01", closure=Closure(END, "HR", "ok"))
+    done = TaskAdjustment("Релиз", "strategic", plus=20000, status="done")
+    missed = TaskAdjustment("Отчёт", "custom", minus=5000, status="missed")
+    r = calculate_month(st, END, adjustments=[done])
+    assert r.bonus == 20000 and r.total == 170000 and not r.provisional
+    assert calculate_month(st, END, adjustments=[done, missed]).bonus == 15000
+    r0 = calculate_month(st, END, adjustments=[missed])
+    assert r0.bonus == 0 and r0.total == 150000                  # a miss never pushes pay below the salary
+    pending = TaskAdjustment("Фича", "custom", status="pending")
+    assert calculate_month(st, END, adjustments=[pending]).provisional
+
+
+def test_fixed_salary_department_shows_task_bonus(client, db, admin):
+    from app.models import StrategicTask
+    s = db[0]
+    cur = current_month()
+    _login(client, "a@x.io")
+    _create(client, name="Разработка", type="fixed_salary", salary="150000", kpi_holder="")
+    client.post("/d/razrabotka/months", data={"month": cur, "start_date": f"{cur}-01"})
+    dept_id = s.scalar(select(Department.id).where(Department.slug == "razrabotka"))
+    s.add(StrategicTask(department_id=dept_id, title="Релиз v2", deadline=f"{cur}-28", status="done",
+                        kpi_impact=True, bonus_amount=20000, penalty_amount=0))
+    s.commit()
+    page = client.get("/d/razrabotka").text
+    assert "Оклад и бонус" in page and "20 000" in page and "150 000" in page
+    # the rules editor accepts an empty cap for a department without scored blocks
+    editor = client.get("/d/razrabotka/rules").text
+    assert 'placeholder="без потолка"' in editor
+    client.cookies.clear()
+    s.add(User(email="d@x.io", password_hash=hash_password("pass-word-1"), role="employee", status="active",
+               department_id=dept_id, full_name="Разработчик"))
+    s.commit()
+    _login(client, "d@x.io")
+    assert "20 000" in client.get("/w/razrabotka").text
+
+
+# ── analytics: daily report, violation days -> share of bonus ────────────────
+def _analytics_month(bad_days=0, late_days=0):
+    from datetime import timedelta
+    from app.engine import Submission, generate_tasks
+    rules = load_template("analytics_daily")
+    st = MonthState(month="2026-11", rules=rules, start_date="2026-11-01", closure=Closure(END, "HR", "ok"))
+    tasks = generate_tasks("2026-11", rules, "2026-11-01")
+    for i, t in enumerate(tasks):
+        checks = {c.key: True for c in t.checks}
+        at = t.deadline
+        if i < bad_days:
+            checks["accurate"] = False                    # founder marked the day "Нет"
+        elif i < bad_days + late_days:
+            at = t.deadline + timedelta(minutes=1)        # published after 14:00
+        st.submissions[t.id] = Submission(t.id, at, checks, "", "Андрей")
+    return st, tasks
+
+
+def test_analytics_report_is_due_every_calendar_day_at_1400_msk():
+    st, tasks = _analytics_month()
+    assert len(tasks) == 30                               # all of November, weekends included
+    assert {t.time for t in tasks} == {"14:00"} and tasks[0].deadline.isoformat().startswith("2026-11-01T11:00")
+
+
+@pytest.mark.parametrize("bad,late,bonus", [(0, 0, 1500), (1, 0, 1125), (0, 1, 1125), (1, 1, 750), (2, 1, 375),
+                                            (3, 1, 0), (6, 0, 0)])
+def test_analytics_bonus_tiers_by_problem_days(bad, late, bonus):
+    st, _ = _analytics_month(bad, late)
+    r = calculate_month(st, END)
+    assert r.bonus == bonus and r.total == 1500 + bonus and not r.provisional
+
+
+def test_analytics_founder_ticks_checks_at_review_and_employee_only_submits(client, db, admin):
+    from app.models import MonthRecord, TaskReview, TaskSubmission
+    from app.services.months import safe_calc
+    s = db[0]
+    cur = current_month()
+    _login(client, "a@x.io")
+    _create(client, name="Аналитика", type="analytics_daily", salary="1500", salary_currency="$", kpi_holder="Андрей")
+    client.post("/d/analitika/months", data={"month": cur, "start_date": f"{cur}-01"})
+    dept_id = s.scalar(select(Department.id).where(Department.slug == "analitika"))
+    s.add(User(email="an@x.io", password_hash=hash_password("pass-word-1"), role="employee", status="active",
+               department_id=dept_id, full_name="Андрей"))
+    s.commit()
+    client.cookies.clear()
+    _login(client, "an@x.io")
+    ws = client.get("/w/analitika")
+    assert ws.status_code == 200 and "Ключевые пункты проверки фаундером" in ws.text   # criteria listed, no tick boxes
+    assert 'name="check_' not in ws.text
+    rec = s.scalar(select(MonthRecord).where(MonthRecord.department_id == dept_id))
+    from app.services.months import rules_of
+    from app.engine import generate_tasks
+    task = generate_tasks(rec.month, rules_of(rec), rec.start_date)[0]
+    r = client.post(f"/w/analitika/{cur}/submit", data={"task_id": task.id, "revision": str(rec.revision)},
+                    follow_redirects=False)
+    assert r.status_code == 303
+    s.expire_all()
+    assert s.scalar(select(TaskSubmission).where(TaskSubmission.task_id == task.id)) is not None
+    client.cookies.clear()
+    _login(client, "a@x.io")
+    s.expire_all()
+    rec = s.scalar(select(MonthRecord).where(MonthRecord.department_id == dept_id))
+    r = client.post(f"/d/analitika/{cur}/review", follow_redirects=False, data={
+        "task_id": task.id, "decision": "accept", "revision": str(rec.revision), "check_complete": "yes",
+        "check_accurate": "no", "comment": "Дубли по поставщику"})
+    assert r.status_code == 303
+    s.expire_all()
+    sub = s.scalar(select(TaskSubmission).where(TaskSubmission.task_id == task.id))
+    assert sub.checks_json == {"complete": True, "accurate": False}

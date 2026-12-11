@@ -12,18 +12,18 @@
     <span>{{ 'итог' if final else 'прогноз' }} от максимума</span>
   </div>
   {% endif %}
-  {% if k.has_kpi %}
+  {% if k.has_kpi or k.task_adjustments %}
   <div class="stat-main">
     <b>{{ (k.bonus if final else k.potential_bonus)|num }} {{ rules.currency }}</b>
-    <span>{% if k.variable_bonus %}бонус, {{ 'итог' if final else 'прогноз' }}{% else %}KPI из {{ k.max_bonus|num }} {{ rules.currency }}{% endif %}</span>
+    <span>{% if k.variable_bonus or not k.has_kpi %}бонус, {{ 'итог' if final else 'прогноз' }}{% else %}KPI из {{ k.max_bonus|num }} {{ rules.currency }}{% endif %}</span>
   </div>
   {% endif %}
-  {% if rules.mixed_currency or not k.has_kpi %}
-  <div class="{{ 'stat-main' if not k.has_kpi }}"><b>{{ rules.fixed|num }} {{ rules.fixed_cur }}</b><span>оклад{% if k.has_kpi %} (отдельно){% endif %}</span></div>
+  {% if rules.mixed_currency %}
+  <div><b>{{ rules.fixed|num }} {{ rules.fixed_cur }}</b><span>оклад (отдельно)</span></div>
   {% else %}
   <div><b>{{ (k.total if final else k.potential_total)|num }} {{ rules.currency }}</b><span>итого с фиксом {{ rules.fixed|num }}</span></div>
   {% endif %}
-  {% if k.has_kpi %}<div><b>{{ k.penalties_raw|num }} {{ rules.currency }}</b><span>штрафы{% if k.penalties_applied != k.penalties_raw %}, применено {{ k.penalties_applied|num }}{% endif %}</span></div>{% endif %}
+  {% if k.has_kpi or k.task_adjustments %}<div><b>{{ k.penalties_raw|num }} {{ rules.currency }}</b><span>штрафы{% if k.penalties_applied != k.penalties_raw %}, применено {{ k.penalties_applied|num }}{% endif %}</span></div>{% endif %}
   {% if k.needs_tasks %}<div><b>{{ k.completed_count }}/{{ k.total_tasks }}</b><span>сдано{% if k.overdue_count %}, <span class="bad">просрочено {{ k.overdue_count }}</span>{% endif %}</span></div>{% endif %}
 </div>
 <p>

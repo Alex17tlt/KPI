@@ -40,7 +40,7 @@ class AlsoCounts(Strict):
 
 
 class Schedule(Strict):
-    type: Literal["daily_working", "weekly", "monthly_day", "nth_working_day"]
+    type: Literal["daily", "daily_working", "weekly", "monthly_day", "nth_working_day"]
     weekday: int | None = Field(default=None, ge=0, le=6, description="0 = понедельник")
     day: int | None = Field(default=None, ge=1, le=31)
     day_setting: str | None = Field(default=None, description="Имя параметра в settings с днём месяца")

@@ -26,6 +26,7 @@
       ('tasks', 'tab-tasks', 'tasks', 'Задачи', total),
       ('strategic', 'strategic', 'strategic', 'Стратегические задачи', strategic_tasks|length),
       ('custom', 'custom', 'founder', 'Задачи от фаундера', custom_tasks|length),
+      ('forecast', 'forecast', 'forecast', 'Оклад и бонус', (ov.money.bonus|num) ~ ' ' ~ ov.currency),
       ('admin', 'closure', 'admin', 'Месяц', month),
     ] %}
   {% endif %}
@@ -76,11 +77,9 @@
   {% else %}
   <section class="tab-pane" data-pane="analytics">{% include "_sec_issues.html" %}{% include "_sec_metrics.html" %}</section>
   {% endif %}
-  {% if calc.has_kpi %}
   <section class="tab-pane{{ ' on' if default_pane == 'forecast' }}" data-pane="forecast">
-    <details class="card" id="forecast"><summary class="h2">{{ 'Бонус и показатели' if calc.variable_bonus else 'Прогноз и премия' }}</summary>{% include "_forecast.html" %}</details>
+    <details class="card" id="forecast"><summary class="h2">{{ 'Бонус и показатели' if calc.variable_bonus else ('Оклад и бонус' if not calc.has_kpi else 'Прогноз и премия') }}</summary>{% include "_forecast.html" %}</details>
   </section>
-  {% endif %}
   <section class="tab-pane" data-pane="admin">{% include "_sec_closure.html" %}{% include "_sec_audit.html" %}{% include "_sec_month.html" %}</section>
   </div>
 </div>
