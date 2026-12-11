@@ -184,5 +184,5 @@ def clear_tasks(request: Request, admin: User = Depends(require_admin), db: Sess
         path.unlink(missing_ok=True)
     flash(request,
           f"Задачи очищены. Сданных: {counts['submissions']}, назначенных: {counts['custom']}, "
-          f"стратегических: {counts['strategic']}.")
+          f"стратегических: {counts['strategic']}, своих: {counts['work']}.")
     return RedirectResponse("/admin/users", status_code=303)

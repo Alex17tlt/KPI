@@ -332,6 +332,62 @@ def test_fixed_salary_department_shows_task_bonus(client, db, admin):
     assert "20 000" in client.get("/w/razrabotka").text
 
 
+def test_fixed_salary_employee_describes_current_work_without_changing_pay(client, db, admin):
+    from app.models import MonthRecord, Notification, WorkItem
+    from app.services.months import safe_calc
+    s = db[0]
+    cur = current_month()
+    _login(client, "a@x.io")
+    _create(client, name="Разработка", type="fixed_salary", salary="150000", kpi_holder="")
+    client.post("/d/razrabotka/months", data={"month": cur, "start_date": f"{cur}-01"})
+    dept_id = s.scalar(select(Department.id).where(Department.slug == "razrabotka"))
+    s.add(User(email="d@x.io", password_hash=hash_password("pass-word-1"), role="employee", status="active",
+               department_id=dept_id, full_name="Разработчик"))
+    s.commit()
+
+    client.cookies.clear()
+    _login(client, "d@x.io")
+    page = client.get("/w/razrabotka")
+    assert page.status_code == 200 and "Моя работа" in page.text
+    assert 'action="/w/razrabotka/work"' in page.text
+    missing = client.post("/w/razrabotka/work", data={"title": "Релиз"}, follow_redirects=True)
+    assert "Описание" in missing.text
+    s.expire_all()
+    assert s.scalar(select(WorkItem)) is None
+
+    saved = client.post("/w/razrabotka/work", data={
+        "title": "Релиз API", "detail": "Собираю эндпоинт выгрузки для отчёта.",
+    }, follow_redirects=True)
+    assert "Релиз API" in saved.text and "Собираю эндпоинт выгрузки для отчёта." in saved.text
+    s.expire_all()
+    item = s.scalar(select(WorkItem).where(WorkItem.department_id == dept_id))
+    assert item.status == "in_progress" and item.author_name == "Разработчик"
+    done = client.post(f"/w/razrabotka/work/{item.id}/status", data={"status": "done"}, follow_redirects=False)
+    assert done.status_code == 303
+    s.expire_all()
+    rec = s.scalar(select(MonthRecord).where(MonthRecord.department_id == dept_id, MonthRecord.month == cur))
+    calc, error = safe_calc(s, rec)
+    assert error is None and calc.bonus == 0 and calc.total == 150000
+    assert s.scalar(select(WorkItem).where(WorkItem.id == item.id)).status == "done"
+
+    client.cookies.clear()
+    _login(client, "f@x.io")
+    founder = client.get("/d/razrabotka")
+    assert "Релиз API" in founder.text and "Собираю эндпоинт выгрузки для отчёта." in founder.text
+    assert "Сделано" in founder.text and 'action="/w/razrabotka/work"' not in founder.text
+    assert client.post("/w/razrabotka/work", data={"title": "Чужая", "detail": "Не от фаундера"},
+                       follow_redirects=False).status_code == 403
+    assert s.scalar(select(Notification).where(Notification.kind == "work", Notification.title.contains("Релиз API")))
+
+    client.cookies.clear()
+    _login(client, "e@x.io")
+    blocked = client.post("/w/finance/work", data={"title": "Чужая", "detail": "У финансов есть расписание"},
+                          follow_redirects=True)
+    assert "без расписания" in blocked.text
+    s.expire_all()
+    assert s.scalar(select(WorkItem).where(WorkItem.title == "Чужая")) is None
+
+
 # ── analytics: daily report, violation days -> share of bonus ────────────────
 def _analytics_month(bad_days=0, late_days=0):
     from datetime import timedelta

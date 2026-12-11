@@ -162,3 +162,9 @@ def _dispatch(db, action, actor, department_id, month, reason, d):
         other = _founders(db) if actor and not actor.is_founder else _employees(db, department_id)
         push(db, other, "strategic", f"Комментарий к «{d.get('title', '')}»",
              "Новый комментарий по стратегической задаче.", work + "#strategic", department_id, ex)
+    elif action == "work_item_add":
+        fnd("work", f"{dept.name}: сотрудник описал задачу — {d.get('title', '')}",
+            d.get("detail", ""), over + "#work")
+    elif action == "work_item_status" and d.get("after") == "done":
+        fnd("work", f"{dept.name}: задача сотрудника сделана — {d.get('title', '')}",
+            d.get("detail", ""), over + "#work")

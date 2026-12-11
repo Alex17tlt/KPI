@@ -14,8 +14,9 @@ from app.services.actions import (add_issue, build_preview, close_month, confirm
                                   open_month, reopen_month, review_task, save_rule_edits, set_metrics,
                                   set_repeat, void_issue)
 from app.services.assignments import (add_strategic_comment, create_custom_task, create_strategic_task,
-                                      delete_custom_task, delete_strategic_task, review_custom_task,
-                                      set_strategic_status, update_custom_task, update_strategic_task)
+                                      delete_custom_task, delete_strategic_task, list_work_items, logs_own_work,
+                                      review_custom_task, set_strategic_status, update_custom_task,
+                                      update_strategic_task)
 from app.services.daily import today_view
 from app.services.departments import department_rules
 from app.services.months import current_month, find_month, month_list, review_state, rules_of, safe_calc
@@ -37,7 +38,10 @@ def department_month(request: Request, slug: str, month: str | None = None, stat
     month = month_param(month, cur)
     rec = ensure_current_month(db, dept, month) if user.is_founder else find_month(db, dept.id, month)
     months = month_list(db, dept.id)
-    ctx = {"dept": dept, "month": month, "rec": rec, "months": months, "block": block}
+    own_work = logs_own_work(dept)
+    ctx = {"dept": dept, "month": month, "rec": rec, "months": months, "block": block,
+           "own_work": own_work, "work_items": list_work_items(db, dept) if own_work else [],
+           "can_edit_work": False}
     now = utcnow()
     today = local_date(now, department_rules(dept).timezone)
     ctx["default_start"] = today.isoformat() if (month == cur and not months) else f"{month}-01"
@@ -60,7 +64,8 @@ def department_month(request: Request, slug: str, month: str | None = None, stat
                                              awaiting_ids, block, status, months)
         ctx["overview"] = overview(rules, calc, rec.month, rec.start_date, today)
         ctx["metric_cards"] = metric_cards(rules, calc)
-        ctx["default_pane"] = "forecast" if calc.variable_bonus else "tasks"
+        ctx["default_pane"] = ("work" if own_work and not calc.variable_bonus
+                               else "forecast" if calc.variable_bonus else "tasks")
         earlier = db.scalars(select(MonthRecord).where(MonthRecord.department_id == dept.id, MonthRecord.month < cur))
         ctx["attention"] = attention(calc, rules, [r.month for r in earlier if not r.closure_json])
     ctx["today_max"] = min(today, last_date(month)).isoformat()

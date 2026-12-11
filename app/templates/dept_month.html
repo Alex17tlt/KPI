@@ -25,6 +25,7 @@
   <p class="muted">Месяц получит копию текущего шаблона правил отдела. Последующие изменения шаблона на него не повлияют.</p>
   {% else %}<p class="muted">Фаундер ещё не открыл этот месяц.</p>{% endif %}
 </section>
+{% if own_work %}{% include "_sec_work.html" %}{% endif %}
 {% else %}
 
 {% if closed %}<div class="flash warn">Месяц закрыт {{ rec.closure_json.at|msk }} ({{ rec.closure_json.by }}): {{ rec.closure_json.note }}</div>{% endif %}
@@ -34,6 +35,7 @@
 {% include "_founder_layout.html" %}
 {% else %}
 <div class="vx">
+{% if own_work %}{% include "_sec_work.html" %}{% endif %}
 {% include "_sec_strategic.html" %}
 {% include "_sec_custom.html" %}
 {% include "_sec_tasks.html" %}

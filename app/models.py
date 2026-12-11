@@ -201,6 +201,20 @@ class StrategicComment(Base):
     task: Mapped[StrategicTask] = relationship(back_populates="comments")
 
 
+class WorkItem(Base):
+    """Work the employee of a department without a schedule records for the founders."""
+    __tablename__ = "work_items"
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=new_id)
+    department_id: Mapped[int] = mapped_column(ForeignKey("departments.id", ondelete="CASCADE"), index=True)
+    title: Mapped[str] = mapped_column(String(300))
+    detail: Mapped[str] = mapped_column(Text)
+    status: Mapped[str] = mapped_column(String(20), default="in_progress")  # in_progress | done
+    author_name: Mapped[str] = mapped_column(String(200), default="")
+    created_by_id: Mapped[int | None] = mapped_column(ForeignKey("users.id", ondelete="SET NULL"), nullable=True)
+    created_at: Mapped[str] = mapped_column(String(30), default=now_iso)
+    updated_at: Mapped[str] = mapped_column(String(30), default=now_iso, onupdate=now_iso)
+
+
 class IssueRecord(Base):
     __tablename__ = "issues"
     id: Mapped[str] = mapped_column(String(36), primary_key=True, default=new_id)

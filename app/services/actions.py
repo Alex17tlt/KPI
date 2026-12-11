@@ -13,7 +13,7 @@ from app.engine import calculate_month, generate_tasks, local_date, month_of, pa
 from app.engine.calendar import check_month
 from app.engine.schema import Rules
 from app.models import CustomTask, Department, IssueRecord, MonthRecord, Notification, StrategicComment, \
-    StrategicTask, TaskReview, TaskSubmission, User, new_id, now_iso
+    StrategicTask, TaskReview, TaskSubmission, User, WorkItem, new_id, now_iso
 from app.services.attachments import AttachmentHistory, local_attachment_path
 from app.services.departments import department_rules, save_department_rules
 from app.services.months import (calculate_record, current_month, find_month, issue_history, latest_month,
@@ -403,7 +403,7 @@ def build_preview(db: Session, dept: Department, rec: MonthRecord | None, edits:
             "block_month": rows[0]["month"] if rows else None}
 
 
-_TASK_NOTIFICATION_KINDS = ("submit", "review", "task", "strategic")
+_TASK_NOTIFICATION_KINDS = ("submit", "review", "task", "strategic", "work")
 
 
 def _deleted(result) -> int:
@@ -421,7 +421,8 @@ def clear_task_data(db: Session) -> tuple[dict, list]:
     db.execute(delete(StrategicComment))
     strategic = _deleted(db.execute(delete(StrategicTask)))
     custom = _deleted(db.execute(delete(CustomTask)))
+    work = _deleted(db.execute(delete(WorkItem)))
     db.execute(delete(TaskReview))
     submissions = _deleted(db.execute(delete(TaskSubmission)))
     db.execute(delete(Notification).where(Notification.kind.in_(_TASK_NOTIFICATION_KINDS)))
-    return {"submissions": submissions, "custom": custom, "strategic": strategic}, paths
+    return {"submissions": submissions, "custom": custom, "strategic": strategic, "work": work}, paths

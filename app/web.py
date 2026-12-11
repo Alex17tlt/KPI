@@ -34,6 +34,8 @@ ACTION_LABELS = {
     "strategic_add": "Стратегическая задача создана", "strategic_edit": "Стратегическая задача изменена",
     "strategic_delete": "Стратегическая задача удалена", "strategic_status": "Статус стратегической задачи",
     "strategic_comment": "Комментарий к стратегической задаче",
+    "work_item_add": "Сотрудник описал текущую работу", "work_item_edit": "Описание работы изменено",
+    "work_item_status": "Статус своей задачи", "work_item_delete": "Своя задача удалена",
 }
 
 

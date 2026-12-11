@@ -30,6 +30,9 @@
       ('admin', 'closure', 'admin', 'Месяц', month),
     ] %}
   {% endif %}
+  {% if own_work %}
+    {% set sections = [('work', 'work', 'tasks', 'Работа сотрудника', work_items|length)] + sections %}
+  {% endif %}
   <nav class="founder-sidebar" aria-label="Разделы отдела">
     <p class="sidebar-heading">Разделы</p>
     <ul>
@@ -68,6 +71,9 @@
     </section>
   </section>
 
+  {% if own_work %}
+  <section class="tab-pane{{ ' on' if default_pane == 'work' else '' }}" data-pane="work">{% include "_sec_work.html" %}</section>
+  {% endif %}
   <section class="tab-pane" data-pane="strategic">{% include "_sec_strategic.html" %}</section>
   <section class="tab-pane" data-pane="custom">{% include "_sec_custom.html" %}</section>
   {% if calc.needs_tasks %}<section class="tab-pane" data-pane="all">{% include "_sec_tasks.html" %}</section>{% endif %}

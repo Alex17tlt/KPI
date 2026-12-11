@@ -3,12 +3,14 @@ from __future__ import annotations
 
 import re
 
+from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from app.audit import log_action
 from app.engine.calendar import parse_date
-from app.models import CustomTask, Department, StrategicComment, StrategicTask, User, new_id, now_iso
+from app.models import CustomTask, Department, StrategicComment, StrategicTask, User, WorkItem, new_id, now_iso
 from app.services.actions import ActionError
+from app.services.departments import department_rules
 
 TIME_RE = re.compile(r"^([01]?\d|2[0-3]):[0-5]\d$")
 
@@ -210,6 +212,76 @@ def set_strategic_status(db: Session, dept: Department, user: User, task_id: str
     task.updated_at = now_iso()
     log_action(db, "strategic_status", user, department_id=dept.id, details={
         "task_id": task.id, "title": task.title, "before": before, "after": status})
+    db.commit()
+
+
+# ── employee work log (departments without a schedule) ───────────────────────
+def logs_own_work(dept: Department) -> bool:
+    return not department_rules(dept).tasks
+
+
+def list_work_items(db: Session, dept: Department) -> list[WorkItem]:
+    rows = list(db.scalars(select(WorkItem).where(WorkItem.department_id == dept.id)))
+    rows.sort(key=lambda item: item.created_at, reverse=True)
+    rows.sort(key=lambda item: item.status != "in_progress")
+    return rows
+
+
+def _work_item(db: Session, dept: Department, item_id: str) -> WorkItem:
+    _ensure_own_work(dept)
+    item = db.get(WorkItem, item_id)
+    if item is None or item.department_id != dept.id:
+        raise ActionError("Задача не найдена.")
+    return item
+
+
+def _ensure_own_work(dept: Department) -> None:
+    if not logs_own_work(dept):
+        raise ActionError("Свои задачи доступны только отделу без расписания.")
+
+
+def create_work_item(db: Session, dept: Department, user: User, form: dict) -> None:
+    _ensure_own_work(dept)
+    item = WorkItem(
+        id=new_id(), department_id=dept.id,
+        title=_text(form.get("title"), "Название", 300),
+        detail=_text(form.get("detail"), "Описание", 4000),
+        status="in_progress", author_name=user.display_name, created_by_id=user.id,
+        created_at=now_iso(), updated_at=now_iso())
+    db.add(item)
+    log_action(db, "work_item_add", user, department_id=dept.id, details={
+        "task_id": item.id, "title": item.title, "detail": item.detail})
+    db.commit()
+
+
+def update_work_item(db: Session, dept: Department, user: User, item_id: str, form: dict) -> None:
+    item = _work_item(db, dept, item_id)
+    before = {"title": item.title, "detail": item.detail}
+    item.title = _text(form.get("title"), "Название", 300)
+    item.detail = _text(form.get("detail"), "Описание", 4000)
+    item.updated_at = now_iso()
+    log_action(db, "work_item_edit", user, department_id=dept.id, details={
+        "task_id": item.id, "title": item.title, "detail": item.detail, "before": before})
+    db.commit()
+
+
+def set_work_status(db: Session, dept: Department, user: User, item_id: str, status: str) -> None:
+    item = _work_item(db, dept, item_id)
+    if status not in ("in_progress", "done"):
+        raise ActionError("Неизвестный статус.")
+    before = item.status
+    item.status = status
+    item.updated_at = now_iso()
+    log_action(db, "work_item_status", user, department_id=dept.id, details={
+        "task_id": item.id, "title": item.title, "detail": item.detail, "before": before, "after": status})
+    db.commit()
+
+
+def delete_work_item(db: Session, dept: Department, user: User, item_id: str) -> None:
+    item = _work_item(db, dept, item_id)
+    log_action(db, "work_item_delete", user, department_id=dept.id, details={
+        "task_id": item.id, "title": item.title})
+    db.delete(item)
     db.commit()
 
 
