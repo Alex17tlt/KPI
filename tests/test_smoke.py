@@ -430,7 +430,7 @@ def test_finance_attachment_and_founder_radio_checks(client, db):
 
     _login(client, "e@x.io")
     w_html = client.get("/w/finance").text
-    # Employee view shows attachment fields for finance and criteria header without self-scoring radios
+    # Employee view shows attachment fields and criteria header without self-scoring radios
     assert "Вложение к задаче" in w_html
     assert "Ссылка на Google Таблицу" in w_html
     assert "Ключевые пункты проверки фаундером" in w_html
@@ -563,17 +563,19 @@ def test_same_day_suggestion_can_be_used_but_declined_source_cannot(client, atta
 
 
 def test_attachment_upload_can_replace_a_default_and_is_reused_by_reference(client, attachment_calendar, monkeypatch, tmp_path):
-    monkeypatch.setattr("app.services.attachments.UPLOAD_DIR", tmp_path)
+    monkeypatch.setattr("app.services.attachments.UPLOAD_ROOT", tmp_path)
     s, dept = attachment_calendar
     _login(client, "e@x.io")
     first = _attachment_post(client, s, dept, "daily:2026-07-31:morning", attachment_url="https://example.test/old")
     monday = _attachment_post(client, s, dept, "daily:2026-08-03:morning", attachment_source_id=first.id,
                               files={"attachment_file": ("Cash & payments.csv", b"amount,day\n10,1", "text/csv")})
     assert monday.attachment_name == "Cash & payments.csv"
-    assert list(tmp_path.iterdir())[0].read_bytes() == b"amount,day\n10,1"
+    folder = tmp_path / dept.slug
+    assert list(folder.iterdir())[0].read_bytes() == b"amount,day\n10,1"
+    assert monday.attachment_url.startswith(f"/uploads/{dept.slug}/")
     tuesday = _attachment_post(client, s, dept, "daily:2026-08-04:morning", attachment_source_id=monday.id)
     assert (tuesday.attachment_url, tuesday.attachment_name) == (monday.attachment_url, monday.attachment_name)
-    assert len(list(tmp_path.iterdir())) == 1
+    assert len(list(folder.iterdir())) == 1
     weds = _attachment_post(client, s, dept, "daily:2026-08-05:morning", attachment_source_id=tuesday.id,
                             attachment_url="https://example.test/new")
     assert weds.attachment_url == "https://example.test/new"

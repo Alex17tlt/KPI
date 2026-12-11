@@ -12,17 +12,21 @@ from app.engine import Task, generate_tasks, shift_month
 from app.models import MonthRecord, TaskSubmission
 from app.services.months import rules_of
 
-ATTACHMENT_DEPARTMENT = "finance"
-UPLOAD_DIR = Path("data/uploads") / ATTACHMENT_DEPARTMENT
-UPLOAD_PREFIX = f"/uploads/{ATTACHMENT_DEPARTMENT}/"
+UPLOAD_ROOT = Path("data/uploads")
+# Files saved while attachments existed only for finance stay at this location.
+UPLOAD_DIR = UPLOAD_ROOT / "finance"
+UPLOAD_PREFIX = "/uploads/finance/"
+_SLUG = re.compile(r"^[a-z0-9][a-z0-9-]{0,59}$")
 
 
-def attachment_upload(filename: str) -> tuple[Path, str, str]:
+def attachment_upload(department_slug: str, filename: str) -> tuple[Path, str, str]:
+    if _SLUG.fullmatch(department_slug) is None:
+        raise ValueError("Некорректный отдел для вложения.")
     # Browser filenames can come from Windows even when the server runs on Linux.
     name = PurePosixPath(filename.replace("\\", "/")).name
     name = re.sub(r'[\x00-\x1f\x7f<>:"|?*]', "_", name).strip(". ") or "attachment"
     saved_name = f"{uuid.uuid4().hex[:10]}_{name}"
-    return UPLOAD_DIR / saved_name, UPLOAD_PREFIX + quote(saved_name), name
+    return UPLOAD_ROOT / department_slug / saved_name, f"/uploads/{department_slug}/{quote(saved_name)}", name
 
 
 def is_document_url(value: str) -> bool:
@@ -40,14 +44,19 @@ _LOCAL_NAME = re.compile(r"[a-f0-9]{10}_[^/\\\x00-\x1f]+")
 
 def local_attachment_path(url: str) -> Path | None:
     """Path of a file this app stored, or None for links and anything outside the upload folder."""
-    if not url.startswith(UPLOAD_PREFIX):
+    prefix = "/uploads/"
+    if not url.startswith(prefix):
         return None
-    name = unquote(url[len(UPLOAD_PREFIX):])
-    if _LOCAL_NAME.fullmatch(name) is None:
+    parts = unquote(url[len(prefix):]).split("/")
+    if len(parts) != 2:
         return None
-    path = (UPLOAD_DIR / name).resolve()
+    slug, name = parts
+    if _SLUG.fullmatch(slug) is None or _LOCAL_NAME.fullmatch(name) is None:
+        return None
+    root = (UPLOAD_ROOT / slug).resolve()
+    path = (root / name).resolve()
     try:
-        path.relative_to(UPLOAD_DIR.resolve())
+        path.relative_to(root)
     except ValueError:
         return None
     return path

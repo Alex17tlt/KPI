@@ -381,15 +381,20 @@ def test_analytics_founder_ticks_checks_at_review_and_employee_only_submits(clie
     ws = client.get("/w/analitika")
     assert ws.status_code == 200 and "Ключевые пункты проверки фаундером" in ws.text   # criteria listed, no tick boxes
     assert 'name="check_' not in ws.text
+    assert "Вложение к задаче" in ws.text and "Ссылка на Google Таблицу" in ws.text
     rec = s.scalar(select(MonthRecord).where(MonthRecord.department_id == dept_id))
     from app.services.months import rules_of
     from app.engine import generate_tasks
     task = generate_tasks(rec.month, rules_of(rec), rec.start_date)[0]
-    r = client.post(f"/w/analitika/{cur}/submit", data={"task_id": task.id, "revision": str(rec.revision)},
-                    follow_redirects=False)
+    sheet = "https://docs.google.com/spreadsheets/d/analytics-daily/edit"
+    r = client.post(f"/w/analitika/{cur}/submit", data={
+        "task_id": task.id, "revision": str(rec.revision), "attachment_url": sheet,
+    }, follow_redirects=False)
     assert r.status_code == 303
     s.expire_all()
-    assert s.scalar(select(TaskSubmission).where(TaskSubmission.task_id == task.id)) is not None
+    submitted = s.scalar(select(TaskSubmission).where(TaskSubmission.task_id == task.id))
+    assert submitted is not None and submitted.attachment_url == sheet
+    assert submitted.attachment_name == "Google Таблица"
     client.cookies.clear()
     _login(client, "a@x.io")
     s.expire_all()

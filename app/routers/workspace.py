@@ -13,7 +13,7 @@ from app.permissions import can_submit_work, can_view_workspace, ensure, get_dep
 from app.security import current_user
 from app.services.actions import add_analysis, ensure_current_month, submit_task
 from app.services.assignments import add_strategic_comment, set_strategic_status, submit_custom_task
-from app.services.attachments import ATTACHMENT_DEPARTMENT, AttachmentHistory, attachment_upload, is_document_url
+from app.services.attachments import AttachmentHistory, attachment_upload, is_document_url
 from app.services.daily import open_custom_tasks
 from app.services.departments import list_departments
 from app.services.months import current_month, find_month, month_list, review_state, rules_of, safe_calc
@@ -71,6 +71,7 @@ def workspace(
         "strategic_tasks": list(db.scalars(select(StrategicTask).where(StrategicTask.department_id == dept.id)
                                            .order_by(StrategicTask.status.desc(), StrategicTask.created_at))),
         "rv": None,
+        "attachment_choices": {},
     }
     if rec is None:
         return render(request, "workspace.html", **ctx)
@@ -115,7 +116,7 @@ def workspace(
             if r.task.id not in await_ids and r.submission is None and r.status == "pending"
             and today < r.task.date <= horizon
         ]
-        if can_submit and not closed and dept.slug == ATTACHMENT_DEPARTMENT:
+        if can_submit and not closed:
             cards = ctx["now_tasks"] + ctx["upcoming"]
             if cards:
                 history = AttachmentHistory(db, rec, user.id, [r.task for r in calc.task_results])
@@ -168,13 +169,13 @@ async def submit(
         source = str(form.get("attachment_source_id") or "")
         name = path = source_id = None
         if contents:
-            path, url, name = attachment_upload(upload.filename)
+            path, url, name = attachment_upload(dept.slug, upload.filename)
         elif url:
             if not is_document_url(url):
                 raise ValueError("Введите действительную ссылку на документ (http:// или https://).")
             name = "Google Таблица" if urlsplit(url).hostname == "docs.google.com" else "Ссылка на документ"
         elif source:
-            if dept.slug != ATTACHMENT_DEPARTMENT or not source.isascii() or not source.isdecimal() or len(source) > 19:
+            if not source.isascii() or not source.isdecimal() or len(source) > 19:
                 raise ValueError("Выберите доступное вложение.")
             source_id = int(source)
 
