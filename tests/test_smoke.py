@@ -92,6 +92,7 @@ def test_founder_flow(client, db):
     assert 'href="#tasks" data-tab="all"' in r.text
     assert 'href="#tab-tasks" data-tab="tasks" class="on" aria-current="location"' in r.text
     assert '<span class="sidebar-label">Стратегические задачи</span>' in r.text
+    assert '<span class="sidebar-label">Обзор</span>' in r.text
     assert '<span class="sidebar-label">Задачи от фаундера</span>' in r.text
 
     # founder cannot reach the workspace anymore

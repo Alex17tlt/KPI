@@ -3,7 +3,7 @@
 {% set total = today['items']|length %}
 <div class="vx founder-view">
   {% set sections = [
-    ('tasks', 'tab-tasks', 'tasks', 'Задачи', total),
+    ('tasks', 'tab-tasks', 'tasks', 'Обзор', total),
     ('strategic', 'strategic', 'strategic', 'Стратегические задачи', strategic_tasks|length),
     ('custom', 'custom', 'founder', 'Задачи от фаундера', custom_tasks|length),
     ('all', 'tasks', 'all', 'Все задачи', ov.done ~ '/' ~ ov.total),
@@ -15,7 +15,7 @@
     {% set sections = [
       ('forecast', 'forecast', 'forecast', 'Бонус и показатели', (ov.money.bonus|num) ~ ' ' ~ ov.currency),
       ('metrics', 'metrics', 'analytics', 'Ввод показателей', rules.metrics|length),
-      ('tasks', 'tab-tasks', 'tasks', 'Задачи', total),
+      ('tasks', 'tab-tasks', 'tasks', 'Обзор', total),
       ('strategic', 'strategic', 'strategic', 'Стратегические задачи', strategic_tasks|length),
       ('custom', 'custom', 'founder', 'Задачи от фаундера', custom_tasks|length),
       ('analytics', 'issues', 'analytics', 'Замечания', issues|length),
@@ -23,7 +23,7 @@
     ] %}
   {% elif not calc.has_kpi %}
     {% set sections = [
-      ('tasks', 'tab-tasks', 'tasks', 'Задачи', total),
+      ('tasks', 'tab-tasks', 'tasks', 'Обзор', total),
       ('strategic', 'strategic', 'strategic', 'Стратегические задачи', strategic_tasks|length),
       ('custom', 'custom', 'founder', 'Задачи от фаундера', custom_tasks|length),
       ('forecast', 'forecast', 'forecast', 'Оклад и бонус', (ov.money.bonus|num) ~ ' ' ~ ov.currency),
