@@ -75,6 +75,34 @@ async def form_dict(request: Request) -> dict[str, str]:
     return {k: v for k, v in form.items() if isinstance(v, str)}
 
 
+async def read_task_form(request: Request) -> tuple[dict[str, str], str | None, bytes]:
+    """Text fields plus an optional uploaded file from the task form."""
+    form = await request.form()
+    fields = {k: v for k, v in form.items() if isinstance(v, str)}
+    upload = form.get("attachment_file")
+    filename = getattr(upload, "filename", None)
+    contents = await upload.read() if filename else b""
+    return fields, filename or None, contents
+
+
+def run_with_attachment(request: Request, db: Session, dept_slug: str, filename: str | None,
+                        contents: bytes, url: str, create, ok_msg: str) -> bool:
+    """Save a file or a link, then create the task. A failed create removes the new file."""
+    from app.services.attachments import prepare_attachment, write_attachment
+
+    def run():
+        prepared = prepare_attachment(dept_slug, filename, contents, url)
+        try:
+            write_attachment(prepared)
+            create(prepared.url, prepared.name)
+        except Exception:
+            if prepared.path is not None:
+                prepared.path.unlink(missing_ok=True)
+            raise
+
+    return run_action(request, db, run, ok_msg)
+
+
 def form_int(form: dict[str, str], key: str = "revision") -> int | None:
     try:
         return int(form.get(key, ""))

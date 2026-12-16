@@ -4,7 +4,7 @@ from pydantic import ValidationError
 from sqlalchemy import select
 
 from app.engine import Closure, MetricValue, MonthState, Rules, calculate_month, parse_ts
-from app.models import AuditLog, CustomTask, Department, RuleVersion, User
+from app.models import AuditLog, CustomTask, Department, RuleVersion, User, WorkItem
 from app.rules import build_rules, load_template
 from app.security import hash_password
 from app.services.months import current_month
@@ -450,6 +450,53 @@ def test_accounting_founder_assignment_is_listed_as_new(client, db, admin):
     }, follow_redirects=False)
     assert edited.status_code == 303
     assert edited.headers["location"].endswith("#work")
+
+
+def test_assignment_form_accepts_a_link_or_a_file(client, db, admin, monkeypatch, tmp_path):
+    monkeypatch.setattr("app.services.attachments.UPLOAD_ROOT", tmp_path)
+    s = db[0]
+    cur = current_month()
+    _login(client, "a@x.io")
+    _create(client)
+    client.post("/d/akkaunting/months", data={"month": cur, "start_date": f"{cur}-01"})
+    client.cookies.clear()
+    _login(client, "f@x.io")
+
+    page = client.get("/d/akkaunting").text
+    assert 'enctype="multipart/form-data"' in page
+    assert 'name="attachment_url"' in page and 'name="attachment_file"' in page
+
+    link = "https://docs.google.com/spreadsheets/d/example/edit"
+    created = client.post("/d/akkaunting/work", data={
+        "title": "Ссылка", "detail": "Таблица", "deadline": "2030-01-05", "attachment_url": link,
+    }, follow_redirects=False)
+    assert created.status_code == 303
+    s.expire_all()
+    item = s.scalar(select(WorkItem).where(WorkItem.title == "Ссылка"))
+    assert item.attachment_url == link and item.attachment_name == "Google Таблица"
+    todo = client.get("/d/akkaunting").text.split('data-col="todo"', 1)[1].split('data-col="in_progress"', 1)[0]
+    assert link in todo and "Google Таблица" in todo
+
+    uploaded = client.post("/d/akkaunting/work", data={
+        "title": "Файл", "detail": "Бриф", "deadline": "2030-01-06", "due_time": "18:00",
+        "kpi_impact": "on", "bonus_amount": "10", "penalty_amount": "0",
+        "attachment_url": "https://example.test/ignored",
+    }, files={"attachment_file": ("brief.pdf", b"%PDF-1.4", "application/pdf")}, follow_redirects=False)
+    assert uploaded.status_code == 303
+    s.expire_all()
+    custom = s.scalar(select(CustomTask).where(CustomTask.title == "Файл"))
+    assert custom.attachment_name == "brief.pdf"
+    assert custom.attachment_url.startswith("/uploads/akkaunting/")
+    assert (tmp_path / "akkaunting").is_dir()
+    assert b"%PDF-1.4" in next((tmp_path / "akkaunting").iterdir()).read_bytes()
+    assert "brief.pdf" in client.get("/d/akkaunting").text
+
+    refused = client.post("/d/akkaunting/work", data={
+        "title": "Плохая ссылка", "detail": "нет", "attachment_url": "javascript:alert(1)",
+    }, follow_redirects=True)
+    assert "действительную ссылку" in refused.text
+    s.expire_all()
+    assert s.scalar(select(WorkItem).where(WorkItem.title == "Плохая ссылка")) is None
 
 
 def test_founder_assigns_work_with_deadline_and_dashboard_shows_in_progress(client, db, admin):

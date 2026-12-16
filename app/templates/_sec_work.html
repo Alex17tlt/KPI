@@ -11,13 +11,23 @@
   {% if can_manage_work %}
   <details class="sub-fold task-create work-task-create" open>
     <summary><span class="task-create-plus" aria-hidden="true">+</span> {{ 'Поставить задачу' if user.is_founder and not can_edit_work else 'Добавить задачу' }}</summary>
-    <form method="post" action="{{ work_base }}/work" class="grid-form">
+    <form method="post" action="{{ work_base }}/work" class="grid-form" enctype="multipart/form-data">
       <label>Название<input name="title" maxlength="300" required></label>
       <label>Дедлайн (необязательно)<input type="date" name="deadline"></label>
       {% if user.is_founder %}
       <label>Время<input type="time" name="due_time" value="18:00"></label>
       {% endif %}
       <label class="wide">Описание<textarea name="detail" rows="2" maxlength="4000" required></textarea></label>
+      <div class="wide attachment-box">
+        <label class="field-item">
+          <span class="small muted">Ссылка на документ</span>
+          <input type="url" name="attachment_url" placeholder="https://docs.google.com/spreadsheets/d/...">
+        </label>
+        <label class="field-item">
+          <span class="small muted">Или файл с компьютера</span>
+          <input type="file" name="attachment_file">
+        </label>
+      </div>
       {% if user.is_founder %}
       <label class="checkbox"><input type="checkbox" name="kpi_impact" data-kpi-toggle> Влияет на KPI</label>
       <label data-kpi-fields hidden>+ если выполнена<input name="bonus_amount" inputmode="decimal" value="0"></label>
@@ -49,6 +59,7 @@
           <span class="vmeta">От фаундера</span>
         </div>
         {% if t.detail %}<div class="pre">{{ t.detail }}</div>{% endif %}
+        {% include "_attachment_pill.html" %}
         {% if t.status == 'declined' and t.review_comment %}
         <div class="vnote">Фаундер: «{{ t.review_comment }}» — сдайте задачу снова.</div>
         {% endif %}
@@ -94,6 +105,7 @@
           <span class="vmeta">От фаундера</span>
         </div>
         {% if t.detail %}<div class="pre">{{ t.detail }}</div>{% endif %}
+        {% include "_attachment_pill.html" %}
         {% if t.submitted_at %}
         <div class="vsub">Сдано {{ t.submitted_at|msk }} ({{ t.submitted_by }}){% if t.employee_comment %}<br>«{{ t.employee_comment }}»{% endif %}</div>
         {% endif %}
@@ -116,6 +128,7 @@
           <span class="vmeta">От фаундера</span>
         </div>
         {% if t.detail %}<div class="pre">{{ t.detail }}</div>{% endif %}
+        {% include "_attachment_pill.html" %}
         {% if t.reviewed_at %}
         <div class="vsub">Принял {{ t.reviewed_by }} · {{ t.reviewed_at|msk }}{% if t.review_comment %}<br>«{{ t.review_comment }}»{% endif %}</div>
         {% endif %}
@@ -133,6 +146,7 @@
           <span class="vmeta">{{ t.author_name }} · {{ t.updated_at|msk }}</span>
         </div>
         <div class="pre">{{ t.detail }}</div>
+        {% include "_attachment_pill.html" %}
         {% if can_manage_work %}
         <div class="vrow-actions">
           {% if t.status == 'todo' %}

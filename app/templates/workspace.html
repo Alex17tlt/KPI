@@ -157,6 +157,7 @@
           {% if t.kpi_impact %}<span class="vmeta">KPI: +{{ t.bonus_amount|num }}{% if t.penalty_amount %} / −{{ t.penalty_amount|num }}{% endif %}</span>{% endif %}
         </div>
         {% if t.detail %}<p class="vdetail">{{ t.detail }}</p>{% endif %}
+        {% include "_attachment_pill.html" %}
         {% if t.status == 'declined' and t.review_comment %}
         <div class="vnote">Фаундер: «{{ t.review_comment }}» — сдайте задачу снова.</div>
         {% endif %}

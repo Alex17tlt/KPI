@@ -38,6 +38,7 @@
       {% if t.kpi_impact %}<span class="vmeta">KPI: +{{ t.bonus_amount|num }}{% if t.penalty_amount %} / −{{ t.penalty_amount|num }}{% endif %}</span>{% endif %}
     </div>
     {% if not user.is_founder and t.detail %}<p class="vdetail">{{ t.detail }}</p>{% endif %}
+    {% include "_attachment_pill.html" %}
     {% if t.submitted_at %}
     <div class="vsub">Сдано {{ t.submitted_at|msk }} ({{ t.submitted_by }})
       {% if t.employee_comment %}<br>«{{ t.employee_comment }}»{% endif %}

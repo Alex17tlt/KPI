@@ -29,6 +29,37 @@ def attachment_upload(department_slug: str, filename: str) -> tuple[Path, str, s
     return UPLOAD_ROOT / department_slug / saved_name, f"/uploads/{department_slug}/{quote(saved_name)}", name
 
 
+@dataclass(frozen=True)
+class PreparedAttachment:
+    url: str | None
+    name: str | None
+    path: Path | None
+    contents: bytes
+
+
+def prepare_attachment(department_slug: str, filename: str | None, contents: bytes, url: str) -> PreparedAttachment:
+    """A chosen file wins over a link. An empty choice means no attachment."""
+    if contents:
+        path, stored, name = attachment_upload(department_slug, (filename or "attachment")[:180])
+        return PreparedAttachment(stored, name[:300], path, contents)
+    link = (url or "").strip()
+    if not link:
+        return PreparedAttachment(None, None, None, b"")
+    if not is_document_url(link):
+        raise ValueError("Введите действительную ссылку на документ (http:// или https://).")
+    host = urlsplit(link).hostname or ""
+    name = "Google Таблица" if host == "docs.google.com" else "Ссылка на документ"
+    return PreparedAttachment(link, name, None, b"")
+
+
+def write_attachment(prepared: PreparedAttachment) -> None:
+    if prepared.path is None:
+        return
+    prepared.path.parent.mkdir(parents=True, exist_ok=True)
+    with prepared.path.open("xb") as stream:
+        stream.write(prepared.contents)
+
+
 def is_document_url(value: str) -> bool:
     if len(value) > 1000 or any(c.isspace() or ord(c) < 32 or c == "\\" for c in value):
         return False

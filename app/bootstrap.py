@@ -49,9 +49,24 @@ def bootstrap(db: Session) -> None:
         if work_cols and "deadline" not in work_cols:
             db.execute(text("ALTER TABLE work_items ADD COLUMN deadline VARCHAR(10)"))
             log.info("Добавлена колонка deadline в work_items")
+        if work_cols and "attachment_url" not in work_cols:
+            db.execute(text("ALTER TABLE work_items ADD COLUMN attachment_url VARCHAR(1000)"))
+            db.execute(text("ALTER TABLE work_items ADD COLUMN attachment_name VARCHAR(300)"))
+            log.info("Добавлены колонки вложения в work_items")
         db.commit()
     except Exception as e:
         log.warning("Миграция колонок work_items: %s", e)
+        db.rollback()
+
+    try:
+        custom_cols = {row[1] for row in db.execute(text("PRAGMA table_info(custom_tasks)"))}
+        if custom_cols and "attachment_url" not in custom_cols:
+            db.execute(text("ALTER TABLE custom_tasks ADD COLUMN attachment_url VARCHAR(1000)"))
+            db.execute(text("ALTER TABLE custom_tasks ADD COLUMN attachment_name VARCHAR(300)"))
+            log.info("Добавлены колонки вложения в custom_tasks")
+        db.commit()
+    except Exception as e:
+        log.warning("Миграция колонок custom_tasks: %s", e)
         db.rollback()
 
     if settings.ADMIN_EMAIL and settings.ADMIN_PASSWORD:

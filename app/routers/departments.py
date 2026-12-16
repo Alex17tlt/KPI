@@ -24,7 +24,7 @@ from app.services.months import current_month, find_month, month_list, review_st
 from app.services.rules_edit import diff_rules, format_errors, parse_edits
 from app.services.task_calendar import task_calendar
 from app.services.visuals import attention, metric_cards, overview
-from app.web import flash, form_dict, form_int, render, run_action
+from app.web import flash, form_dict, form_int, read_task_form, render, run_action, run_with_attachment
 
 router = APIRouter()
 
@@ -208,13 +208,19 @@ def strategic_status_route(request: Request, slug: str, task_id: str, form: dict
 
 
 @router.post("/d/{slug}/work")
-def work_create(request: Request, slug: str, form: dict = Depends(form_dict),
-                user: User = Depends(require_founder), db: Session = Depends(get_db)):
+async def work_create(request: Request, slug: str, user: User = Depends(require_founder),
+                      db: Session = Depends(get_db)):
     dept = get_department(db, slug)
-    if form.get("kpi_impact"):
-        run_action(request, db, lambda: create_custom_task(db, dept, user, form), "Задача поставлена.")
-    else:
-        run_action(request, db, lambda: create_work_item(db, dept, user, form, assign=True), "Задача поставлена.")
+    fields, filename, contents = await read_task_form(request)
+
+    def create(url, name):
+        if fields.get("kpi_impact"):
+            create_custom_task(db, dept, user, fields, attachment_url=url, attachment_name=name)
+        else:
+            create_work_item(db, dept, user, fields, assign=True, attachment_url=url, attachment_name=name)
+
+    run_with_attachment(request, db, dept.slug, filename, contents, fields.get("attachment_url", ""),
+                        create, "Задача поставлена.")
     return _redirect(slug, "work")
 
 

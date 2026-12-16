@@ -1,0 +1,7 @@
+{% if t.attachment_url %}
+<div class="attachment-pill">
+  <a href="{{ t.attachment_url }}" target="_blank" rel="noopener noreferrer" class="file-link">
+    <span class="file-icon">📎</span> {{ t.attachment_name or 'Вложение' }} ↗
+  </a>
+</div>
+{% endif %}

@@ -76,7 +76,8 @@ def _custom_task(db: Session, dept: Department, task_id: str) -> CustomTask:
     return task
 
 
-def create_custom_task(db: Session, dept: Department, user: User, form: dict) -> None:
+def create_custom_task(db: Session, dept: Department, user: User, form: dict, *,
+                       attachment_url: str | None = None, attachment_name: str | None = None) -> None:
     impact, bonus, penalty = _kpi_fields(form)
     task = CustomTask(
         id=new_id(), department_id=dept.id,
@@ -84,6 +85,7 @@ def create_custom_task(db: Session, dept: Department, user: User, form: dict) ->
         detail=_text(form.get("detail"), "Описание", 4000, required=False),
         due_date=_date(form.get("due_date") or form.get("deadline"), "Срок", required=True), due_time=_time(form.get("due_time")),
         status="todo", kpi_impact=impact, bonus_amount=bonus, penalty_amount=penalty,
+        attachment_url=attachment_url, attachment_name=attachment_name,
         created_by_id=user.id, created_at=now_iso(), updated_at=now_iso())
     db.add(task)
     log_action(db, "custom_task_add", user, department_id=dept.id, details={
@@ -247,7 +249,8 @@ def _ensure_own_work(dept: Department) -> None:
         raise ActionError("Свои задачи доступны только отделу без расписания.")
 
 
-def create_work_item(db: Session, dept: Department, user: User, form: dict, assign: bool = False) -> None:
+def create_work_item(db: Session, dept: Department, user: User, form: dict, assign: bool = False, *,
+                     attachment_url: str | None = None, attachment_name: str | None = None) -> None:
     """`assign=True` when a founder sets the task for the department's employees."""
     _ensure_own_work(dept)
     item = WorkItem(
@@ -255,6 +258,7 @@ def create_work_item(db: Session, dept: Department, user: User, form: dict, assi
         title=_text(form.get("title"), "Название", 300),
         detail=_text(form.get("detail"), "Описание", 4000),
         deadline=_date(form.get("deadline"), "Дедлайн"),
+        attachment_url=attachment_url, attachment_name=attachment_name,
         status="todo", author_name=user.display_name, created_by_id=user.id,
         created_at=now_iso(), updated_at=now_iso())
     db.add(item)

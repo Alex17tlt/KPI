@@ -787,7 +787,7 @@ details.sub-fold > summary + * { margin-top: var(--sp-4); }
 .attachment-fold > summary { padding: var(--sp-2) var(--sp-3); font-size: 13px; font-weight: 600; color: var(--good); }
 .attachment-fold[open] > summary { border-bottom: 1px dashed var(--good-line); }
 .attachment-box { padding: var(--sp-2) var(--sp-3) var(--sp-3); display: flex; flex-direction: column; gap: var(--sp-2); }
-.attachment-box .field-item { gap: var(--sp-1); font-size: 13px; }
+.attachment-box .field-item { display: flex; flex-direction: column; align-items: stretch; gap: var(--sp-1); font-size: 13px; }
 .attachment-box .field-item span { color: var(--muted); }
 .attachment-options { border: 0; padding: 0; margin: 0; min-width: 0; display: grid; gap: var(--sp-2); }
 .attachment-source { margin-inline-start: 26px; display: grid; justify-items: start; gap: var(--sp-1); overflow-wrap: anywhere; }

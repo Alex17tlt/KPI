@@ -20,7 +20,7 @@ from app.services.daily import open_custom_tasks
 from app.services.departments import department_rules, list_departments
 from app.services.months import current_month, find_month, month_list, review_state, rules_of, safe_calc
 from app.services.visuals import metric_cards
-from app.web import form_dict, form_int, render, run_action
+from app.web import form_dict, form_int, read_task_form, render, run_action, run_with_attachment
 
 router = APIRouter()
 
@@ -268,11 +268,15 @@ def _work_redirect(slug: str):
 
 
 @router.post("/w/{slug}/work")
-def work_add(request: Request, slug: str, form: dict = Depends(form_dict),
-             user: User = Depends(current_user), db: Session = Depends(get_db)):
+async def work_add(request: Request, slug: str, user: User = Depends(current_user),
+                   db: Session = Depends(get_db)):
     dept = get_department(db, slug)
     ensure(can_submit_work(user, dept))
-    run_action(request, db, lambda: create_work_item(db, dept, user, form), "Задача добавлена.")
+    fields, filename, contents = await read_task_form(request)
+    run_with_attachment(
+        request, db, dept.slug, filename, contents, fields.get("attachment_url", ""),
+        lambda url, name: create_work_item(db, dept, user, fields, attachment_url=url, attachment_name=name),
+        "Задача добавлена.")
     return _work_redirect(slug)
 
 
