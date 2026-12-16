@@ -464,6 +464,7 @@ def test_assignment_form_accepts_a_link_or_a_file(client, db, admin, monkeypatch
 
     page = client.get("/d/akkaunting").text
     assert 'enctype="multipart/form-data"' in page
+    assert '<details class="wide attachment-fold">' in page
     assert 'name="attachment_url"' in page and 'name="attachment_file"' in page
 
     link = "https://docs.google.com/spreadsheets/d/example/edit"
