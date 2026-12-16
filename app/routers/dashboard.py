@@ -3,7 +3,7 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from app.db import get_db
-from app.engine import utcnow
+from app.engine import local_date, utcnow
 from app.models import MonthRecord, User
 from app.permissions import can_view_overview, ensure
 from app.security import current_user
@@ -56,4 +56,4 @@ def dashboard(request: Request, user: User = Depends(current_user), db: Session 
         return c["score"] if c and "score" in c and c["calc"].needs_tasks else 1000
 
     rows.sort(key=sort_key)
-    return render(request, "dashboard.html", rows=rows, month=month)
+    return render(request, "dashboard.html", rows=rows, month=month, today_iso=local_date(utcnow(), "Europe/Moscow").isoformat())
