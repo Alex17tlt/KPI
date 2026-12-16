@@ -335,6 +335,8 @@ def test_fixed_salary_department_pages_render(client, db, admin):
     for url in ("/d/razrabotka", "/d/razrabotka/rules", "/w/razrabotka", "/dashboard"):
         r = client.get(url)
         assert r.status_code == 200, url
+    board = client.get("/d/razrabotka").text.split('id="assigned"', 1)[1]
+    assert 'data-col="todo"' in board and 'data-col="in_progress"' in board and 'data-col="done"' in board
     assert "150 000" in client.get("/dashboard").text
 
 
@@ -456,7 +458,10 @@ def test_accounting_founder_assignment_is_listed_as_new(client, db, admin):
     }, follow_redirects=False)
     assert created.status_code == 303
     page = client.get("/d/akkaunting").text
-    todo = page.split('data-col="todo"', 1)[1].split('data-col="in_progress"', 1)[0]
+    assert 'id="assigned"' in page
+    overview = page.split('id="assigned"', 1)[1].split('id="work"', 1)[0]
+    assert 'data-col="todo"' in overview and 'data-col="in_progress"' in overview and 'data-col="done"' in overview
+    todo = overview.split('data-col="todo"', 1)[1].split('data-col="in_progress"', 1)[0]
     assert "Выдать аккаунты" in todo
 
     # 2. Assign KPI task via the single unified form on the board (/work with kpi_impact)
