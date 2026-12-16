@@ -146,7 +146,7 @@ def custom_edit(request: Request, slug: str, task_id: str, form: dict = Depends(
                 user: User = Depends(require_founder), db: Session = Depends(get_db)):
     dept = get_department(db, slug)
     run_action(request, db, lambda: update_custom_task(db, dept, user, task_id, form), "Задача изменена.")
-    anchor = "work" if form.get("from") == "work" else "custom"
+    anchor = {"work": "work", "assigned": "assigned"}.get(form.get("from"), "custom")
     return _redirect(slug, anchor)
 
 
@@ -155,7 +155,7 @@ def custom_delete(request: Request, slug: str, task_id: str, form: dict = Depend
                   user: User = Depends(require_founder), db: Session = Depends(get_db)):
     dept = get_department(db, slug)
     run_action(request, db, lambda: delete_custom_task(db, dept, user, task_id), "Задача удалена.")
-    anchor = "work" if form.get("from") == "work" else "custom"
+    anchor = {"work": "work", "assigned": "assigned"}.get(form.get("from"), "custom")
     return _redirect(slug, anchor)
 
 
@@ -169,6 +169,8 @@ def custom_review(request: Request, slug: str, task_id: str, form: dict = Depend
     run_action(request, db, lambda: review_custom_task(db, dept, user, task_id,
                                                        form.get("decision", ""), form.get("comment", "")),
                "Решение по задаче сохранено.")
+    if form.get("from") == "assigned":
+        return _redirect(slug, "assigned", queue_month)
     return _redirect(slug, "today", queue_month) if queue_month else _redirect(slug, "custom")
 
 
@@ -221,7 +223,7 @@ async def work_create(request: Request, slug: str, user: User = Depends(require_
 
     run_with_attachment(request, db, dept.slug, filename, contents, fields.get("attachment_url", ""),
                         create, "Задача поставлена.")
-    return _redirect(slug, "work" if logs_own_work(dept) else "custom")
+    return _redirect(slug, "work" if logs_own_work(dept) else "assigned")
 
 
 @router.post("/d/{slug}/work/{item_id}/edit")

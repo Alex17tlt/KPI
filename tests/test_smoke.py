@@ -84,7 +84,8 @@ def test_founder_flow(client, db):
     # dept view shows founder cards, today section, and no "Рабочее место" link
     r = client.get(f"/d/finance?month={month}")
     assert r.status_code == 200
-    assert 'id="today"' in r.text and "Задачи сегодня" in r.text
+    assert 'id="today"' in r.text and "Регулярные задачи сегодня" in r.text
+    assert 'id="assigned"' in r.text
     assert 'id="custom"' in r.text and 'id="strategic"' in r.text
     assert "Рабочее место" not in r.text
     assert 'id="theme-toggle"' in r.text
@@ -123,7 +124,7 @@ def test_founder_flow(client, db):
     assigned = client.post("/d/finance/work", data={
         "title": "Разовая проверка", "detail": "Без KPI", "deadline": f"{month}-06", "due_time": "18:00",
     }, follow_redirects=False)
-    assert assigned.status_code == 303 and assigned.headers["location"].endswith("#custom")
+    assert assigned.status_code == 303 and assigned.headers["location"].endswith("#assigned")
     s.expire_all()
     plain = s.scalar(select(CustomTask).where(CustomTask.title == "Разовая проверка"))
     assert plain is not None and plain.kpi_impact is False
@@ -176,11 +177,18 @@ def test_founder_sees_overdue_under_today(client, db, monkeypatch):
     page = client.get(f"/d/finance?month={rec.month}")
     assert page.status_code == 200
     queue = page.text.split('id="today"', 1)[1].split('</section>', 1)[0]
-    assert "Задачи сегодня" in queue and "Просроченные задачи" not in queue
+    assert "Регулярные задачи сегодня" in queue and "Просроченные задачи" not in queue
     assert 'id="overdue"' in queue and 'id="review-queue"' in queue
-    assert queue.count("Отправленный на проверку") == 1
-    assert "Принятый реестр" not in queue and "Ожидается завтра" not in queue
-    assert "Утренний реестр" in queue and "Сегодняшний реестр" in queue
+    assert "Отправленный на проверку" not in queue and "Утренний реестр" not in queue
+    assert "Принятый реестр" not in queue and "Ожидается завтра" not in queue and "Сегодняшний реестр" not in queue
+    board = page.text.split('id="assigned"', 1)[1].split('data-pane="strategic"', 1)[0]
+    new = board.split('data-col="todo"', 1)[1].split('data-col="in_progress"', 1)[0]
+    active = board.split('data-col="in_progress"', 1)[1].split('data-col="done"', 1)[0]
+    done = board.split('data-col="done"', 1)[1]
+    assert "Вчерашний реестр" in new and "Утренний реестр" in new and "Сегодняшний реестр" in new
+    assert "Ожидается завтра" in new
+    assert "Отправленный на проверку" in active and "Принять" in active
+    assert "Принятый реестр" in done
 
     dash_html = client.get("/dashboard").text
     assert 'id="today"' not in dash_html

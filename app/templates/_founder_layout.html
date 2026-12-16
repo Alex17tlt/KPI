@@ -56,23 +56,25 @@
       <span class="{{ 'is-bad' if ov.overdue }}">Просрочено <b>{{ ov.overdue }}</b></span>
       {% if ov.money.max > 0 %}<span>{{ 'Итог' if ov.final else 'Прогноз' }} <b>{{ ov.score | num }}%</b></span>{% endif %}
     </div>
+    {% set queue = today['items']|selectattr('kind', 'equalto', 'task')|list if not own_work else today['items'] %}
     <section class="card task-queue" id="today" aria-labelledby="today-heading">
       <span id="overdue" class="task-anchor"></span>
       <span id="review-queue" class="task-anchor"></span>
       <header class="task-panel-head">
         <div>
           <p class="task-eyebrow"><time datetime="{{ today.date.isoformat() }}">{{ today.date.strftime('%d.%m.%Y') }}</time></p>
-          <h2 id="today-heading">Задачи сегодня</h2>
+          <h2 id="today-heading">{{ 'Регулярные задачи сегодня' if not own_work else 'Задачи сегодня' }}</h2>
           <p class="muted">Со сроком сегодня, просроченные, на проверке и принятые сегодня.</p>
         </div>
-        <span class="count-pill" aria-label="Всего задач: {{ total }}">{{ total }}</span>
+        <span class="count-pill" aria-label="Всего задач: {{ queue|length }}">{{ queue|length }}</span>
       </header>
-      {% if total %}
+      {% if queue %}
       <div class="task-queue-list">
-        {% for it in today['items'] %}{% include "_founder_task_card.html" %}{% endfor %}
+        {% for it in queue %}{% include "_founder_task_card.html" %}{% endfor %}
       </div>
       {% else %}<p class="vempty">Нет задач, требующих внимания.</p>{% endif %}
     </section>
+    {% if not own_work %}{% include "_assigned_board.html" %}{% endif %}
   </section>
 
   {% if own_work %}
