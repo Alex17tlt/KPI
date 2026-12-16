@@ -1171,7 +1171,22 @@ textarea.vauto { width: 100%; min-height: 38px; resize: none; overflow: hidden; 
 .type-card:has(input:checked) { border-color: var(--primary); box-shadow: 0 0 0 1px var(--primary); }
 
 /* ── work board: New / In progress / Done ── */
-.work-board { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 14px; align-items: start; margin-top: 10px; }
+details.work-task-create {
+  margin: 16px 0 0;
+  padding: 14px 16px 16px;
+  background: var(--subtle);
+  border: 1px solid var(--line);
+  border-radius: 14px;
+}
+.work-board {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 14px;
+  align-items: start;
+  margin-top: 22px;
+  padding-top: 20px;
+  border-top: 1px solid var(--line);
+}
 @media (max-width: 900px) { .work-board { grid-template-columns: minmax(0, 1fr); } }
 .work-col { min-width: 0; background: rgba(127,127,127,.06); border-radius: 14px; padding: 10px; }
 .work-col-h { margin: 0 0 8px; font-size: 14px; display: flex; justify-content: space-between; align-items: center; }

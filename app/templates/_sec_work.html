@@ -9,7 +9,7 @@
   <summary class="h2">{{ 'Моя работа' if can_edit_work else 'Работа сотрудника' }} <span class="muted">({{ work_items|length + custom_tasks|default([])|length }})</span></summary>
   <p class="muted small">Задачи отдела. Для задач с отметкой KPI начисление бонуса и штрафа зависит от их выполнения.</p>
   {% if can_manage_work %}
-  <details class="sub-fold task-create" open>
+  <details class="sub-fold task-create work-task-create" open>
     <summary><span class="task-create-plus" aria-hidden="true">+</span> {{ 'Поставить задачу' if user.is_founder and not can_edit_work else 'Добавить задачу' }}</summary>
     <form method="post" action="{{ work_base }}/work" class="grid-form">
       <label>Название<input name="title" maxlength="300" required></label>
