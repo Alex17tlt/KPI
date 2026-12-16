@@ -118,6 +118,7 @@ def test_founder_flow(client, db):
     assert page.index("Поставить задачу") < page.index('id="today"')
     assert f"<summary>{plus} Добавить стратегическую задачу</summary>" in page
     assert 'action="/d/finance/custom-tasks"' not in page
+    assert "assign.hidden = name === 'strategic'" in page
     assigned = client.post("/d/finance/work", data={
         "title": "Разовая проверка", "detail": "Без KPI", "deadline": f"{month}-06", "due_time": "18:00",
     }, follow_redirects=False)
