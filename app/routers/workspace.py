@@ -301,7 +301,7 @@ def work_edit(request: Request, slug: str, item_id: str, form: dict = Depends(fo
               user: User = Depends(current_user), db: Session = Depends(get_db)):
     dept = get_department(db, slug)
     ensure(can_submit_work(user, dept))
-    run_action(request, db, lambda: update_work_item(db, dept, user, item_id, form), "Задача изменена.")
+    run_action(request, db, lambda: update_work_item(db, dept, user, item_id, form, as_employee=True), "Задача изменена.")
     return _work_redirect(slug)
 
 
@@ -320,5 +320,5 @@ def work_delete(request: Request, slug: str, item_id: str,
                 user: User = Depends(current_user), db: Session = Depends(get_db)):
     dept = get_department(db, slug)
     ensure(can_submit_work(user, dept))
-    run_action(request, db, lambda: delete_work_item(db, dept, user, item_id), "Задача удалена.")
+    run_action(request, db, lambda: delete_work_item(db, dept, user, item_id, as_employee=True), "Задача удалена.")
     return _work_redirect(slug)

@@ -298,7 +298,7 @@ def create_work_item(db: Session, dept: Department, user: User, form: dict, assi
         detail=_text(form.get("detail"), "Описание", 4000),
         deadline=_date(form.get("deadline"), "Дедлайн"),
         attachment_url=attachment_url, attachment_name=attachment_name,
-        status="todo", author_name=user.display_name, created_by_id=user.id,
+        status="todo", assigned=assign, author_name=user.display_name, created_by_id=user.id,
         created_at=now_iso(), updated_at=now_iso())
     db.add(item)
     log_action(db, "work_item_assign" if assign else "work_item_add", user, department_id=dept.id, details={
@@ -306,8 +306,15 @@ def create_work_item(db: Session, dept: Department, user: User, form: dict, assi
     db.commit()
 
 
-def update_work_item(db: Session, dept: Department, user: User, item_id: str, form: dict) -> None:
+def _ensure_employee_may_change(item: WorkItem, as_employee: bool) -> None:
+    if as_employee and item.assigned:
+        raise ActionError("Задачу поставил фаундер — сотрудник не может её изменить или удалить.")
+
+
+def update_work_item(db: Session, dept: Department, user: User, item_id: str, form: dict, *,
+                     as_employee: bool = False) -> None:
     item = _work_item(db, dept, item_id)
+    _ensure_employee_may_change(item, as_employee)
     before = {"title": item.title, "detail": item.detail}
     item.title = _text(form.get("title"), "Название", 300)
     item.detail = _text(form.get("detail"), "Описание", 4000)
@@ -330,8 +337,10 @@ def set_work_status(db: Session, dept: Department, user: User, item_id: str, sta
     db.commit()
 
 
-def delete_work_item(db: Session, dept: Department, user: User, item_id: str) -> None:
+def delete_work_item(db: Session, dept: Department, user: User, item_id: str, *,
+                     as_employee: bool = False) -> None:
     item = _work_item(db, dept, item_id)
+    _ensure_employee_may_change(item, as_employee)
     log_action(db, "work_item_delete", user, department_id=dept.id, details={
         "task_id": item.id, "title": item.title})
     db.delete(item)

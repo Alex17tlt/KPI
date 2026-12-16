@@ -54,6 +54,7 @@
         <div class="pre">{{ t.detail }}</div>
         {% include "_attachment_pill.html" %}
         {% if can_manage_work %}
+        {% set may_change = not t.assigned or work_base.startswith('/d/') %}
         <div class="vrow-actions">
           {% if t.status == 'todo' %}
           <form method="post" action="{{ work_base }}/work/{{ t.id }}/status">
@@ -71,10 +72,13 @@
             <input type="hidden" name="status" value="in_progress"><button class="vbtn-sm">Снова в работе</button>
           </form>
           {% endif %}
+          {% if may_change %}
           <form method="post" action="{{ work_base }}/work/{{ t.id }}/delete">
             <button class="vbtn-sm vbtn-quiet">Удалить</button>
           </form>
+          {% endif %}
         </div>
+        {% if may_change %}
         <details class="vmore-det"><summary>Изменить</summary>
           <form method="post" action="{{ work_base }}/work/{{ t.id }}/edit" class="stack">
             <label>Название<input name="title" value="{{ t.title }}" maxlength="300" required></label>
@@ -83,6 +87,7 @@
             <div class="row"><button>Сохранить</button></div>
           </form>
         </details>
+        {% endif %}
         {% endif %}
       </article>
       {% else %}

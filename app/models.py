@@ -215,6 +215,7 @@ class WorkItem(Base):
     attachment_url: Mapped[str | None] = mapped_column(String(1000), nullable=True, default=None)
     attachment_name: Mapped[str | None] = mapped_column(String(300), nullable=True, default=None)
     author_name: Mapped[str] = mapped_column(String(200), default="")
+    assigned: Mapped[bool] = mapped_column(Boolean, default=False)   # set by a founder; the employee cannot edit/delete it
     created_by_id: Mapped[int | None] = mapped_column(ForeignKey("users.id", ondelete="SET NULL"), nullable=True)
     created_at: Mapped[str] = mapped_column(String(30), default=now_iso)
     updated_at: Mapped[str] = mapped_column(String(30), default=now_iso, onupdate=now_iso)

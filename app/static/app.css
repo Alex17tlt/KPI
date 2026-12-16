@@ -1179,6 +1179,7 @@ details.work-task-create {
   border-radius: 14px;
 }
 details.assign-top { margin: 0 0 18px; }
+.work-board-title { font-size: 16px; font-weight: 600; margin: 18px 0 10px; }
 .work-board {
   display: grid;
   grid-template-columns: repeat(3, minmax(0, 1fr));

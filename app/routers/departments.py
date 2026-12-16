@@ -67,8 +67,7 @@ def department_month(request: Request, slug: str, month: str | None = None, stat
                                              awaiting_ids, block, status, months)
         ctx["overview"] = overview(rules, calc, rec.month, rec.start_date, today)
         ctx["metric_cards"] = metric_cards(rules, calc)
-        ctx["default_pane"] = ("work" if own_work and not calc.variable_bonus
-                               else "forecast" if calc.variable_bonus else "tasks")
+        ctx["default_pane"] = "work" if own_work else "forecast" if calc.variable_bonus else "tasks"
         earlier = db.scalars(select(MonthRecord).where(MonthRecord.department_id == dept.id, MonthRecord.month < cur))
         ctx["attention"] = attention(calc, rules, [r.month for r in earlier if not r.closure_json])
     ctx["today_max"] = min(today, last_date(month)).isoformat()

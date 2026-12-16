@@ -37,24 +37,26 @@
   </form>
   {% endif %}
 
-  {% if fnd and t.status == 'submitted' %}
-  <form method="post" action="/d/{{ dept.slug }}/custom-tasks/{{ t.id }}/review" class="vreview">
-    <input type="hidden" name="from" value="{{ card_from|default('assigned') }}">
-    <input type="hidden" name="queue_month" value="{{ month|default('') }}">
-    <textarea class="vauto" name="comment" rows="1" maxlength="2000" placeholder="Комментарий (обязателен при возврате)" aria-label="Комментарий" required></textarea>
-    <div class="vactions">
-      <button name="decision" value="accept" class="primary" formnovalidate>Принять</button>
-      <button name="decision" value="decline" class="vghost-danger">Вернуть</button>
-    </div>
-  </form>
-  {% elif fnd and t.status == 'accepted' %}
-  <form method="post" action="/d/{{ dept.slug }}/custom-tasks/{{ t.id }}/review" class="vreview">
-    <input type="hidden" name="from" value="{{ card_from|default('assigned') }}">
-    <input type="hidden" name="queue_month" value="{{ month|default('') }}">
-    <input type="hidden" name="decision" value="decline">
-    <textarea class="vauto" name="comment" rows="1" maxlength="2000" placeholder="Причина возврата в работу" aria-label="Причина возврата" required></textarea>
-    <div class="vactions"><button class="vghost-danger">Вернуть в работу</button></div>
-  </form>
+  {% if fnd and t.status in ('submitted', 'accepted') %}
+  <div class="vrow-actions">
+    {% if t.status == 'submitted' %}
+    <form method="post" action="/d/{{ dept.slug }}/custom-tasks/{{ t.id }}/review">
+      <input type="hidden" name="from" value="{{ card_from|default('assigned') }}">
+      <input type="hidden" name="queue_month" value="{{ month|default('') }}">
+      <input type="hidden" name="decision" value="accept">
+      <button class="vbtn-sm primary">Принять</button>
+    </form>
+    {% endif %}
+  </div>
+  <details class="vmore-det"><summary>{{ 'Вернуть' if t.status == 'submitted' else 'Вернуть в работу' }}</summary>
+    <form method="post" action="/d/{{ dept.slug }}/custom-tasks/{{ t.id }}/review" class="vreview">
+      <input type="hidden" name="from" value="{{ card_from|default('assigned') }}">
+      <input type="hidden" name="queue_month" value="{{ month|default('') }}">
+      <input type="hidden" name="decision" value="decline">
+      <textarea class="vauto" name="comment" rows="2" maxlength="2000" placeholder="Причина возврата" aria-label="Причина возврата" required></textarea>
+      <div class="vactions"><button class="vghost-danger">Вернуть в работу</button></div>
+    </form>
+  </details>
   {% elif fnd %}
   <div class="vrow-actions">
     <form method="post" action="/d/{{ dept.slug }}/custom-tasks/{{ t.id }}/delete">

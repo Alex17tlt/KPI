@@ -712,3 +712,36 @@ def test_analytics_founder_ticks_checks_at_review_and_employee_only_submits(clie
     s.expire_all()
     sub = s.scalar(select(TaskSubmission).where(TaskSubmission.task_id == task.id))
     assert sub.checks_json == {"complete": True, "accurate": False}
+
+
+def test_employee_cannot_edit_or_delete_founder_assigned_work_item(client, db, admin):
+    from app.models import WorkItem
+    s = db[0]
+    cur = current_month()
+    _login(client, "a@x.io")
+    _create(client, name="Разработка", type="fixed_salary", salary="150000", kpi_holder="")
+    client.post("/d/razrabotka/months", data={"month": cur, "start_date": f"{cur}-01"})
+    dept_id = s.scalar(select(Department.id).where(Department.slug == "razrabotka"))
+    s.add(User(email="d@x.io", password_hash=hash_password("pass-word-1"), role="employee", status="active",
+               department_id=dept_id, full_name="Разработчик"))
+    s.commit()
+    client.post("/d/razrabotka/work", data={"title": "От фаундера", "detail": "сделать", "deadline": ""},
+                follow_redirects=False)
+    item = s.scalar(select(WorkItem).where(WorkItem.title == "От фаундера"))
+    assert item is not None and item.assigned
+
+    for who in ("d@x.io", "a@x.io"):   # the employee, and a founder/admin looking at the employee screen
+        client.cookies.clear()
+        _login(client, who)
+        page = client.get("/w/razrabotka").text
+        assert f"/w/razrabotka/work/{item.id}/delete" not in page
+        assert f"/w/razrabotka/work/{item.id}/edit" not in page
+        client.post(f"/w/razrabotka/work/{item.id}/delete", follow_redirects=False)
+        client.post(f"/w/razrabotka/work/{item.id}/edit", data={"title": "x", "detail": "y"}, follow_redirects=False)
+        s.expire_all()
+        assert s.get(WorkItem, item.id).title == "От фаундера"
+    assert f"/w/razrabotka/work/{item.id}/status" in page  # moving it across the board is still allowed
+
+    client.cookies.clear()
+    _login(client, "a@x.io")
+    assert f"/d/razrabotka/work/{item.id}/delete" in client.get("/d/razrabotka").text

@@ -75,6 +75,11 @@ def bootstrap(db: Session) -> None:
             db.execute(text("ALTER TABLE work_items ADD COLUMN attachment_url VARCHAR(1000)"))
             db.execute(text("ALTER TABLE work_items ADD COLUMN attachment_name VARCHAR(300)"))
             log.info("Добавлены колонки вложения в work_items")
+        if work_cols and "assigned" not in work_cols:
+            db.execute(text("ALTER TABLE work_items ADD COLUMN assigned BOOLEAN NOT NULL DEFAULT 0"))
+            db.execute(text("UPDATE work_items SET assigned = 1 WHERE created_by_id IN "
+                            "(SELECT id FROM users WHERE role IN ('admin', 'founder'))"))
+            log.info("Добавлена колонка assigned в work_items")
         db.commit()
     except Exception as e:
         log.warning("Миграция колонок work_items: %s", e)

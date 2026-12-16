@@ -754,3 +754,4 @@ def test_admin_users_page_renders_cards(client, db):
     assert r.status_code == 200
     assert 'class="vcard vitem ucard' in r.text and 'name="full_name"' in r.text
     assert "<table" not in r.text.split('class="vx"')[1].split("Создать пользователя")[0]
+
