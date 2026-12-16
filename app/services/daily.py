@@ -1,5 +1,5 @@
 """Open work, review requests and accepted tasks for the founder's daily view."""
-from datetime import datetime
+from datetime import datetime, timedelta
 
 from sqlalchemy import select
 from sqlalchemy.orm import Session
@@ -85,8 +85,10 @@ def today_view(db: Session, dept: Department, rec: MonthRecord, calc, rules, *, 
             "n_overdue": sum(i["status"] == "overdue" for i in items)}
 
 
-def open_custom_tasks(db: Session, dept: Department) -> list[CustomTask]:
-    """Custom tasks relevant for the employee workspace: not yet accepted."""
-    return list(db.scalars(select(CustomTask).where(CustomTask.department_id == dept.id,
-                                                    CustomTask.status != "accepted")
-                           .order_by(CustomTask.due_date, CustomTask.due_time)))
+def open_custom_tasks(db: Session, dept: Department, done_days: int = 14) -> list[CustomTask]:
+    """Custom tasks for the employee workspace: all open ones plus those accepted in the last `done_days` days."""
+    since = iso(utcnow() - timedelta(days=done_days))
+    return list(db.scalars(select(CustomTask).where(
+        CustomTask.department_id == dept.id,
+        (CustomTask.status != "accepted") | (CustomTask.reviewed_at >= since))
+        .order_by(CustomTask.due_date, CustomTask.due_time)))

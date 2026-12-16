@@ -1,5 +1,5 @@
 {% from "_v_lists.html" import tools, list_start, list_end with context %}
-{% set cust_labels = {'todo': 'К выполнению', 'submitted': 'На проверке', 'accepted': 'Принято', 'declined': 'Возвращена'} %}
+{% set cust_labels = {'todo': 'К выполнению', 'in_progress': 'В работе', 'submitted': 'На проверке', 'accepted': 'Принято', 'declined': 'Возвращена'} %}
 <details class="card vsec" id="custom" {{ 'open' if custom_tasks|selectattr('status', 'equalto', 'submitted')|list else '' }}>
   <summary class="h2">Задачи от фаундера <span class="muted">({{ custom_tasks|length }})</span></summary>
   {% if user.is_founder and not closed and not own_work and not assign_on_top %}
@@ -20,6 +20,7 @@
 
   {% if custom_tasks %}
   {{ tools([('todo', 'К выполнению', custom_tasks|selectattr('status', 'equalto', 'todo')|list|length),
+            ('in_progress', 'В работе', custom_tasks|selectattr('status', 'equalto', 'in_progress')|list|length),
             ('submitted', 'На проверке', custom_tasks|selectattr('status', 'equalto', 'submitted')|list|length),
             ('accepted', 'Принято', custom_tasks|selectattr('status', 'equalto', 'accepted')|list|length),
             ('declined', 'Возвращена', custom_tasks|selectattr('status', 'equalto', 'declined')|list|length)]) }}

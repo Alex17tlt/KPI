@@ -1,7 +1,7 @@
 {% set cols = [('todo', 'Новые'), ('in_progress', 'В работе'), ('done', 'Сделано')] %}
 {% set cust_map = {
-  'todo': custom_tasks|default([])|selectattr('status', 'in', ['todo', 'declined'])|list,
-  'in_progress': custom_tasks|default([])|selectattr('status', 'equalto', 'submitted')|list,
+  'todo': custom_tasks|default([])|selectattr('status', 'equalto', 'todo')|list,
+  'in_progress': custom_tasks|default([])|selectattr('status', 'in', ['in_progress', 'declined', 'submitted'])|list,
   'done': custom_tasks|default([])|selectattr('status', 'equalto', 'accepted')|list
 } %}
 <div class="work-board" id="assigned">
@@ -10,63 +10,7 @@
     {% set works = work_items|default([])|selectattr('status', 'equalto', key)|list %}
     <h3 class="work-col-h">{{ label }} <span class="muted">{{ cust_map[key]|length + works|length }}</span></h3>
     <div class="work-col-body">
-    {% for t in cust_map[key] %}
-    <article class="vcard vitem" data-status="{{ t.status }}">
-      <div class="vcard-top">
-        <span class="vdot vdot-{{ 'done' if t.status == 'accepted' else ('awaiting' if t.status == 'submitted' else ('overdue' if t.status == 'declined' else 'pending')) }}" aria-hidden="true"></span>
-        <b class="vcard-title">{{ t.title }}</b>
-        {% if t.status == 'declined' %}<span class="vstate vstate-bad">Возвращена</span>
-        {% elif t.status == 'submitted' %}<span class="vstate vstate-warn">На проверке</span>
-        {% elif t.status == 'accepted' %}<span class="vstate vstate-good">Принято</span>{% endif %}
-      </div>
-      <div class="vcard-meta">
-        <span class="vmeta{{ ' vmeta-bad' if t.status != 'accepted' and t.due_date < work_today }}">Дедлайн: {{ t.due_date }} {{ t.due_time }}</span>
-        {% if t.kpi_impact %}<span class="vmeta">KPI: +{{ t.bonus_amount|num }}{% if t.penalty_amount %} / −{{ t.penalty_amount|num }}{% endif %}</span>{% endif %}
-        <span class="vmeta">От фаундера</span>
-      </div>
-      {% if t.detail %}<div class="pre">{{ t.detail }}</div>{% endif %}
-      {% include "_attachment_pill.html" %}
-      {% if t.status == 'declined' and t.review_comment %}
-      <div class="vnote">Фаундер: «{{ t.review_comment }}» — сдайте задачу снова.</div>
-      {% endif %}
-      {% if t.status == 'submitted' and t.submitted_at %}
-      <div class="vsub">Сдано {{ t.submitted_at|msk }} ({{ t.submitted_by }}){% if t.employee_comment %}<br>«{{ t.employee_comment }}»{% endif %}</div>
-      {% elif t.status == 'accepted' and t.reviewed_at %}
-      <div class="vsub">Принял {{ t.reviewed_by }} · {{ t.reviewed_at|msk }}{% if t.review_comment %}<br>«{{ t.review_comment }}»{% endif %}</div>
-      {% endif %}
-      {% if user.is_founder and not closed and t.status == 'submitted' %}
-      <form method="post" action="/d/{{ dept.slug }}/custom-tasks/{{ t.id }}/review" class="vreview">
-        <input type="hidden" name="from" value="assigned">
-        <input type="hidden" name="queue_month" value="{{ month }}">
-        <textarea class="vauto" name="comment" rows="1" maxlength="2000" placeholder="Комментарий (обязателен при возврате)" aria-label="Комментарий" required></textarea>
-        <div class="vactions">
-          <button name="decision" value="accept" class="primary" formnovalidate>Принять</button>
-          <button name="decision" value="decline" class="vghost-danger">Вернуть</button>
-        </div>
-      </form>
-      {% elif user.is_founder and not closed and t.status != 'accepted' %}
-      <div class="vrow-actions">
-        <form method="post" action="/d/{{ dept.slug }}/custom-tasks/{{ t.id }}/delete">
-          <input type="hidden" name="from" value="assigned">
-          <button class="vbtn-sm vbtn-quiet">Удалить</button>
-        </form>
-      </div>
-      <details class="vmore-det"><summary>Изменить</summary>
-        <form method="post" action="/d/{{ dept.slug }}/custom-tasks/{{ t.id }}/edit" class="stack">
-          <input type="hidden" name="from" value="assigned">
-          <label>Название<input name="title" value="{{ t.title }}" maxlength="300" required></label>
-          <label>Дедлайн<input type="date" name="due_date" value="{{ t.due_date }}" required></label>
-          <label>Время<input type="time" name="due_time" value="{{ t.due_time }}"></label>
-          <label>Описание<textarea class="vauto" name="detail" rows="2" maxlength="4000">{{ t.detail }}</textarea></label>
-          <label class="checkbox"><input type="checkbox" name="kpi_impact" data-kpi-toggle {{ 'checked' if t.kpi_impact }}> Влияет на KPI</label>
-          <label data-kpi-fields{{ '' if t.kpi_impact else ' hidden' }}>+ если выполнена<input name="bonus_amount" value="{{ t.bonus_amount|plain }}"></label>
-          <label data-kpi-fields{{ '' if t.kpi_impact else ' hidden' }}>− если не выполнена<input name="penalty_amount" value="{{ t.penalty_amount|plain }}"></label>
-          <div class="row"><button>Сохранить</button></div>
-        </form>
-      </details>
-      {% endif %}
-    </article>
-    {% endfor %}
+    {% for t in cust_map[key] %}{% set card_from = 'assigned' %}{% include "_custom_card.html" %}{% endfor %}
     {% for t in works %}
     <article class="vcard vitem" data-status="{{ t.status }}">
       <div class="vcard-top">

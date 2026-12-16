@@ -119,30 +119,54 @@ def delete_custom_task(db: Session, dept: Department, user: User, task_id: str) 
     db.commit()
 
 
-def submit_custom_task(db: Session, dept: Department, user: User, task_id: str, comment: str) -> None:
+def start_custom_task(db: Session, dept: Department, user: User, task_id: str) -> None:
     task = _custom_task(db, dept, task_id)
     if task.status not in ("todo", "declined"):
+        raise ActionError("Задача уже в работе." if task.status == "in_progress"
+                          else "Задача уже сдана." if task.status == "submitted" else "Задача уже выполнена.")
+    task.status = "in_progress"
+    task.updated_at = now_iso()
+    log_action(db, "custom_task_start", user, department_id=dept.id, details={
+        "task_id": task.id, "title": task.title})
+    db.commit()
+
+
+def submit_custom_task(db: Session, dept: Department, user: User, task_id: str, comment: str) -> str:
+    """Returns the resulting status: 'accepted' (auto, no KPI) or 'submitted' (KPI, awaits founder)."""
+    task = _custom_task(db, dept, task_id)
+    if task.status not in ("todo", "in_progress", "declined"):
         raise ActionError("Задача уже сдана и ждёт проверки фаундера." if task.status == "submitted"
-                          else "Задача уже принята.")
+                          else "Задача уже выполнена.")
     comment = _text(comment, "Комментарий", 4000, required=False)
-    task.status = "submitted"
-    task.submitted_at = now_iso()
+    now = now_iso()
+    task.submitted_at = now
     task.submitted_by = user.display_name
     task.employee_comment = comment
-    task.updated_at = now_iso()
-    log_action(db, "custom_task_submit", user, department_id=dept.id, details={
+    task.updated_at = now
+    if task.kpi_impact:
+        task.status = "submitted"
+        action = "custom_task_submit"
+    else:
+        task.status = "accepted"
+        task.reviewed_at = now
+        task.reviewed_by = ""
+        task.review_comment = ""
+        action = "custom_task_autoaccept"
+    log_action(db, action, user, department_id=dept.id, details={
         "task_id": task.id, "title": task.title, "comment": comment})
     db.commit()
+    return task.status
 
 
 def review_custom_task(db: Session, dept: Department, user: User, task_id: str,
                        decision: str, comment: str) -> None:
     task = _custom_task(db, dept, task_id)
-    if task.status != "submitted":
-        raise ActionError("Задача не сдана — принимать нечего." if task.status in ("todo", "declined")
-                          else "Задача уже принята.")
     if decision not in ("accept", "decline"):
         raise ActionError("Укажите решение: принять или отклонить.")
+    allowed = ("submitted",) if decision == "accept" else ("submitted", "accepted")
+    if task.status not in allowed:
+        raise ActionError("Задача не сдана — принимать нечего." if task.status in ("todo", "in_progress", "declined")
+                          else "Задача уже принята.")
     comment = _text(comment, "Комментарий", 2000, required=decision == "decline")
     task.review_comment = comment
     task.reviewed_at = now_iso()

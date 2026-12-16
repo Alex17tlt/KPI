@@ -154,7 +154,7 @@ class CustomTask(Base):
     detail: Mapped[str] = mapped_column(Text, default="")
     due_date: Mapped[str] = mapped_column(String(10))
     due_time: Mapped[str] = mapped_column(String(5), default="18:00")
-    status: Mapped[str] = mapped_column(String(20), default="todo")   # todo | submitted | accepted | declined
+    status: Mapped[str] = mapped_column(String(20), default="todo")   # todo | in_progress | submitted (KPI, awaits founder) | accepted (auto if no KPI; reviewed_by empty) | declined (returned by founder)
     submitted_at: Mapped[str | None] = mapped_column(String(30), nullable=True)
     submitted_by: Mapped[str] = mapped_column(String(200), default="")
     employee_comment: Mapped[str] = mapped_column(Text, default="")

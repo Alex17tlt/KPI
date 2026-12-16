@@ -14,14 +14,14 @@ from app.security import current_user
 from app.services.actions import add_analysis, ensure_current_month, submit_task
 from app.services.assignments import (add_strategic_comment, create_work_item, delete_work_item,
                                       employee_can_log_work, list_work_items, logs_own_work,
-                                      set_strategic_status, set_work_status, submit_custom_task,
-                                      update_work_item)
+                                      set_strategic_status, set_work_status, start_custom_task,
+                                      submit_custom_task, update_work_item)
 from app.services.attachments import AttachmentHistory, attachment_upload, is_document_url
 from app.services.daily import open_custom_tasks
 from app.services.departments import department_rules, list_departments
 from app.services.months import current_month, find_month, month_list, review_state, rules_of, safe_calc
 from app.services.visuals import metric_cards
-from app.web import form_dict, form_int, read_task_form, render, run_action, run_with_attachment
+from app.web import flash, form_dict, form_int, read_task_form, render, run_action, run_with_attachment
 
 router = APIRouter()
 
@@ -240,8 +240,22 @@ def custom_submit(request: Request, slug: str, task_id: str, form: dict = Depend
                   user: User = Depends(current_user), db: Session = Depends(get_db)):
     dept = get_department(db, slug)
     ensure(can_submit_work(user, dept))
-    run_action(request, db, lambda: submit_custom_task(db, dept, user, task_id, form.get("comment", "")),
-               "Задача сдана и ждёт проверки фаундера.")
+    result: dict[str, str] = {}
+    ok = run_action(request, db, lambda: result.update(
+        status=submit_custom_task(db, dept, user, task_id, form.get("comment", ""))), "")
+    if ok:  # run_action flashed an empty ok message; swap it for the right one
+        request.session["flash"] = request.session.get("flash", [])[:-1]
+        flash(request, "Задача сдана и ждёт проверки фаундера." if result["status"] == "submitted"
+              else "Задача выполнена.")
+    return RedirectResponse(f"/w/{slug}#custom", status_code=303)
+
+
+@router.post("/w/{slug}/custom/{task_id}/start")
+def custom_start(request: Request, slug: str, task_id: str,
+                 user: User = Depends(current_user), db: Session = Depends(get_db)):
+    dept = get_department(db, slug)
+    ensure(can_submit_work(user, dept))
+    run_action(request, db, lambda: start_custom_task(db, dept, user, task_id), "Задача взята в работу.")
     return RedirectResponse(f"/w/{slug}#custom", status_code=303)
 
 

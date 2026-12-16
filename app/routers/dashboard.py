@@ -57,7 +57,7 @@ def dashboard(request: Request, user: User = Depends(current_user), db: Session 
                 .order_by(CustomTask.due_date, CustomTask.due_time))]
             active = [SimpleNamespace(title=t.title, deadline=t.deadline) for t in board["in_progress"]]
             active += [SimpleNamespace(title=t.title, deadline=t.due_date) for t in db.scalars(
-                select(CustomTask).where(CustomTask.department_id == dept.id, CustomTask.status == "submitted")
+                select(CustomTask).where(CustomTask.department_id == dept.id, CustomTask.status.in_(("in_progress", "submitted")))
                 .order_by(CustomTask.due_date, CustomTask.due_time))]
             work = {"new": fresh, "active": active,
                     "counts": {k: len(v) for k, v in board.items()}}

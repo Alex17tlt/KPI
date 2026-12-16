@@ -138,39 +138,9 @@
 
   {# ── Задачи от фаундера ── #}
   <section class="tab-pane" data-pane="custom">
-    <details class="card vsec" id="custom">
+    <details class="card vsec" id="custom" open>
       <summary class="h2">Задачи от фаундера <span class="muted">({{ custom_tasks|length }})</span></summary>
-      {% if custom_tasks %}{{ tools() }}{% endif %}
-      {{ list_start() }}
-      {% for t in custom_tasks %}
-      {% set late = t.status in ('todo', 'declined') and t.due_date < rec.start_date %}
-      <article class="vcard vitem" data-status="{{ t.status }}" data-text="{{ (t.title ~ ' ' ~ (t.detail or ''))|lower }}">
-        <div class="vcard-top">
-          <span class="vdot vdot-{{ 'awaiting' if t.status == 'submitted' else ('overdue' if t.status == 'declined' or late else 'pending') }}" aria-hidden="true"></span>
-          <b class="vcard-title">{{ t.title }}</b>
-          {% if t.status == 'submitted' %}<span class="vstate vstate-warn">На проверке</span>
-          {% elif t.status == 'declined' %}<span class="vstate vstate-bad">Возвращена</span>
-          {% else %}<span class="vstate">К выполнению</span>{% endif %}
-        </div>
-        <div class="vcard-meta">
-          <span class="vmeta">Дедлайн: {{ t.due_date }} {{ t.due_time }}</span>
-          {% if t.kpi_impact %}<span class="vmeta">KPI: +{{ t.bonus_amount|num }}{% if t.penalty_amount %} / −{{ t.penalty_amount|num }}{% endif %}</span>{% endif %}
-        </div>
-        {% if t.detail %}<p class="vdetail">{{ t.detail }}</p>{% endif %}
-        {% include "_attachment_pill.html" %}
-        {% if t.status == 'declined' and t.review_comment %}
-        <div class="vnote">Фаундер: «{{ t.review_comment }}» — сдайте задачу снова.</div>
-        {% endif %}
-        {% if t.status in ('todo', 'declined') and can_submit and not closed %}
-        <form method="post" action="/w/{{ dept.slug }}/custom/{{ t.id }}/submit" class="vreview">
-          <textarea class="vauto" name="comment" rows="1" maxlength="4000" placeholder="Комментарий (необязательно)" aria-label="Комментарий"></textarea>
-          <div class="vactions"><button class="primary" type="submit">Сдано</button></div>
-        </form>
-        {% endif %}
-      </article>
-      {% endfor %}
-      {{ list_end() }}
-      {% if not custom_tasks %}<p class="vempty">Задач от фаундера нет.</p>{% endif %}
+      {% with work_items=[] %}{% include "_assigned_board.html" %}{% endwith %}
     </details>
   </section>
 

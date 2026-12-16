@@ -378,9 +378,10 @@ def test_custom_task_review_flow(client, db):
     _login(client, "f@x.io")
     client.post("/d/finance/custom-tasks", data={
         "title": "Сверка с банком", "due_date": f"{month}-05", "due_time": "12:00",
+        "kpi_impact": "on", "bonus_amount": "100", "penalty_amount": "0",
     }, follow_redirects=False)
     task = s.scalar(select(CustomTask))
-    assert task.status == "todo"
+    assert task.status == "todo" and task.kpi_impact
 
     _login(client, "e@x.io")
     r = client.post(f"/w/finance/custom/{task.id}/submit", data={"comment": "готово"},
@@ -420,8 +421,49 @@ def test_custom_task_review_flow(client, db):
     assert s.get(CustomTask, task.id).status == "accepted"
     page = client.get(accepted.headers["location"])
     assert [item["status"] for item in page.context["today"]["items"] if item["id"] == task.id] == ["done"]
-    assert 'class="vcard vcard-done queue-item"' in page.text
-    assert f'action="/d/finance/custom-tasks/{task.id}/review"' not in page.text
+    assert 'data-status="accepted"' in page.text  # custom tasks live on the assigned board, not the queue
+    assert "Вернуть в работу" in page.text  # accepted tasks can still be returned by the founder
+
+
+def test_custom_task_start_and_auto_accept(client, db):
+    s, dept, rec, maker = db
+    month = current_month()
+    _login(client, "f@x.io")
+    client.post("/d/finance/custom-tasks", data={
+        "title": "Без KPI", "due_date": f"{month}-05", "due_time": "12:00"}, follow_redirects=False)
+    task = s.scalar(select(CustomTask))
+
+    _login(client, "e@x.io")
+    page = client.get("/w/finance").text
+    assert f"/w/finance/custom/{task.id}/start" in page
+    assert client.post(f"/w/finance/custom/{task.id}/start", follow_redirects=False).status_code == 303
+    s.expire_all()
+    assert s.get(CustomTask, task.id).status == "in_progress"
+    # second start is rejected, status unchanged
+    client.post(f"/w/finance/custom/{task.id}/start", follow_redirects=False)
+    assert s.get(CustomTask, task.id).status == "in_progress"
+
+    client.post(f"/w/finance/custom/{task.id}/submit", data={"comment": "ok"}, follow_redirects=False)
+    s.expire_all()
+    t = s.get(CustomTask, task.id)
+    assert t.status == "accepted" and not t.reviewed_by and t.reviewed_at
+    assert "Принято автоматически" in client.get("/w/finance").text
+
+    # founder can return it; comment is required
+    _login(client, "f@x.io")
+    url = f"/d/finance/custom-tasks/{task.id}/review"
+    client.post(url, data={"decision": "decline", "comment": ""}, follow_redirects=False)
+    s.expire_all()
+    assert s.get(CustomTask, task.id).status == "accepted"
+    client.post(url, data={"decision": "decline", "comment": "переделать", "from": "assigned"}, follow_redirects=False)
+    s.expire_all()
+    assert s.get(CustomTask, task.id).status == "declined"
+    # employee can resubmit the returned task
+    _login(client, "e@x.io")
+    assert "переделать" in client.get("/w/finance").text
+    client.post(f"/w/finance/custom/{task.id}/submit", data={"comment": ""}, follow_redirects=False)
+    s.expire_all()
+    assert s.get(CustomTask, task.id).status == "accepted"
 
 
 def test_strategic_task_flow(client, db):

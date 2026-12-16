@@ -169,8 +169,8 @@ def custom_review(request: Request, slug: str, task_id: str, form: dict = Depend
     run_action(request, db, lambda: review_custom_task(db, dept, user, task_id,
                                                        form.get("decision", ""), form.get("comment", "")),
                "Решение по задаче сохранено.")
-    if form.get("from") == "assigned":
-        return _redirect(slug, "assigned", queue_month)
+    if form.get("from") in ("assigned", "work"):
+        return _redirect(slug, form["from"], queue_month)
     return _redirect(slug, "today", queue_month) if queue_month else _redirect(slug, "custom")
 
 
