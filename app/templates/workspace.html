@@ -31,7 +31,7 @@
   <nav class="vtiles" role="tablist" aria-label="Разделы">
     {% if own_work %}
     <a href="#work" data-tab="work" role="tab" class="vtile{{ ' vtile-main' if default_pane == 'work' else '' }}">
-      <span class="vtile-ico">{{ icons.i('tasks') }}</span><span class="vtile-label">Моя работа</span><span class="vtile-num">{{ work_items|length }}</span></a>
+      <span class="vtile-ico">{{ icons.i('tasks') }}</span><span class="vtile-label">Моя работа</span><span class="vtile-num">{{ work_items|length + (custom_tasks|selectattr('status', 'equalto', 'todo')|list|length) }}</span></a>
     {% endif %}
     <a href="#tab-tasks" data-tab="tasks" role="tab" class="vtile{{ '' if own_work and default_pane == 'work' else ' vtile-main' }}">
       <span class="vtile-ico">{{ icons.i('tasks') }}</span>

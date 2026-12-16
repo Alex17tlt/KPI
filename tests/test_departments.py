@@ -424,6 +424,13 @@ def test_accounting_founder_assignment_is_listed_as_new(client, db, admin):
     page = client.get("/d/akkaunting").text
     todo = page.split('data-col="todo"', 1)[1].split('data-col="in_progress"', 1)[0]
     assert "Выдать аккаунты" in todo
+    client.post("/d/akkaunting/custom-tasks", data={
+        "title": "Выдать кабинеты", "detail": "По заявкам баинга", "due_date": "2030-01-06", "due_time": "18:00",
+    })
+    page = client.get("/d/akkaunting").text
+    todo = page.split('data-col="todo"', 1)[1].split('data-col="in_progress"', 1)[0]
+    assert "Выдать кабинеты" in todo and "От фаундера" in todo
+    assert "Выдать кабинеты" in client.get("/dashboard").text
 
 
 def test_founder_assigns_work_with_deadline_and_dashboard_shows_in_progress(client, db, admin):

@@ -1,8 +1,9 @@
 {% set cols = [('todo', 'Новые'), ('in_progress', 'В работе'), ('done', 'Сделано')] %}
 {% set board = {'todo': [], 'in_progress': [], 'done': []} %}
 {% for t in work_items %}{% if t.status in board %}{% set _ = board[t.status].append(t) %}{% endif %}{% endfor %}
+{% set founder_new = custom_tasks|default([])|selectattr('status', 'equalto', 'todo')|list %}
 <details class="card vsec" id="work" open>
-  <summary class="h2">{{ 'Моя работа' if can_edit_work else 'Работа сотрудника' }} <span class="muted">({{ work_items|length }})</span></summary>
+  <summary class="h2">{{ 'Моя работа' if can_edit_work else 'Работа сотрудника' }} <span class="muted">({{ work_items|length + founder_new|length }})</span></summary>
   <p class="muted small">Новые → «Начать» → в работе → «Сделано». На бонус не влияет.</p>
   {% if can_manage_work %}
   <details class="sub-fold task-create" open>
@@ -19,8 +20,24 @@
   <div class="work-board">
   {% for key, label in cols %}
     <div class="work-col" data-col="{{ key }}">
-      <h3 class="work-col-h">{{ label }} <span class="muted">{{ board[key]|length }}</span></h3>
+      <h3 class="work-col-h">{{ label }} <span class="muted">{{ board[key]|length + (founder_new|length if key == 'todo' else 0) }}</span></h3>
       <div class="work-col-body">
+      {% if key == 'todo' %}
+      {% for t in founder_new %}
+      <article class="vcard vitem" data-status="todo">
+        <div class="vcard-top">
+          <span class="vdot vdot-pending" aria-hidden="true"></span>
+          <b class="vcard-title">{{ t.title }}</b>
+        </div>
+        <div class="vcard-meta">
+          <span class="vmeta{{ ' vmeta-bad' if t.due_date < work_today }}">Дедлайн: {{ t.due_date }} {{ t.due_time }}</span>
+          <span class="vmeta">От фаундера</span>
+        </div>
+        {% if t.detail %}<div class="pre">{{ t.detail }}</div>{% endif %}
+        <a class="vlink" href="#custom">Открыть в «Задачи от фаундера» →</a>
+      </article>
+      {% endfor %}
+      {% endif %}
       {% for t in board[key] %}
       <article class="vcard vitem" data-status="{{ t.status }}">
         <div class="vcard-top">
@@ -65,7 +82,7 @@
         {% endif %}
       </article>
       {% else %}
-      <p class="vempty">Пусто</p>
+      {% if not (key == 'todo' and founder_new) %}<p class="vempty">Пусто</p>{% endif %}
       {% endfor %}
       </div>
     </div>

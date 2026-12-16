@@ -1,10 +1,12 @@
+from types import SimpleNamespace
+
 from fastapi import APIRouter, Depends, Request
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from app.db import get_db
 from app.engine import local_date, utcnow
-from app.models import MonthRecord, User
+from app.models import CustomTask, MonthRecord, User
 from app.permissions import can_view_overview, ensure
 from app.security import current_user
 from app.services.actions import ensure_current_month
@@ -49,7 +51,11 @@ def dashboard(request: Request, user: User = Depends(current_user), db: Session 
         work = None
         if logs_own_work(dept):
             board = work_board(list_work_items(db, dept))
-            work = {"new": board["todo"], "active": board["in_progress"],
+            fresh = [SimpleNamespace(title=t.title, deadline=t.deadline) for t in board["todo"]]
+            fresh += [SimpleNamespace(title=t.title, deadline=t.due_date) for t in db.scalars(
+                select(CustomTask).where(CustomTask.department_id == dept.id, CustomTask.status == "todo")
+                .order_by(CustomTask.due_date, CustomTask.due_time))]
+            work = {"new": fresh, "active": board["in_progress"],
                     "counts": {k: len(v) for k, v in board.items()}}
         rows.append({"dept": dept, "trend": trend, "current": current, "attention": att, "work": work})
     def sort_key(r):  # worst score first; departments without a score % (variable/fixed pay) go last
