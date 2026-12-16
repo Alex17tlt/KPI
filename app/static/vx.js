@@ -40,4 +40,14 @@
     apply();
   }
   document.querySelectorAll('[data-vlist]').forEach(initList);
+
+  function syncKpi(box) {
+    var form = box.form || (box.closest && box.closest('form'));
+    if (!form) return;
+    form.querySelectorAll('[data-kpi-fields]').forEach(function (el) { el.hidden = !box.checked; });
+  }
+  document.addEventListener('change', function (e) {
+    if (e.target && e.target.matches && e.target.matches('[data-kpi-toggle]')) syncKpi(e.target);
+  });
+  document.querySelectorAll('[data-kpi-toggle]').forEach(syncKpi);
 })();

@@ -9,9 +9,9 @@
       <label>Название<input name="title" maxlength="300" required></label>
       <label>Дедлайн<input type="date" name="deadline"></label>
       <label class="wide">Описание<textarea name="detail" rows="2" maxlength="4000"></textarea></label>
-      <label class="checkbox"><input type="checkbox" name="kpi_impact"> Влияет на KPI</label>
-      <label>+ если выполнена<input name="bonus_amount" inputmode="decimal" value="0"></label>
-      <label>− если не выполнена<input name="penalty_amount" inputmode="decimal" value="0"></label>
+      <label class="checkbox"><input type="checkbox" name="kpi_impact" data-kpi-toggle> Влияет на KPI</label>
+      <label data-kpi-fields hidden>+ если выполнена<input name="bonus_amount" inputmode="decimal" value="0"></label>
+      <label data-kpi-fields hidden>− если не выполнена<input name="penalty_amount" inputmode="decimal" value="0"></label>
       <div><button class="primary">Создать</button></div>
     </form>
   </details>
@@ -49,9 +49,9 @@
         <label>Название<input name="title" value="{{ t.title }}" maxlength="300" required></label>
         <label>Дедлайн<input type="date" name="deadline" value="{{ t.deadline or '' }}"></label>
         <label>Описание<textarea class="vauto" name="detail" rows="2" maxlength="4000">{{ t.detail }}</textarea></label>
-        <label class="checkbox"><input type="checkbox" name="kpi_impact" {{ 'checked' if t.kpi_impact }}> Влияет на KPI</label>
-        <label>+ если выполнена<input name="bonus_amount" value="{{ t.bonus_amount|plain }}"></label>
-        <label>− если не выполнена<input name="penalty_amount" value="{{ t.penalty_amount|plain }}"></label>
+        <label class="checkbox"><input type="checkbox" name="kpi_impact" data-kpi-toggle {{ 'checked' if t.kpi_impact }}> Влияет на KPI</label>
+        <label data-kpi-fields{{ '' if t.kpi_impact else ' hidden' }}>+ если выполнена<input name="bonus_amount" value="{{ t.bonus_amount|plain }}"></label>
+        <label data-kpi-fields{{ '' if t.kpi_impact else ' hidden' }}>− если не выполнена<input name="penalty_amount" value="{{ t.penalty_amount|plain }}"></label>
         <div class="row"><button>Сохранить</button></div>
       </form>
     </details>

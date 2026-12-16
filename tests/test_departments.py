@@ -436,6 +436,7 @@ def test_accounting_founder_assignment_is_listed_as_new(client, db, admin):
     todo = page.split('data-col="todo"', 1)[1].split('data-col="in_progress"', 1)[0]
     assert "Настроить инфраструктуру" in todo
     assert "KPI: +50" in todo
+    assert 'data-kpi-fields hidden>+ если выполнена' in page
     assert "Проверить прогрев" in todo
     assert "Открыть в «Задачи от фаундера»" not in todo
 
