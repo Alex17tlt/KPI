@@ -8,6 +8,7 @@ from app.models import MonthRecord, User
 from app.permissions import can_view_overview, ensure
 from app.security import current_user
 from app.services.actions import ensure_current_month
+from app.services.assignments import list_work_items, logs_own_work, work_board
 from app.services.daily import today_view
 from app.services.departments import list_departments
 from app.services.months import current_month, rules_of, safe_calc
@@ -45,7 +46,11 @@ def dashboard(request: Request, user: User = Depends(current_user), db: Session 
                                           current["rules"], now=now)
         unclosed = [r.month for r in recs if r.month < month and not r.closure_json]
         att = attention(current.get("calc") if current else None, current.get("rules") if current else None, unclosed)
-        rows.append({"dept": dept, "trend": trend, "current": current, "attention": att})
+        work = None
+        if logs_own_work(dept):
+            board = work_board(list_work_items(db, dept))
+            work = {"active": board["in_progress"], "counts": {k: len(v) for k, v in board.items()}}
+        rows.append({"dept": dept, "trend": trend, "current": current, "attention": att, "work": work})
     def sort_key(r):  # worst score first; departments without a score % (variable/fixed pay) go last
         c = r["current"]
         return c["score"] if c and "score" in c and c["calc"].needs_tasks else 1000

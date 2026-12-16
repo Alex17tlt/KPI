@@ -223,8 +223,15 @@ def logs_own_work(dept: Department) -> bool:
 def list_work_items(db: Session, dept: Department) -> list[WorkItem]:
     rows = list(db.scalars(select(WorkItem).where(WorkItem.department_id == dept.id)))
     rows.sort(key=lambda item: item.created_at, reverse=True)
-    rows.sort(key=lambda item: item.status != "in_progress")
+    rows.sort(key=lambda item: item.deadline or "9999-99-99")   # earliest deadline first, none last
     return rows
+
+
+def work_board(items: list[WorkItem]) -> dict[str, list[WorkItem]]:
+    board: dict[str, list[WorkItem]] = {"todo": [], "in_progress": [], "done": []}
+    for item in items:
+        board.setdefault(item.status, []).append(item)
+    return board
 
 
 def _work_item(db: Session, dept: Department, item_id: str) -> WorkItem:
@@ -240,17 +247,19 @@ def _ensure_own_work(dept: Department) -> None:
         raise ActionError("Свои задачи доступны только отделу без расписания.")
 
 
-def create_work_item(db: Session, dept: Department, user: User, form: dict) -> None:
+def create_work_item(db: Session, dept: Department, user: User, form: dict, assign: bool = False) -> None:
+    """`assign=True` when a founder sets the task for the department's employees."""
     _ensure_own_work(dept)
     item = WorkItem(
         id=new_id(), department_id=dept.id,
         title=_text(form.get("title"), "Название", 300),
         detail=_text(form.get("detail"), "Описание", 4000),
-        status="in_progress", author_name=user.display_name, created_by_id=user.id,
+        deadline=_date(form.get("deadline"), "Дедлайн"),
+        status="todo", author_name=user.display_name, created_by_id=user.id,
         created_at=now_iso(), updated_at=now_iso())
     db.add(item)
-    log_action(db, "work_item_add", user, department_id=dept.id, details={
-        "task_id": item.id, "title": item.title, "detail": item.detail})
+    log_action(db, "work_item_assign" if assign else "work_item_add", user, department_id=dept.id, details={
+        "task_id": item.id, "title": item.title, "detail": item.detail, "deadline": item.deadline or ""})
     db.commit()
 
 
@@ -259,6 +268,7 @@ def update_work_item(db: Session, dept: Department, user: User, item_id: str, fo
     before = {"title": item.title, "detail": item.detail}
     item.title = _text(form.get("title"), "Название", 300)
     item.detail = _text(form.get("detail"), "Описание", 4000)
+    item.deadline = _date(form.get("deadline"), "Дедлайн")
     item.updated_at = now_iso()
     log_action(db, "work_item_edit", user, department_id=dept.id, details={
         "task_id": item.id, "title": item.title, "detail": item.detail, "before": before})
@@ -267,7 +277,7 @@ def update_work_item(db: Session, dept: Department, user: User, item_id: str, fo
 
 def set_work_status(db: Session, dept: Department, user: User, item_id: str, status: str) -> None:
     item = _work_item(db, dept, item_id)
-    if status not in ("in_progress", "done"):
+    if status not in ("todo", "in_progress", "done"):
         raise ActionError("Неизвестный статус.")
     before = item.status
     item.status = status

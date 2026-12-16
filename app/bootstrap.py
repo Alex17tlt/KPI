@@ -44,6 +44,16 @@ def bootstrap(db: Session) -> None:
         log.warning("Миграция колонок users: %s", e)
         db.rollback()
 
+    try:
+        work_cols = {row[1] for row in db.execute(text("PRAGMA table_info(work_items)"))}
+        if work_cols and "deadline" not in work_cols:
+            db.execute(text("ALTER TABLE work_items ADD COLUMN deadline VARCHAR(10)"))
+            log.info("Добавлена колонка deadline в work_items")
+        db.commit()
+    except Exception as e:
+        log.warning("Миграция колонок work_items: %s", e)
+        db.rollback()
+
     if settings.ADMIN_EMAIL and settings.ADMIN_PASSWORD:
         admin = db.scalar(select(User).where(User.email == settings.ADMIN_EMAIL))
         if admin is None:

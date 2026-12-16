@@ -208,7 +208,8 @@ class WorkItem(Base):
     department_id: Mapped[int] = mapped_column(ForeignKey("departments.id", ondelete="CASCADE"), index=True)
     title: Mapped[str] = mapped_column(String(300))
     detail: Mapped[str] = mapped_column(Text)
-    status: Mapped[str] = mapped_column(String(20), default="in_progress")  # in_progress | done
+    status: Mapped[str] = mapped_column(String(20), default="todo")  # todo | in_progress | done
+    deadline: Mapped[str | None] = mapped_column(String(10), nullable=True)
     author_name: Mapped[str] = mapped_column(String(200), default="")
     created_by_id: Mapped[int | None] = mapped_column(ForeignKey("users.id", ondelete="SET NULL"), nullable=True)
     created_at: Mapped[str] = mapped_column(String(30), default=now_iso)

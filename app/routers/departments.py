@@ -14,9 +14,10 @@ from app.services.actions import (add_issue, build_preview, close_month, confirm
                                   open_month, reopen_month, review_task, save_rule_edits, set_metrics,
                                   set_repeat, void_issue)
 from app.services.assignments import (add_strategic_comment, create_custom_task, create_strategic_task,
-                                      delete_custom_task, delete_strategic_task, list_work_items, logs_own_work,
-                                      review_custom_task, set_strategic_status, update_custom_task,
-                                      update_strategic_task)
+                                      create_work_item, delete_custom_task, delete_strategic_task,
+                                      delete_work_item, list_work_items, logs_own_work, review_custom_task,
+                                      set_strategic_status, set_work_status, update_custom_task,
+                                      update_strategic_task, update_work_item)
 from app.services.daily import today_view
 from app.services.departments import department_rules
 from app.services.months import current_month, find_month, month_list, review_state, rules_of, safe_calc
@@ -41,9 +42,11 @@ def department_month(request: Request, slug: str, month: str | None = None, stat
     own_work = logs_own_work(dept)
     ctx = {"dept": dept, "month": month, "rec": rec, "months": months, "block": block,
            "own_work": own_work, "work_items": list_work_items(db, dept) if own_work else [],
-           "can_edit_work": False}
+           "can_edit_work": False, "can_manage_work": user.is_founder and own_work,
+           "work_base": f"/d/{dept.slug}"}
     now = utcnow()
     today = local_date(now, department_rules(dept).timezone)
+    ctx["work_today"] = today.isoformat()
     ctx["default_start"] = today.isoformat() if (month == cur and not months) else f"{month}-01"
     if rec is None:
         return render(request, "dept_month.html", **ctx)
@@ -198,6 +201,39 @@ def strategic_status_route(request: Request, slug: str, task_id: str, form: dict
     run_action(request, db, lambda: set_strategic_status(db, dept, user, task_id, form.get("status", "")),
                "Статус обновлён.")
     return _redirect(slug, "strategic")
+
+
+@router.post("/d/{slug}/work")
+def work_create(request: Request, slug: str, form: dict = Depends(form_dict),
+                user: User = Depends(require_founder), db: Session = Depends(get_db)):
+    dept = get_department(db, slug)
+    run_action(request, db, lambda: create_work_item(db, dept, user, form, assign=True), "Задача поставлена.")
+    return _redirect(slug, "work")
+
+
+@router.post("/d/{slug}/work/{item_id}/edit")
+def work_edit(request: Request, slug: str, item_id: str, form: dict = Depends(form_dict),
+              user: User = Depends(require_founder), db: Session = Depends(get_db)):
+    dept = get_department(db, slug)
+    run_action(request, db, lambda: update_work_item(db, dept, user, item_id, form), "Задача изменена.")
+    return _redirect(slug, "work")
+
+
+@router.post("/d/{slug}/work/{item_id}/status")
+def work_status(request: Request, slug: str, item_id: str, form: dict = Depends(form_dict),
+                user: User = Depends(require_founder), db: Session = Depends(get_db)):
+    dept = get_department(db, slug)
+    run_action(request, db, lambda: set_work_status(db, dept, user, item_id, form.get("status", "")),
+               "Статус обновлён.")
+    return _redirect(slug, "work")
+
+
+@router.post("/d/{slug}/work/{item_id}/delete")
+def work_delete(request: Request, slug: str, item_id: str,
+                user: User = Depends(require_founder), db: Session = Depends(get_db)):
+    dept = get_department(db, slug)
+    run_action(request, db, lambda: delete_work_item(db, dept, user, item_id), "Задача удалена.")
+    return _redirect(slug, "work")
 
 
 @router.post("/d/{slug}/strategic/{task_id}/comment")

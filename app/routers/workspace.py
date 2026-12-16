@@ -17,7 +17,7 @@ from app.services.assignments import (add_strategic_comment, create_work_item, d
                                       set_work_status, submit_custom_task, update_work_item)
 from app.services.attachments import AttachmentHistory, attachment_upload, is_document_url
 from app.services.daily import open_custom_tasks
-from app.services.departments import list_departments
+from app.services.departments import department_rules, list_departments
 from app.services.months import current_month, find_month, month_list, review_state, rules_of, safe_calc
 from app.services.visuals import metric_cards
 from app.web import form_dict, form_int, render, run_action
@@ -78,6 +78,9 @@ def workspace(
         "own_work": own_work,
         "work_items": list_work_items(db, dept) if own_work else [],
         "can_edit_work": can_submit and own_work,
+        "can_manage_work": can_submit and own_work,
+        "work_base": f"/w/{dept.slug}",
+        "work_today": local_date(utcnow(), department_rules(dept).timezone).isoformat(),
     }
     if rec is None:
         return render(request, "workspace.html", **ctx)

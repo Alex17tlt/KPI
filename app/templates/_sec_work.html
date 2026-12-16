@@ -1,56 +1,74 @@
-{% from "_v_lists.html" import list_start, list_end %}
-{% set work_labels = {'in_progress': 'В работе', 'done': 'Сделано'} %}
+{% set cols = [('todo', 'Новые'), ('in_progress', 'В работе'), ('done', 'Сделано')] %}
+{% set board = {'todo': [], 'in_progress': [], 'done': []} %}
+{% for t in work_items %}{% if t.status in board %}{% set _ = board[t.status].append(t) %}{% endif %}{% endfor %}
 <details class="card vsec" id="work" open>
   <summary class="h2">{{ 'Моя работа' if can_edit_work else 'Работа сотрудника' }} <span class="muted">({{ work_items|length }})</span></summary>
-  <p class="muted small">Список того, над чем сотрудник работает сейчас. На бонус не влияет.</p>
-  {% if can_edit_work %}
+  <p class="muted small">Новые → «Начать» → в работе → «Сделано». На бонус не влияет.</p>
+  {% if can_manage_work %}
   <details class="sub-fold task-create" open>
-    <summary><span class="task-create-plus" aria-hidden="true">+</span> Добавить задачу</summary>
-    <form method="post" action="/w/{{ dept.slug }}/work" class="grid-form">
+    <summary><span class="task-create-plus" aria-hidden="true">+</span> {{ 'Поставить задачу' if user.is_founder and not can_edit_work else 'Добавить задачу' }}</summary>
+    <form method="post" action="{{ work_base }}/work" class="grid-form">
       <label>Название<input name="title" maxlength="300" required></label>
-      <label class="wide">Что сейчас делаю<textarea name="detail" rows="3" maxlength="4000" required placeholder="Коротко: что это и зачем, без внутренних деталей процесса"></textarea></label>
+      <label>Дедлайн (необязательно)<input type="date" name="deadline"></label>
+      <label class="wide">Описание<textarea name="detail" rows="3" maxlength="4000" required placeholder="Коротко: что это и зачем, без внутренних деталей процесса"></textarea></label>
       <div><button class="primary">Добавить</button></div>
     </form>
   </details>
   {% endif %}
 
-  {{ list_start() }}
-  {% for t in work_items %}
-  <article class="vcard vitem" data-status="{{ t.status }}" data-text="{{ (t.title ~ ' ' ~ t.detail)|lower }}">
-    <div class="vcard-top">
-      <span class="vdot vdot-{{ 'done' if t.status == 'done' else 'awaiting' }}" aria-hidden="true"></span>
-      <b class="vcard-title">{{ t.title }}</b>
-      <span class="vstate {{ 'vstate-good' if t.status == 'done' else 'vstate-warn' }}">{{ work_labels.get(t.status, t.status) }}</span>
-    </div>
-    <div class="vcard-meta">
-      <span class="vmeta">{{ t.author_name }} · {{ t.updated_at|msk }}</span>
-    </div>
-    <div class="pre">{{ t.detail }}</div>
-    {% if can_edit_work %}
-    <div class="vrow-actions">
-      {% if t.status != 'done' %}
-      <form method="post" action="/w/{{ dept.slug }}/work/{{ t.id }}/status">
-        <input type="hidden" name="status" value="done"><button class="vbtn-sm primary">Сделано</button>
-      </form>
+  <div class="work-board">
+  {% for key, label in cols %}
+    <div class="work-col" data-col="{{ key }}">
+      <h3 class="work-col-h">{{ label }} <span class="muted">{{ board[key]|length }}</span></h3>
+      <div class="work-col-body">
+      {% for t in board[key] %}
+      <article class="vcard vitem" data-status="{{ t.status }}">
+        <div class="vcard-top">
+          <span class="vdot vdot-{{ 'done' if t.status == 'done' else ('pending' if t.status == 'todo' else 'awaiting') }}" aria-hidden="true"></span>
+          <b class="vcard-title">{{ t.title }}</b>
+        </div>
+        <div class="vcard-meta">
+          {% if t.deadline %}<span class="vmeta{{ ' vmeta-bad' if t.status != 'done' and t.deadline < work_today }}">Дедлайн: {{ t.deadline }}</span>{% endif %}
+          <span class="vmeta">{{ t.author_name }} · {{ t.updated_at|msk }}</span>
+        </div>
+        <div class="pre">{{ t.detail }}</div>
+        {% if can_manage_work %}
+        <div class="vrow-actions">
+          {% if t.status == 'todo' %}
+          <form method="post" action="{{ work_base }}/work/{{ t.id }}/status">
+            <input type="hidden" name="status" value="in_progress"><button class="vbtn-sm primary">Начать</button>
+          </form>
+          {% elif t.status == 'in_progress' %}
+          <form method="post" action="{{ work_base }}/work/{{ t.id }}/status">
+            <input type="hidden" name="status" value="done"><button class="vbtn-sm primary">Сделано</button>
+          </form>
+          <form method="post" action="{{ work_base }}/work/{{ t.id }}/status">
+            <input type="hidden" name="status" value="todo"><button class="vbtn-sm">В «Новые»</button>
+          </form>
+          {% else %}
+          <form method="post" action="{{ work_base }}/work/{{ t.id }}/status">
+            <input type="hidden" name="status" value="in_progress"><button class="vbtn-sm">Снова в работе</button>
+          </form>
+          {% endif %}
+          <form method="post" action="{{ work_base }}/work/{{ t.id }}/delete">
+            <button class="vbtn-sm vbtn-quiet">Удалить</button>
+          </form>
+        </div>
+        <details class="vmore-det"><summary>Изменить</summary>
+          <form method="post" action="{{ work_base }}/work/{{ t.id }}/edit" class="stack">
+            <label>Название<input name="title" value="{{ t.title }}" maxlength="300" required></label>
+            <label>Дедлайн<input type="date" name="deadline" value="{{ t.deadline or '' }}"></label>
+            <label>Описание<textarea class="vauto" name="detail" rows="3" maxlength="4000" required>{{ t.detail }}</textarea></label>
+            <div class="row"><button>Сохранить</button></div>
+          </form>
+        </details>
+        {% endif %}
+      </article>
       {% else %}
-      <form method="post" action="/w/{{ dept.slug }}/work/{{ t.id }}/status">
-        <input type="hidden" name="status" value="in_progress"><button class="vbtn-sm">Снова в работе</button>
-      </form>
-      {% endif %}
-      <form method="post" action="/w/{{ dept.slug }}/work/{{ t.id }}/delete">
-        <button class="vbtn-sm vbtn-quiet">Удалить</button>
-      </form>
+      <p class="vempty">Пусто</p>
+      {% endfor %}
+      </div>
     </div>
-    <details class="vmore-det"><summary>Изменить</summary>
-      <form method="post" action="/w/{{ dept.slug }}/work/{{ t.id }}/edit" class="stack">
-        <label>Название<input name="title" value="{{ t.title }}" maxlength="300" required></label>
-        <label>Описание<textarea class="vauto" name="detail" rows="3" maxlength="4000" required>{{ t.detail }}</textarea></label>
-        <div class="row"><button>Сохранить</button></div>
-      </form>
-    </details>
-    {% endif %}
-  </article>
   {% endfor %}
-  {{ list_end() }}
-  {% if not work_items %}<p class="vempty">Пока ничего не описано.</p>{% endif %}
+  </div>
 </details>

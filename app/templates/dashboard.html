@@ -95,6 +95,23 @@
     </div>
   {% endif %}
 
+  {% if row.work %}
+  <div class="dept-work">
+    <div class="dept-work-h">В работе
+      <span class="badge-chip chip-neutral">Новые: {{ row.work.counts.todo }}</span>
+      <span class="badge-chip chip-good">Сделано: {{ row.work.counts.done }}</span>
+    </div>
+    {% if row.work.active %}
+    <ul class="dept-work-list">
+      {% for t in row.work.active[:4] %}
+      <li><a href="/d/{{ slug }}#work">{{ t.title }}</a>{% if t.deadline %}<span class="muted">до {{ t.deadline }}</span>{% endif %}</li>
+      {% endfor %}
+    </ul>
+    {% if row.work.active|length > 4 %}<a class="muted small" href="/d/{{ slug }}#work">+{{ row.work.active|length - 4 }} ещё</a>{% endif %}
+    {% else %}<span class="muted small">Нет задач в работе</span>{% endif %}
+  </div>
+  {% endif %}
+
   {% if row.attention %}
     <ul class="attention">{% for a in row.attention %}<li>{{ a }}</li>{% endfor %}</ul>
   {% endif %}

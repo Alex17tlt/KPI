@@ -361,7 +361,15 @@ def test_fixed_salary_employee_describes_current_work_without_changing_pay(clien
     assert "Релиз API" in saved.text and "Собираю эндпоинт выгрузки для отчёта." in saved.text
     s.expire_all()
     item = s.scalar(select(WorkItem).where(WorkItem.department_id == dept_id))
-    assert item.status == "in_progress" and item.author_name == "Разработчик"
+    assert item.status == "todo" and item.author_name == "Разработчик" and item.deadline is None
+    bad = client.post("/w/razrabotka/work", data={"title": "X", "detail": "Y", "deadline": "31.12"},
+                      follow_redirects=True)
+    assert "некорректная дата" in bad.text
+    started = client.post(f"/w/razrabotka/work/{item.id}/status", data={"status": "in_progress"},
+                          follow_redirects=False)
+    assert started.status_code == 303
+    s.expire_all()
+    assert s.scalar(select(WorkItem).where(WorkItem.id == item.id)).status == "in_progress"
     done = client.post(f"/w/razrabotka/work/{item.id}/status", data={"status": "done"}, follow_redirects=False)
     assert done.status_code == 303
     s.expire_all()
@@ -386,6 +394,38 @@ def test_fixed_salary_employee_describes_current_work_without_changing_pay(clien
     assert "без расписания" in blocked.text
     s.expire_all()
     assert s.scalar(select(WorkItem).where(WorkItem.title == "Чужая")) is None
+
+
+def test_founder_assigns_work_with_deadline_and_dashboard_shows_in_progress(client, db, admin):
+    from app.models import WorkItem
+    s = db[0]
+    cur = current_month()
+    _login(client, "a@x.io")
+    _create(client, name="Разработка", type="fixed_salary", salary="150000", kpi_holder="")
+    client.post("/d/razrabotka/months", data={"month": cur, "start_date": f"{cur}-01"})
+    dept_id = s.scalar(select(Department.id).where(Department.slug == "razrabotka"))
+    s.add(User(email="d@x.io", password_hash=hash_password("pass-word-1"), role="employee", status="active",
+               department_id=dept_id, full_name="Разработчик"))
+    s.commit()
+
+    client.post("/d/razrabotka/work", data={"title": "Новая А", "detail": "d", "deadline": "2030-01-05"})
+    client.post("/d/razrabotka/work", data={"title": "Идёт Б", "detail": "d"})
+    client.post("/d/razrabotka/work", data={"title": "Готово В", "detail": "d"})
+    s.expire_all()
+    items = {i.title: i for i in s.scalars(select(WorkItem))}
+    assert items["Новая А"].status == "todo" and items["Новая А"].deadline == "2030-01-05"
+    client.post(f"/d/razrabotka/work/{items['Идёт Б'].id}/status", data={"status": "in_progress"})
+    client.post(f"/d/razrabotka/work/{items['Готово В'].id}/status", data={"status": "done"})
+
+    dash = client.get("/dashboard").text
+    assert "Идёт Б" in dash and "Новая А" not in dash and "Готово В" not in dash
+
+    client.cookies.clear()
+    _login(client, "d@x.io")
+    page = client.get("/w/razrabotka").text
+    assert "Новая А" in page and "Дедлайн: 2030-01-05" in page and 'data-col="todo"' in page
+    assert client.post("/d/razrabotka/work", data={"title": "Z", "detail": "z"},
+                       follow_redirects=False).status_code == 403
 
 
 # ── analytics: daily report, violation days -> share of bonus ────────────────
