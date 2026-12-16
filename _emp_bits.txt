@@ -1,0 +1,222 @@
+<button type="button" class="theme-toggle" id="theme-toggle" aria-pressed="false" hidden>
+      <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true"><path d="M20 15a8 8 0 0 1-11-11 8.5 8.5 0 1 0 11 11Z"/></svg>
+---
+<button class="link me-logout">Выйти</button>
+---
+<summary><svg class="vi" viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 4 2.5 20h19z"/><path d="M12 10v4m0 3h.01"/></svg><b>Просроченные задачи</b><span class="count-pill c
+---
+<summary>Вложение к задаче <span class="muted small">(необязательно)</span></summary>
+---
+<button class="primary" type="submit">Сдать задачу</button>
+---
+<summary>Вложение к задаче <span class="muted small">(необязательно)</span></summary>
+---
+<button class="primary" type="submit">Сдать задачу</button>
+---
+<summary>Вложение к задаче <span class="muted small">(необязательно)</span></summary>
+---
+<button class="primary" type="submit">Сдать задачу</button>
+---
+<summary>Вложение к задаче <span class="muted small">(необязательно)</span></summary>
+---
+<button class="primary" type="submit">Сдать задачу</button>
+---
+<summary>Вложение к задаче <span class="muted small">(необязательно)</span></summary>
+---
+<button class="primary" type="submit">Сдать задачу</button>
+---
+<summary>Вложение к задаче <span class="muted small">(необязательно)</span></summary>
+---
+<button class="primary" type="submit">Сдать задачу</button>
+---
+<summary>Вложение к задаче <span class="muted small">(необязательно)</span></summary>
+---
+<button class="primary" type="submit">Сдать задачу</button>
+---
+<summary>Вложение к задаче <span class="muted small">(необязательно)</span></summary>
+---
+<button class="primary" type="submit">Сдать задачу</button>
+---
+<summary>Вложение к задаче <span class="muted small">(необязательно)</span></summary>
+---
+<button class="primary" type="submit">Сдать задачу</button>
+---
+<summary>Вложение к задаче <span class="muted small">(необязательно)</span></summary>
+---
+<button class="primary" type="submit">Сдать задачу</button>
+---
+<summary>Вложение к задаче <span class="muted small">(необязательно)</span></summary>
+---
+<button class="primary" type="submit">Сдать задачу</button>
+---
+<summary>Вложение к задаче <span class="muted small">(необязательно)</span></summary>
+---
+<button class="primary" type="submit">Сдать задачу</button>
+---
+<summary>Вложение к задаче <span class="muted small">(необязательно)</span></summary>
+---
+<button class="primary" type="submit">Сдать задачу</button>
+---
+<summary>Вложение к задаче <span class="muted small">(необязательно)</span></summary>
+---
+<button class="primary" type="submit">Сдать задачу</button>
+---
+<summary>Вложение к задаче <span class="muted small">(необязательно)</span></summary>
+---
+<button class="primary" type="submit">Сдать задачу</button>
+---
+<summary>Вложение к задаче <span class="muted small">(необязательно)</span></summary>
+---
+<button class="primary" type="submit">Сдать задачу</button>
+---
+<summary>Вложение к задаче <span class="muted small">(необязательно)</span></summary>
+---
+<button class="primary" type="submit">Сдать задачу</button>
+---
+<summary>Вложение к задаче <span class="muted small">(необязательно)</span></summary>
+---
+<button class="primary" type="submit">Сдать задачу</button>
+---
+<summary>Вложение к задаче <span class="muted small">(необязательно)</span></summary>
+---
+<button class="primary" type="submit">Сдать задачу</button>
+---
+<summary>Вложение к задаче <span class="muted small">(необязательно)</span></summary>
+---
+<button class="primary" type="submit">Сдать задачу</button>
+---
+<summary>Вложение к задаче <span class="muted small">(необязательно)</span></summary>
+---
+<button class="primary" type="submit">Сдать задачу</button>
+---
+<summary>Вложение к задаче <span class="muted small">(необязательно)</span></summary>
+---
+<button class="primary" type="submit">Сдать задачу</button>
+---
+<summary>Вложение к задаче <span class="muted small">(необязательно)</span></summary>
+---
+<button class="primary" type="submit">Сдать задачу</button>
+---
+<summary>Вложение к задаче <span class="muted small">(необязательно)</span></summary>
+---
+<button class="primary" type="submit">Сдать задачу</button>
+---
+<summary>Вложение к задаче <span class="muted small">(необязательно)</span></summary>
+---
+<button class="primary" type="submit">Сдать задачу</button>
+---
+<summary>Вложение к задаче <span class="muted small">(необязательно)</span></summary>
+---
+<button class="primary" type="submit">Сдать задачу</button>
+---
+<summary>Вложение к задаче <span class="muted small">(необязательно)</span></summary>
+---
+<button class="primary" type="submit">Сдать задачу</button>
+---
+<summary>Вложение к задаче <span class="muted small">(необязательно)</span></summary>
+---
+<button class="primary" type="submit">Сдать задачу</button>
+---
+<summary>Вложение к задаче <span class="muted small">(необязательно)</span></summary>
+---
+<button class="primary" type="submit">Сдать задачу</button>
+---
+<summary>Вложение к задаче <span class="muted small">(необязательно)</span></summary>
+---
+<button class="primary" type="submit">Сдать задачу</button>
+---
+<summary>Вложение к задаче <span class="muted small">(необязательно)</span></summary>
+---
+<button class="primary" type="submit">Сдать задачу</button>
+---
+<summary>Вложение к задаче <span class="muted small">(необязательно)</span></summary>
+---
+<button class="primary" type="submit">Сдать задачу</button>
+---
+<summary>Вложение к задаче <span class="muted small">(необязательно)</span></summary>
+---
+<button class="primary" type="submit">Сдать задачу</button>
+---
+<summary>Вложение к задаче <span class="muted small">(необязательно)</span></summary>
+---
+<button class="primary" type="submit">Сдать задачу</button>
+---
+<summary>Вложение к задаче <span class="muted small">(необязательно)</span></summary>
+---
+<button class="primary" type="submit">Сдать задачу</button>
+---
+<summary>Вложение к задаче <span class="muted small">(необязательно)</span></summary>
+---
+<button class="primary" type="submit">Сдать задачу</button>
+---
+<summary>Вложение к задаче <span class="muted small">(необязательно)</span></summary>
+---
+<button class="primary" type="submit">Сдать задачу</button>
+---
+<summary class="h2">Ближайшие 7 дней <span class="muted">(14)</span></summary>
+---
+<summary>Вложение к задаче <span class="muted small">(необязательно)</span></summary>
+---
+<button class="primary" type="submit">Сдать задачу</button>
+---
+<summary>Вложение к задаче <span class="muted small">(необязательно)</span></summary>
+---
+<button class="primary" type="submit">Сдать задачу</button>
+---
+<summary>Вложение к задаче <span class="muted small">(необязательно)</span></summary>
+---
+<button class="primary" type="submit">Сдать задачу</button>
+---
+<summary>Вложение к задаче <span class="muted small">(необязательно)</span></summary>
+---
+<button class="primary" type="submit">Сдать задачу</button>
+---
+<summary>Вложение к задаче <span class="muted small">(необязательно)</span></summary>
+---
+<button class="primary" type="submit">Сдать задачу</button>
+---
+<summary>Вложение к задаче <span class="muted small">(необязательно)</span></summary>
+---
+<button class="primary" type="submit">Сдать задачу</button>
+---
+<summary>Вложение к задаче <span class="muted small">(необязательно)</span></summary>
+---
+<button class="primary" type="submit">Сдать задачу</button>
+---
+<summary>Вложение к задаче <span class="muted small">(необязательно)</span></summary>
+---
+<button class="primary" type="submit">Сдать задачу</button>
+---
+<summary>Вложение к задаче <span class="muted small">(необязательно)</span></summary>
+---
+<button class="primary" type="submit">Сдать задачу</button>
+---
+<summary>Вложение к задаче <span class="muted small">(необязательно)</span></summary>
+---
+<button class="primary" type="submit">Сдать задачу</button>
+---
+<summary>Вложение к задаче <span class="muted small">(необязательно)</span></summary>
+---
+<button class="primary" type="submit">Сдать задачу</button>
+---
+<summary>Вложение к задаче <span class="muted small">(необязательно)</span></summary>
+---
+<button class="primary" type="submit">Сдать задачу</button>
+---
+<summary>Вложение к задаче <span class="muted small">(необязательно)</span></summary>
+---
+<button class="primary" type="submit">Сдать задачу</button>
+---
+<summary>Вложение к задаче <span class="muted small">(необязательно)</span></summary>
+---
+<button class="primary" type="submit">Сдать задачу</button>
+---
+<summary class="h2">Задачи от фаундера <span class="muted">(0)</span></summary>
+---
+<summary class="h2">Стратегические задачи <span class="muted">(0)</span></summary>
+---
+<summary class="h2">Замечания <span class="muted">(0)</span></summary>
+---
+<summary class="h2">Сданные задачи <span class="muted">(0)</span></summary>
+---
+<summary class="h2">Прогноз и премия</summary>

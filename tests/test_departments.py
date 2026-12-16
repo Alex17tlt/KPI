@@ -399,6 +399,8 @@ def test_fixed_salary_employee_describes_current_work_without_changing_pay(clien
     page = client.get("/w/razrabotka")
     assert page.status_code == 200 and "Моя работа" in page.text
     assert 'action="/w/razrabotka/work"' in page.text
+    assert "Добавить задачу" in page.text and "Поставить задачу" not in page.text
+    assert "kpi_impact" not in page.text and 'name="due_time"' not in page.text
     missing = client.post("/w/razrabotka/work", data={"title": "Релиз"}, follow_redirects=True)
     assert "Описание" in missing.text
     s.expire_all()
@@ -426,6 +428,13 @@ def test_fixed_salary_employee_describes_current_work_without_changing_pay(clien
     calc, error = safe_calc(s, rec)
     assert error is None and calc.bonus == 0 and calc.total == 150000
     assert s.scalar(select(WorkItem).where(WorkItem.id == item.id)).status == "done"
+    assigned = client.post("/w/razrabotka/work", data={
+        "title": "Себе в KPI", "detail": "Нельзя назначить", "kpi_impact": "on", "bonus_amount": "10",
+    }, follow_redirects=True)
+    assert "только фаундер" in assigned.text
+    s.expire_all()
+    assert s.scalar(select(WorkItem).where(WorkItem.title == "Себе в KPI")) is None
+    assert s.scalar(select(CustomTask).where(CustomTask.title == "Себе в KPI")) is None
 
     client.cookies.clear()
     _login(client, "f@x.io")
@@ -438,6 +447,9 @@ def test_fixed_salary_employee_describes_current_work_without_changing_pay(clien
 
     client.cookies.clear()
     _login(client, "e@x.io")
+    finance = client.get("/w/finance")
+    assert "Поставить задачу" not in finance.text and "Добавить задачу" not in finance.text
+    assert 'action="/w/finance/work"' not in finance.text and 'action="/d/finance/work"' not in finance.text
     blocked = client.post("/w/finance/work", data={"title": "Чужая", "detail": "У финансов есть расписание"},
                           follow_redirects=True)
     assert "без расписания" in blocked.text

@@ -251,7 +251,10 @@ def _ensure_own_work(dept: Department) -> None:
 
 def create_work_item(db: Session, dept: Department, user: User, form: dict, assign: bool = False, *,
                      attachment_url: str | None = None, attachment_name: str | None = None) -> None:
-    """`assign=True` when a founder sets the task for the department's employees."""
+    """`assign=True` when a founder sets the task for the department's employees.
+    Employees only create their own work, and only in a department without a schedule."""
+    if form.get("kpi_impact") or (assign and not user.is_founder):
+        raise ActionError("Поставить задачу может только фаундер.")
     _ensure_own_work(dept)
     item = WorkItem(
         id=new_id(), department_id=dept.id,
