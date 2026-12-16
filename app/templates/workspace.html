@@ -76,6 +76,7 @@
       </div></div>
     </details>
     {% endif %}
+    {% if not own_work %}<h2 class="work-board-title">Регулярные задачи</h2>{% endif %}
     <div class="vprog">
       <span>Месяц: сдано <b>{{ calc.completed_count }}</b> из {{ calc.total_tasks }}</span>
       <span class="vbar"><i style="width: {{ (100 * calc.completed_count / calc.total_tasks)|round|int if calc.total_tasks else 0 }}%"></i></span>
