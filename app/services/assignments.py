@@ -140,7 +140,7 @@ def review_custom_task(db: Session, dept: Department, user: User, task_id: str,
                           else "Задача уже принята.")
     if decision not in ("accept", "decline"):
         raise ActionError("Укажите решение: принять или отклонить.")
-    comment = _text(comment, "Комментарий", 2000, required=False)
+    comment = _text(comment, "Комментарий", 2000, required=decision == "decline")
     task.review_comment = comment
     task.reviewed_at = now_iso()
     task.reviewed_by = user.display_name

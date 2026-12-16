@@ -97,6 +97,18 @@
 
   {% if row.work %}
   <div class="dept-work">
+    <div class="dept-work-h">Новые <span class="muted">{{ row.work.new|length }}</span></div>
+    {% if row.work.new %}
+    <ul class="dept-work-list">
+      {% for t in row.work.new[:8] %}
+      <li class="dept-work-item">
+        <a class="dept-work-title" href="/d/{{ slug }}#work" title="{{ t.title }}">{{ t.title }}</a>
+        <span class="dept-work-due{{ ' vmeta-bad' if t.deadline and t.deadline < today_iso }}">{{ ('до ' ~ t.deadline) if t.deadline else 'без срока' }}</span>
+      </li>
+      {% endfor %}
+    </ul>
+    {% if row.work.new|length > 8 %}<a class="muted small" href="/d/{{ slug }}#work">+{{ row.work.new|length - 8 }} ещё</a>{% endif %}
+    {% else %}<span class="muted small">Нет новых задач</span>{% endif %}
     <div class="dept-work-h">В работе <span class="muted">{{ row.work.active|length }}</span></div>
     {% if row.work.active %}
     <ul class="dept-work-list">

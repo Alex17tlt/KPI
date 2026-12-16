@@ -62,13 +62,23 @@ def test_open_month_is_provisional_forecast():
 
 
 # ── engine: tracked-only and derived metrics ─────────────────────────────────
-def test_cost_percent_is_derived_and_zero_spend_is_not_an_error():
-    r = calculate_month(acct(300000, expenses=15000), END)
+def _with_derived_cost(st: MonthState) -> MonthState:
+    data = st.rules.model_dump(mode="json")
+    data["metrics"].append({
+        "key": "cost_percent", "label": "Кост", "unit": "%", "min_value": 0, "max_value": 100,
+        "direction": "lower", "ratio": {"numerator": "expenses", "denominator": "spend", "multiplier": 100},
+    })
+    st.rules = Rules.model_validate(data)
+    return st
+
+
+def test_derived_ratio_is_blank_when_the_denominator_is_zero():
+    r = calculate_month(_with_derived_cost(acct(300000, expenses=15000)), END)
     assert r.metric_values["cost_percent"] == pytest.approx(5.0)
-    zero = calculate_month(acct(0, expenses=500), END)
+    zero = calculate_month(_with_derived_cost(acct(0, expenses=500)), END)
     assert zero.metric_values["cost_percent"] is None and zero.bonus == 0
-    assert zero.metric_values["expenses"] == 500                # expenses still shown separately
-    assert calculate_month(acct(300000), END).metric_values["cost_percent"] is None  # expenses not entered
+    assert zero.metric_values["expenses"] == 500
+    assert "cost_percent" not in calculate_month(acct(300000), END).metric_values
 
 
 def test_tracked_metrics_do_not_change_bonus_or_block_closing():
@@ -78,7 +88,7 @@ def test_tracked_metrics_do_not_change_bonus_or_block_closing():
 
 
 def test_entered_value_for_derived_metric_is_ignored():
-    st = acct(300000, expenses=15000)
+    st = _with_derived_cost(acct(300000, expenses=15000))
     st.metrics["cost_percent"] = MetricValue(999, "")
     assert calculate_month(st, END).metric_values["cost_percent"] == pytest.approx(5.0)
 
@@ -103,11 +113,15 @@ def _data(**tweak):
 
 def test_schema_rejects_scoring_by_derived_metric_and_bad_ratio_refs():
     d = _data()
+    d["metrics"].append({
+        "key": "cost_percent", "label": "Кост", "unit": "%", "min_value": 0, "max_value": 100,
+        "ratio": {"numerator": "expenses", "denominator": "spend", "multiplier": 100},
+    })
     d["blocks"][0]["scoring"]["metric"] = "cost_percent"
     with pytest.raises(ValidationError):
         Rules.model_validate(d)
-    d = _data()
-    d["metrics"][3]["ratio"]["denominator"] = "nope"
+    d["blocks"][0]["scoring"]["metric"] = "spend"
+    d["metrics"][-1]["ratio"]["denominator"] = "nope"
     with pytest.raises(ValidationError):
         Rules.model_validate(d)
 
@@ -137,20 +151,20 @@ def _form(**over):
 
 def test_editor_sets_rate_norm_weight_and_keeps_cap_empty():
     rules = load_template("accounting_olesya")
-    e = parse_edits(_form(target_cost_percent="8", weight_fulfilment_percent="2,5", rate_1="0.3"), rules)
+    e = parse_edits(_form(target_fulfilment_percent="90", weight_fulfilment_percent="2,5", rate_1="0.3"), rules)
     new = apply_edits(rules, e)
     assert new.bonus_cap is None and new.blocks[0].scoring.rate == pytest.approx(0.003)
     metrics = {m.key: m for m in new.metrics}
-    assert metrics["cost_percent"].target == 8 and metrics["fulfilment_percent"].weight == 2.5
+    assert metrics["fulfilment_percent"].target == 90 and metrics["fulfilment_percent"].weight == 2.5
     text = "; ".join(diff_rules(rules, new))
     assert "ставка" in text and "норматив" in text and "вес" in text
-    cleared = apply_edits(new, parse_edits(_form(target_cost_percent=""), new))
-    assert {m.key: m for m in cleared.metrics}["cost_percent"].target is None
+    cleared = apply_edits(new, parse_edits(_form(target_fulfilment_percent=""), new))
+    assert {m.key: m for m in cleared.metrics}["fulfilment_percent"].target is None
 
 
 def test_editor_validation():
     rules = load_template("accounting_olesya")
-    for bad in ({"rate_1": "0"}, {"rate_1": "101"}, {"rate_1": "abc"}, {"target_cost_percent": "-1"}):
+    for bad in ({"rate_1": "0"}, {"rate_1": "101"}, {"rate_1": "abc"}, {"target_fulfilment_percent": "-1"}):
         with pytest.raises(EditError):
             parse_edits(_form(**bad), rules)
     finance = load_template("finance_notion5")
@@ -251,7 +265,7 @@ def test_accounting_department_end_to_end(client, db, admin):
     assert client.post("/d/akkaunting/months", data={"month": cur, "start_date": f"{cur}-01"},
                        follow_redirects=False).status_code == 303
     page = client.get("/d/akkaunting")
-    assert page.status_code == 200 and "Ввод показателей" in page.text and "Кост направления" in page.text
+    assert page.status_code == 200 and "Ввод показателей" in page.text and "Кост направления" not in page.text
     r = client.post(f"/d/akkaunting/{cur}/metrics", follow_redirects=True, data={
         "revision": "0", "metric_spend": "300000", "evidence_spend": "Отчёт трекера",
         "metric_expenses": "15000", "evidence_expenses": "", "metric_fulfilment_percent": "100",
@@ -262,10 +276,10 @@ def test_accounting_department_end_to_end(client, db, admin):
     assert "норматив" in page                                   # target for spend/fulfilment shown
     # rules editor exposes the new fields
     editor = client.get("/d/akkaunting/rules").text
-    assert 'name="rate_1"' in editor and 'name="target_cost_percent"' in editor and 'placeholder="без потолка"' in editor
+    assert 'name="rate_1"' in editor and 'name="target_cost_percent"' not in editor and 'placeholder="без потолка"' in editor
     r = client.post("/d/akkaunting/rules", follow_redirects=False, data={
-        "month": cur, "scope": "both", "reason": "Норматив коста", "revision": "-1", "fixed": "80000",
-        "bonus_cap": "", "rate_1": "0.25", "target_cost_percent": "8", "weight_fulfilment_percent": "1"})
+        "month": cur, "scope": "both", "reason": "Норматив выполнения", "revision": "-1", "fixed": "80000",
+        "bonus_cap": "", "rate_1": "0.25", "target_fulfilment_percent": "90", "weight_fulfilment_percent": "1"})
     assert r.status_code in (303, 400)
     # employee (Olesya) sees her numbers read-only on the workspace
     s.add(User(email="o@x.io", password_hash=hash_password("pass-word-1"), role="employee", status="active",
@@ -396,6 +410,22 @@ def test_fixed_salary_employee_describes_current_work_without_changing_pay(clien
     assert s.scalar(select(WorkItem).where(WorkItem.title == "Чужая")) is None
 
 
+def test_accounting_founder_assignment_is_listed_as_new(client, db, admin):
+    cur = current_month()
+    _login(client, "a@x.io")
+    _create(client)
+    client.post("/d/akkaunting/months", data={"month": cur, "start_date": f"{cur}-01"})
+    client.cookies.clear()
+    _login(client, "f@x.io")
+    created = client.post("/d/akkaunting/work", data={
+        "title": "Выдать аккаунты", "detail": "Закрыть заявки баинга", "deadline": "2030-01-05",
+    }, follow_redirects=False)
+    assert created.status_code == 303
+    page = client.get("/d/akkaunting").text
+    todo = page.split('data-col="todo"', 1)[1].split('data-col="in_progress"', 1)[0]
+    assert "Выдать аккаунты" in todo
+
+
 def test_founder_assigns_work_with_deadline_and_dashboard_shows_in_progress(client, db, admin):
     from app.models import WorkItem
     s = db[0]
@@ -418,7 +448,7 @@ def test_founder_assigns_work_with_deadline_and_dashboard_shows_in_progress(clie
     client.post(f"/d/razrabotka/work/{items['Готово В'].id}/status", data={"status": "done"})
 
     dash = client.get("/dashboard").text
-    assert "Идёт Б" in dash and "Новая А" not in dash and "Готово В" not in dash
+    assert "Новые" in dash and "Новая А" in dash and "Идёт Б" in dash and "Готово В" not in dash
 
     client.cookies.clear()
     _login(client, "d@x.io")

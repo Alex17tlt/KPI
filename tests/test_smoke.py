@@ -282,6 +282,8 @@ def test_employee_submit_and_founder_accept(client, db):
     for t in (t1, t2):
         assert page.text.count(f'name="task_id" value="{t.id}"') == 1
     assert 'id="review-queue"' in page.text
+    assert 'placeholder="Комментарий (обязателен при возврате)"' in page.text
+    assert 'formnovalidate>Принять</button>' in page.text
     response = client.get(f"/d/finance?month={month}&day={t1.date.isoformat()}&status=awaiting")
     shown = {r.task.id: status for r, status in response.context["task_calendar"]["items"]}
     assert shown[t1.id] == shown[t2.id] == "awaiting"
@@ -300,6 +302,16 @@ def test_employee_submit_and_founder_accept(client, db):
     assert f'name="task_id" value="{t1.id}"' not in response.text
     assert any(r.task.id == t1.id and status in ("done", "violation")
                for r, status in response.context["task_calendar"]["items"])
+
+    # returning a task without a comment is refused; the submission stays on review
+    r = client.post(f"/d/finance/{month}/review", data={
+        "task_id": t2.id, "decision": "decline", "comment": "   ", "revision": str(_rev(db)),
+    }, follow_redirects=False)
+    assert r.status_code == 303
+    s.expire_all()
+    refused = client.get(f"/d/finance?month={month}")
+    assert "Комментарий: заполните поле." in refused.text
+    assert f'name="task_id" value="{t2.id}"' in refused.text
 
     # decline t2 with a comment → task becomes due again
     r = client.post(f"/d/finance/{month}/review", data={
@@ -359,6 +371,13 @@ def test_custom_task_review_flow(client, db):
     assert s.get(CustomTask, task.id).status == "submitted"
 
     _login(client, "f@x.io")
+    blank = client.post(f"/d/finance/custom-tasks/{task.id}/review",
+                        data={"decision": "decline", "comment": "", "queue_month": month},
+                        follow_redirects=False)
+    assert blank.status_code == 303
+    s.expire_all()
+    assert s.get(CustomTask, task.id).status == "submitted"
+    assert "Комментарий: заполните поле." in client.get(blank.headers["location"]).text
     r = client.post(f"/d/finance/custom-tasks/{task.id}/review",
                    data={"decision": "decline", "comment": "не полный реестр", "queue_month": month},
                    follow_redirects=False)
@@ -543,6 +562,7 @@ def test_same_day_suggestion_can_be_used_but_declined_source_cannot(client, atta
     _login(client, "f@x.io")
     assert client.post("/d/finance/2026-08/review", data={
         "task_id": previous_id, "revision": str(month.revision), "decision": "decline",
+        "comment": "переделать",
     }, follow_redirects=False).status_code == 303
     _login(client, "e@x.io")
     page = client.get("/w/finance?month=2026-08").text

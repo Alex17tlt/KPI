@@ -172,7 +172,7 @@ def review_task(db: Session, rec: MonthRecord, user: User, task_id: str, decisio
         raise ActionError("Сданная задача не найдена — возможно, её уже проверили.")
     if any(r.action == "accepted" and r.task_id == task_id for r in rec.reviews):
         raise ActionError("Задача уже принята.")
-    comment = _text(comment, "Комментарий", 2000, required=False)
+    comment = _text(comment, "Комментарий", 2000, required=decision == "decline")
     rules = rules_of(rec)
     task = next((t for t in generate_tasks(rec.month, rules, rec.start_date) if t.id == task_id), None)
     rev = _bump(db, rec, expected)

@@ -49,7 +49,8 @@ def dashboard(request: Request, user: User = Depends(current_user), db: Session 
         work = None
         if logs_own_work(dept):
             board = work_board(list_work_items(db, dept))
-            work = {"active": board["in_progress"], "counts": {k: len(v) for k, v in board.items()}}
+            work = {"new": board["todo"], "active": board["in_progress"],
+                    "counts": {k: len(v) for k, v in board.items()}}
         rows.append({"dept": dept, "trend": trend, "current": current, "attention": att, "work": work})
     def sort_key(r):  # worst score first; departments without a score % (variable/fixed pay) go last
         c = r["current"]

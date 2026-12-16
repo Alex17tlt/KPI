@@ -21,10 +21,7 @@
      "evidence_label": "Состав расходов"},
     {"key": "fulfilment_percent", "label": "Выполнение заявок баинга", "unit": "%",
      "min_value": 0, "max_value": 100, "require_evidence": false,
-     "evidence_label": "Основание (реестр заявок)", "target": 100, "direction": "higher"},
-    {"key": "cost_percent", "label": "Кост направления", "unit": "%",
-     "min_value": 0, "max_value": 100, "require_evidence": false, "direction": "lower",
-     "ratio": {"numerator": "expenses", "denominator": "spend", "multiplier": 100}}
+     "evidence_label": "Основание (реестр заявок)", "target": 100, "direction": "higher"}
   ],
   "blocks": [
     {"id": 1, "name": "Бонус от спенда", "amount": 0,
@@ -33,7 +30,7 @@
   ],
   "tasks": [],
   "warnings": [
-    "Норматив кост направления пока не задан — укажите его в «Веса и правила». Показатели кост и выполнения заявок пока только отслеживаются и на бонус не влияют.",
+    "Расходы направления и выполнение заявок только отслеживаются и на бонус не влияют.",
     "Оклад в рублях и бонус в долларах показываются отдельно; курс и дата пересчёта для выплаты в рублях определяются заранее."
   ]
 }

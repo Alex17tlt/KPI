@@ -50,9 +50,9 @@
       {% else %}
         <input type="hidden" name="queue_month" value="{{ month }}">
       {% endif %}
-      <textarea class="vauto" name="comment" rows="1" maxlength="2000" placeholder="Комментарий (необязательно)" aria-label="Комментарий"></textarea>
+      <textarea class="vauto" name="comment" rows="1" maxlength="2000" placeholder="Комментарий (обязателен при возврате)" aria-label="Комментарий" required></textarea>
       <div class="vactions">
-        <button name="decision" value="accept" class="primary">Принять</button>
+        <button name="decision" value="accept" class="primary" formnovalidate>Принять</button>
         <button name="decision" value="decline" class="vghost-danger">Вернуть</button>
       </div>
     </form>
