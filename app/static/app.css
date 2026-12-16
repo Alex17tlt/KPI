@@ -1171,12 +1171,11 @@ textarea.vauto { width: 100%; min-height: 38px; resize: none; overflow: hidden; 
 .type-card:has(input:checked) { border-color: var(--primary); box-shadow: 0 0 0 1px var(--primary); }
 
 /* ── work board: New / In progress / Done ── */
-.work-board { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 14px; align-items: start; margin-top: 10px; }
+.work-board { display: flex; flex-direction: column; gap: 14px; margin-top: 10px; }
 .work-col { min-width: 0; background: rgba(127,127,127,.06); border-radius: 14px; padding: 10px; }
 .work-col-h { margin: 0 0 8px; font-size: 14px; display: flex; justify-content: space-between; align-items: center; }
-.work-col-body { display: flex; flex-direction: column; gap: 10px; max-height: 66vh; overflow-y: auto; padding: 2px; }
+.work-col-body { display: grid; grid-template-columns: repeat(auto-fill, minmax(290px, 1fr)); gap: 10px; align-items: start; max-height: 50vh; overflow-y: auto; padding: 2px; }
 .vmeta-bad { color: #c0392b; font-weight: 600; }
-@media (max-width: 900px) { .work-board { grid-template-columns: minmax(0, 1fr); } }
 
 /* dashboard: in-progress tasks inside a department card */
 .dept-work { display: flex; flex-direction: column; gap: 6px; }
