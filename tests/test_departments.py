@@ -457,7 +457,7 @@ def test_fixed_salary_employee_describes_current_work_without_changing_pay(clien
     assert s.scalar(select(WorkItem).where(WorkItem.title == "Чужая")) is None
 
 
-def test_accounting_employee_view_creates_work_and_cannot_assign(client, db, admin):
+def test_accounting_employee_cannot_add_or_assign_tasks(client, db, admin):
     s = db[0]
     cur = current_month()
     _login(client, "a@x.io")
@@ -468,29 +468,26 @@ def test_accounting_employee_view_creates_work_and_cannot_assign(client, db, adm
                department_id=dept_id, full_name="Олеся"))
     s.commit()
 
-    # Admin opened the employee screen of accounting: create, don't assign.
     client.cookies.clear()
     _login(client, "a@x.io")
     admin_view = client.get("/w/akkaunting").text
-    assert "Добавить задачу" in admin_view and "Поставить задачу" not in admin_view
-    assert 'action="/w/akkaunting/work"' in admin_view and 'action="/d/akkaunting/work"' not in admin_view
-    assert "kpi_impact" not in admin_view
+    assert "Добавить задачу" not in admin_view and "Поставить задачу" not in admin_view
+    assert 'action="/w/akkaunting/work"' not in admin_view and 'action="/d/akkaunting/work"' not in admin_view
 
     client.cookies.clear()
     _login(client, "o@x.io")
     page = client.get("/w/akkaunting").text
-    assert "Добавить задачу" in page and "Поставить задачу" not in page
-    assert 'action="/w/akkaunting/work"' in page and 'action="/d/akkaunting/work"' not in page
+    assert "Добавить задачу" not in page and "Поставить задачу" not in page
+    assert 'action="/w/akkaunting/work"' not in page and 'action="/d/akkaunting/work"' not in page
     assert client.post("/d/akkaunting/work", data={
         "title": "Себе", "detail": "Назначаю себе", "deadline": "2030-01-05",
     }, follow_redirects=False).status_code == 403
-    created = client.post("/w/akkaunting/work", data={
+    refused = client.post("/w/akkaunting/work", data={
         "title": "Сверка заявок", "detail": "Разбираю реестр баинга.",
     }, follow_redirects=True)
-    assert "Сверка заявок" in created.text
+    assert "только фаундер" in refused.text
     s.expire_all()
-    item = s.scalar(select(WorkItem).where(WorkItem.title == "Сверка заявок"))
-    assert item is not None and item.author_name == "Олеся"
+    assert s.scalar(select(WorkItem).where(WorkItem.title == "Сверка заявок")) is None
     assert s.scalar(select(CustomTask).where(CustomTask.title == "Себе")) is None
 
 

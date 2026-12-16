@@ -8,6 +8,7 @@ from sqlalchemy.orm import Session
 
 from app.audit import log_action
 from app.engine.calendar import parse_date
+from app.engine.schema import PercentOfMetricScoring
 from app.models import CustomTask, Department, StrategicComment, StrategicTask, User, WorkItem, new_id, now_iso
 from app.services.actions import ActionError
 from app.services.departments import department_rules
@@ -222,6 +223,15 @@ def logs_own_work(dept: Department) -> bool:
     return not department_rules(dept).tasks
 
 
+def employee_can_log_work(dept: Department) -> bool:
+    """Employees may record their own tasks only when the department has no schedule and no bonus.
+    Accounting is paid from a metric, so only a founder gives that department tasks."""
+    rules = department_rules(dept)
+    if rules.tasks or any(isinstance(b.scoring, PercentOfMetricScoring) for b in rules.blocks):
+        return False
+    return True
+
+
 def list_work_items(db: Session, dept: Department) -> list[WorkItem]:
     rows = list(db.scalars(select(WorkItem).where(WorkItem.department_id == dept.id)))
     rows.sort(key=lambda item: item.created_at, reverse=True)
@@ -252,10 +262,12 @@ def _ensure_own_work(dept: Department) -> None:
 def create_work_item(db: Session, dept: Department, user: User, form: dict, assign: bool = False, *,
                      attachment_url: str | None = None, attachment_name: str | None = None) -> None:
     """`assign=True` when a founder sets the task for the department's employees.
-    Employees only create their own work, and only in a department without a schedule."""
+    Employees only record their own work in a department with no schedule and no bonus."""
     if form.get("kpi_impact") or (assign and not user.is_founder):
         raise ActionError("Поставить задачу может только фаундер.")
     _ensure_own_work(dept)
+    if not assign and not employee_can_log_work(dept):
+        raise ActionError("Задачи этому отделу ставит только фаундер.")
     item = WorkItem(
         id=new_id(), department_id=dept.id,
         title=_text(form.get("title"), "Название", 300),

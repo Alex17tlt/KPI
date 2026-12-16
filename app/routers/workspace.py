@@ -13,8 +13,9 @@ from app.permissions import can_submit_work, can_view_workspace, ensure, get_dep
 from app.security import current_user
 from app.services.actions import add_analysis, ensure_current_month, submit_task
 from app.services.assignments import (add_strategic_comment, create_work_item, delete_work_item,
-                                      list_work_items, logs_own_work, set_strategic_status,
-                                      set_work_status, submit_custom_task, update_work_item)
+                                      employee_can_log_work, list_work_items, logs_own_work,
+                                      set_strategic_status, set_work_status, submit_custom_task,
+                                      update_work_item)
 from app.services.attachments import AttachmentHistory, attachment_upload, is_document_url
 from app.services.daily import open_custom_tasks
 from app.services.departments import department_rules, list_departments
@@ -64,6 +65,7 @@ def workspace(
     rec = ensure_current_month(db, dept, month)
     can_submit = can_submit_work(user, dept)
     own_work = logs_own_work(dept)
+    can_log = employee_can_log_work(dept)
     ctx = {
         "dept": dept,
         "month": month,
@@ -77,8 +79,8 @@ def workspace(
         "attachment_choices": {},
         "own_work": own_work,
         "work_items": list_work_items(db, dept) if own_work else [],
-        "can_edit_work": can_submit and own_work,
-        "can_manage_work": can_submit and own_work,
+        "can_edit_work": can_submit and can_log,
+        "can_manage_work": can_submit and can_log,
         "work_base": f"/w/{dept.slug}",
         "work_today": local_date(utcnow(), department_rules(dept).timezone).isoformat(),
     }
