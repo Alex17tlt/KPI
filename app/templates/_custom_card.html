@@ -1,16 +1,19 @@
 {# One founder-assigned (custom) task card. Expects: t, dept, user; optional: card_from, can_submit, closed, month, work_today. #}
+{% import "_v_icons.html" as icons %}
+{% set late = t.id in overdue_custom_ids|default([]) %}
 {% set emp = can_submit|default(false) and not closed|default(false) %}
 {% set fnd = user.is_founder and not can_submit|default(false) and not closed|default(false) %}
-<article class="vcard vitem" data-status="{{ t.status }}">
+<article class="vcard vitem{{ ' vcard-overdue' if late }}" data-status="{{ t.status }}"{% if late %} data-overdue="1"{% endif %}>
   <div class="vcard-top">
-    <span class="vdot vdot-{{ 'done' if t.status == 'accepted' else ('awaiting' if t.status == 'submitted' else ('overdue' if t.status == 'declined' else 'pending')) }}" aria-hidden="true"></span>
+    <span class="vdot vdot-{{ 'done' if t.status == 'accepted' else ('awaiting' if t.status == 'submitted' else ('overdue' if t.status == 'declined' or late else 'pending')) }}" aria-hidden="true"></span>
     <b class="vcard-title">{{ t.title }}</b>
+    {% if late %}<span class="vstate vstate-bad">{{ icons.i('alert') }} Просрочено</span>{% endif %}
     {% if t.status == 'declined' %}<span class="vstate vstate-bad">Возвращена</span>
     {% elif t.status == 'submitted' %}<span class="vstate vstate-warn">На проверке</span>
     {% elif t.status == 'accepted' %}<span class="vstate vstate-good">{{ 'Принято' if t.reviewed_by else 'Выполнено' }}</span>{% endif %}
   </div>
   <div class="vcard-meta">
-    <span class="vmeta{{ ' vmeta-bad' if t.status != 'accepted' and t.due_date < work_today|default('') }}">Дедлайн: {{ t.due_date }} {{ t.due_time }}</span>
+    <span class="vmeta{{ ' vmeta-bad' if late or (t.status != 'accepted' and t.due_date < work_today|default('')) }}">Дедлайн: {{ t.due_date }} {{ t.due_time }}</span>
     {% if t.kpi_impact %}<span class="vmeta">KPI: +{{ t.bonus_amount|num }}{% if t.penalty_amount %} / −{{ t.penalty_amount|num }}{% endif %}</span>{% endif %}
     <span class="vmeta">От фаундера</span>
   </div>

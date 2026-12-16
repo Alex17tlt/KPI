@@ -179,7 +179,8 @@ def test_founder_sees_overdue_under_today(client, db, monkeypatch):
     queue = page.text.split('id="today"', 1)[1].split('</section>', 1)[0]
     assert "Регулярные задачи сегодня" in queue and "Просроченные задачи" not in queue
     assert 'id="overdue"' in queue and 'id="review-queue"' in queue
-    assert "Отправленный на проверку" not in queue and "Утренний реестр" not in queue
+    assert "Отправленный на проверку" not in queue  # only overdue custom tasks join the regular queue
+    assert "Утренний реестр" in queue and "Вчерашний реестр" in queue
     assert "Принятый реестр" not in queue and "Ожидается завтра" not in queue and "Сегодняшний реестр" not in queue
     board = page.text.split('id="assigned"', 1)[1].split('data-pane="strategic"', 1)[0]
     new = board.split('data-col="todo"', 1)[1].split('data-col="in_progress"', 1)[0]
@@ -755,3 +756,19 @@ def test_admin_users_page_renders_cards(client, db):
     assert 'class="vcard vitem ucard' in r.text and 'name="full_name"' in r.text
     assert "<table" not in r.text.split('class="vx"')[1].split("Создать пользователя")[0]
 
+
+
+def test_overdue_custom_task_marked_and_listed_for_employee(client, db):
+    s, dept, rec, maker = db
+    _login(client, "f@x.io")
+    client.post("/d/finance/custom-tasks", data={"title": "Старая задача", "due_date": "2020-01-01", "due_time": "09:00"},
+                follow_redirects=False)
+    task = s.scalar(select(CustomTask).where(CustomTask.title == "Старая задача"))
+    _login(client, "e@x.io")
+    page = client.get("/w/finance")
+    assert 'data-overdue="1"' in page.text and 'id="overdue"' in page.text
+    overdue_block = page.text.split('id="overdue"', 1)[1].split('class="vprog"', 1)[0]
+    assert "Старая задача" in overdue_block
+    # once submitted (KPI) or accepted it is no longer overdue
+    client.post(f"/w/finance/custom/{task.id}/submit", data={"comment": ""}, follow_redirects=False)
+    assert 'data-overdue="1"' not in client.get("/w/finance").text

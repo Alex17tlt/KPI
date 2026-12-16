@@ -56,7 +56,7 @@
       <span class="{{ 'is-bad' if ov.overdue }}">Просрочено <b>{{ ov.overdue }}</b></span>
       {% if ov.money.max > 0 %}<span>{{ 'Итог' if ov.final else 'Прогноз' }} <b>{{ ov.score | num }}%</b></span>{% endif %}
     </div>
-    {% set queue = today['items']|selectattr('kind', 'equalto', 'task')|list %}
+    {% set queue = today['items']|selectattr('kind', 'equalto', 'task')|list + today['items']|selectattr('kind', 'equalto', 'custom')|selectattr('status', 'equalto', 'overdue')|list %}
     <section class="card task-queue" id="today" aria-labelledby="today-heading">
       <span id="overdue" class="task-anchor"></span>
       <span id="review-queue" class="task-anchor"></span>

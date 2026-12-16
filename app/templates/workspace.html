@@ -23,7 +23,7 @@
 {% if error %}<div class="flash error">Ошибка расчёта: {{ error }}</div>{% endif %}
 
 {% if calc %}
-{% set n_over = overdue_tasks|length %}
+{% set n_over = overdue_tasks|length + overdue_custom|length %}
 {% set n_today = today_tasks|length %}
 {% set n_wait = awaiting_tasks|length %}
 {% set stg_labels = {'todo': 'Не начата', 'in_progress': 'В работе', 'done': 'Выполнена'} %}
@@ -73,6 +73,7 @@
       <summary>{{ icons.i('alert') }}<b>Просроченные задачи</b><span class="count-pill count-bad">{{ n_over }}</span><span class="valert-hint"></span></summary>
       <div class="vscroll vscroll-sm"><div class="vgrid">
         {% for r in overdue_tasks %}{% set mode = 'overdue' %}{% include "_emp_task_card.html" %}{% endfor %}
+        {% for t in overdue_custom %}{% include "_custom_card.html" %}{% endfor %}
       </div></div>
     </details>
     {% endif %}

@@ -18,7 +18,7 @@ from app.services.assignments import (add_strategic_comment, create_custom_task,
                                       delete_work_item, list_work_items, logs_own_work, review_custom_task,
                                       set_strategic_status, set_work_status, update_custom_task,
                                       update_strategic_task, update_work_item)
-from app.services.daily import today_view
+from app.services.daily import overdue_custom_tasks, today_view
 from app.services.departments import department_rules
 from app.services.months import current_month, find_month, month_list, review_state, rules_of, safe_calc
 from app.services.rules_edit import diff_rules, format_errors, parse_edits
@@ -77,6 +77,7 @@ def department_month(request: Request, slug: str, month: str | None = None, stat
                                    .order_by(AuditLog.at.desc()).limit(50)))
     ctx["custom_tasks"] = list(db.scalars(select(CustomTask).where(CustomTask.department_id == dept.id)
                                           .order_by(CustomTask.due_date, CustomTask.due_time)))
+    ctx["overdue_custom_ids"] = {t.id for t in overdue_custom_tasks(dept, ctx["custom_tasks"])}
     ctx["strategic_tasks"] = list(db.scalars(select(StrategicTask).where(StrategicTask.department_id == dept.id)
                                              .order_by(StrategicTask.created_at)))
     return render(request, "dept_month.html", **ctx)

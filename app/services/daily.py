@@ -92,3 +92,11 @@ def open_custom_tasks(db: Session, dept: Department, done_days: int = 14) -> lis
         CustomTask.department_id == dept.id,
         (CustomTask.status != "accepted") | (CustomTask.reviewed_at >= since))
         .order_by(CustomTask.due_date, CustomTask.due_time)))
+
+
+def overdue_custom_tasks(dept: Department, tasks, now: datetime | None = None) -> list[CustomTask]:
+    """Custom tasks whose deadline has passed while still on the employee's side (not submitted/accepted)."""
+    now = now or utcnow()
+    tz = department_rules(dept).timezone
+    return [t for t in tasks if t.status in ("todo", "in_progress", "declined")
+            and now > at_local(parse_date(t.due_date), t.due_time, tz)]

@@ -17,7 +17,7 @@ from app.services.assignments import (add_strategic_comment, create_work_item, d
                                       set_strategic_status, set_work_status, start_custom_task,
                                       submit_custom_task, update_work_item)
 from app.services.attachments import AttachmentHistory, attachment_upload, is_document_url
-from app.services.daily import open_custom_tasks
+from app.services.daily import open_custom_tasks, overdue_custom_tasks
 from app.services.departments import department_rules, list_departments
 from app.services.months import current_month, find_month, month_list, review_state, rules_of, safe_calc
 from app.services.visuals import metric_cards
@@ -66,13 +66,17 @@ def workspace(
     can_submit = can_submit_work(user, dept)
     own_work = logs_own_work(dept)
     can_log = employee_can_log_work(dept)
+    custom_tasks = open_custom_tasks(db, dept)
+    overdue_custom = overdue_custom_tasks(dept, custom_tasks)
     ctx = {
         "dept": dept,
         "month": month,
         "rec": rec,
         "months": month_list(db, dept.id),
         "can_submit": can_submit,
-        "custom_tasks": open_custom_tasks(db, dept),
+        "custom_tasks": custom_tasks,
+        "overdue_custom": overdue_custom,
+        "overdue_custom_ids": {t.id for t in overdue_custom},
         "strategic_tasks": list(db.scalars(select(StrategicTask).where(StrategicTask.department_id == dept.id)
                                            .order_by(StrategicTask.status.desc(), StrategicTask.created_at))),
         "rv": None,
