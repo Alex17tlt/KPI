@@ -428,6 +428,28 @@ def test_founder_assigns_work_with_deadline_and_dashboard_shows_in_progress(clie
                        follow_redirects=False).status_code == 403
 
 
+def test_founder_can_correct_month_start_date(client, db, admin):
+    from app.models import MonthRecord
+    s = db[0]
+    cur = current_month()
+    _login(client, "a@x.io")
+    _create(client, name="Разработка", type="fixed_salary", salary="150000", kpi_holder="")
+    client.post("/d/razrabotka/months", data={"month": cur, "start_date": f"{cur}-01"})
+    dept_id = s.scalar(select(Department.id).where(Department.slug == "razrabotka"))
+
+    def rec():
+        s.expire_all()
+        return s.scalar(select(MonthRecord).where(MonthRecord.department_id == dept_id, MonthRecord.month == cur))
+
+    assert "Начало учёта" in client.get("/d/razrabotka").text
+    r = client.post(f"/d/razrabotka/{cur}/start-date",
+                    data={"start_date": f"{cur}-15", "revision": str(rec().revision)}, follow_redirects=False)
+    assert r.status_code == 303 and rec().start_date == f"{cur}-15"
+    bad = client.post(f"/d/razrabotka/{cur}/start-date",
+                      data={"start_date": "2000-01-01", "revision": str(rec().revision)}, follow_redirects=True)
+    assert "внутри месяца" in bad.text and rec().start_date == f"{cur}-15"
+
+
 # ── analytics: daily report, violation days -> share of bonus ────────────────
 def _analytics_month(bad_days=0, late_days=0):
     from datetime import timedelta

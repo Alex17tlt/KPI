@@ -7,6 +7,12 @@
       <button>Открыть месяц для правок</button>
     </form>
     {% else %}
+      <form method="post" action="/d/{{ dept.slug }}/{{ month }}/start-date" class="row">
+        <input type="hidden" name="revision" value="{{ rec.revision }}">
+        <label>Начало учёта<input type="date" name="start_date" value="{{ rec.start_date }}" min="{{ rec.month }}-01" required></label>
+        <button>Изменить начало учёта</button>
+      </form>
+      <p class="muted small">Дни до этой даты не учитываются. Сдвинуть начало позже нельзя, если за более ранние дни уже есть сданные задачи или замечания.</p>
       {% if rules.draft %}
       <form method="post" action="/d/{{ dept.slug }}/{{ month }}/confirm-rules" class="row">
         <input type="hidden" name="revision" value="{{ rec.revision }}">

@@ -312,6 +312,31 @@ def close_month(db: Session, rec: MonthRecord, user: User, note: str, expected: 
     db.commit()
 
 
+def set_start_date(db: Session, rec: MonthRecord, user: User, start_date: str, expected: int | None) -> None:
+    """Correct the day tracking begins. Moving it later is refused if it would orphan existing work."""
+    _ensure_open(rec)
+    try:
+        start = parse_date((start_date or "").strip())
+    except ValueError as e:
+        raise ActionError(str(e)) from None
+    if month_of(start) != rec.month:
+        raise ActionError("Начало учёта должно быть внутри месяца.")
+    old = rec.start_date
+    if start.isoformat() == old:
+        raise ActionError("Эта дата уже установлена.")
+    rules = rules_of(rec)
+    new_ids = {t.id for t in generate_tasks(rec.month, rules, start.isoformat())}
+    lost = [x.task_id for x in rec.submissions if x.task_id not in new_ids]
+    if lost:
+        raise ActionError(f"Нельзя сдвинуть начало позже: есть сданные задачи раньше {start.isoformat()} ({len(lost)}).")
+    if any(i.date < start.isoformat() and not i.voided for i in rec.issues):
+        raise ActionError(f"Нельзя сдвинуть начало позже: есть замечания раньше {start.isoformat()}.")
+    rev = _bump(db, rec, expected)
+    rec.start_date = start.isoformat()
+    _log(db, rec, user, "start_date", rev, before=old, after=rec.start_date)
+    db.commit()
+
+
 def reopen_month(db: Session, rec: MonthRecord, user: User, reason: str, expected: int | None) -> None:
     if not rec.closure_json:
         raise ActionError("Месяц уже открыт.")

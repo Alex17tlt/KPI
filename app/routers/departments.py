@@ -11,7 +11,7 @@ from app.models import AuditLog, CustomTask, Department, IssueRecord, MonthRecor
 from app.permissions import can_view_overview, ensure, get_department, month_param
 from app.security import current_user, require_founder
 from app.services.actions import (add_issue, build_preview, close_month, confirm_rules, ensure_current_month,
-                                  open_month, reopen_month, review_task, save_rule_edits, set_metrics,
+                                  open_month, reopen_month, review_task, save_rule_edits, set_metrics, set_start_date,
                                   set_repeat, void_issue)
 from app.services.assignments import (add_strategic_comment, create_custom_task, create_strategic_task,
                                       create_work_item, delete_custom_task, delete_strategic_task,
@@ -105,6 +105,8 @@ ACTIONS = {
     "close": (lambda db, rec, u, f: close_month(db, rec, u, f.get("note", ""), form_int(f)), "Месяц закрыт.", "closure"),
     "reopen": (lambda db, rec, u, f: reopen_month(db, rec, u, f.get("reason", ""), form_int(f)),
                "Месяц снова открыт.", "closure"),
+    "start-date": (lambda db, rec, u, f: set_start_date(db, rec, u, f.get("start_date", ""), form_int(f)),
+                   "Начало учёта изменено.", "closure"),
     "confirm-rules": (lambda db, rec, u, f: confirm_rules(db, rec, u, f.get("reason", ""), form_int(f)),
                       "Правила месяца подтверждены.", "closure"),
 }

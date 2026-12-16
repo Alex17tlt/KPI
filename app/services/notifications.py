@@ -97,6 +97,8 @@ def _dispatch(db, action, actor, department_id, month, reason, d):
         emp("rules", f"Правила за {month} подтверждены", why)
     elif action == "create_month":
         emp("month", f"Открыт месяц {month}", f"Учёт с {d.get('start_date', '')}")
+    elif action == "start_date":
+        emp("month", f"Начало учёта за {month} изменено", f"Учёт с {d.get('after', '')} (было {d.get('before', '')})")
     elif action == "issue_add":
         emp("issue", f"Новое замечание: {d.get('category', '')}",
             _join(d.get("description", ""), "Добавьте разбор: причина и меры, чтобы не повторилось."), work + "#issues")
