@@ -45,6 +45,10 @@
   </nav>
 
   <div class="founder-content">
+  {% set assign_on_top = true %}
+  {% if user.is_founder and not closed %}
+  {% include "_task_assign_form.html" %}
+  {% endif %}
   <section class="tab-pane{{ ' on' if (default_pane or 'tasks') == 'tasks' }}" data-pane="tasks" id="tab-tasks">
     <div class="vprog">
       <span>Месяц: сдано <b>{{ ov.done }}</b> из {{ ov.total }}</span>

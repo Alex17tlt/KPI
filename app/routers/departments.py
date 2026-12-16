@@ -214,14 +214,14 @@ async def work_create(request: Request, slug: str, user: User = Depends(require_
     fields, filename, contents = await read_task_form(request)
 
     def create(url, name):
-        if fields.get("kpi_impact"):
+        if fields.get("kpi_impact") or not logs_own_work(dept):
             create_custom_task(db, dept, user, fields, attachment_url=url, attachment_name=name)
         else:
             create_work_item(db, dept, user, fields, assign=True, attachment_url=url, attachment_name=name)
 
     run_with_attachment(request, db, dept.slug, filename, contents, fields.get("attachment_url", ""),
                         create, "Задача поставлена.")
-    return _redirect(slug, "work")
+    return _redirect(slug, "work" if logs_own_work(dept) else "custom")
 
 
 @router.post("/d/{slug}/work/{item_id}/edit")

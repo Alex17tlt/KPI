@@ -114,8 +114,17 @@ def test_founder_flow(client, db):
     assert 'class="vcard vitem"' in page and "Сверка с банком" in page and "Автоматизация отчётности" in page
     assert 'Просроченные задачи' not in page
     plus = '<span class="task-create-plus" aria-hidden="true">+</span>'
-    for label in ("Добавить задачу", "Добавить стратегическую задачу"):
-        assert f"<summary>{plus} {label}</summary>" in page
+    assert f"<summary>{plus} Поставить задачу</summary>" in page
+    assert page.index("Поставить задачу") < page.index('id="today"')
+    assert f"<summary>{plus} Добавить стратегическую задачу</summary>" in page
+    assert 'action="/d/finance/custom-tasks"' not in page
+    assigned = client.post("/d/finance/work", data={
+        "title": "Разовая проверка", "detail": "Без KPI", "deadline": f"{month}-06", "due_time": "18:00",
+    }, follow_redirects=False)
+    assert assigned.status_code == 303 and assigned.headers["location"].endswith("#custom")
+    s.expire_all()
+    plain = s.scalar(select(CustomTask).where(CustomTask.title == "Разовая проверка"))
+    assert plain is not None and plain.kpi_impact is False
     assert 'class="vdetail"' not in page
     assert '>Прислать реестр</textarea>' in page
     assert '>Обновить интеграции</textarea>' in page

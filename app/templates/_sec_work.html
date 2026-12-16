@@ -8,37 +8,8 @@
 <details class="card vsec" id="work" open>
   <summary class="h2">{{ 'Моя работа' if can_edit_work else 'Работа сотрудника' }} <span class="muted">({{ work_items|length + custom_tasks|default([])|length }})</span></summary>
   <p class="muted small">Задачи отдела. Для задач с отметкой KPI начисление бонуса и штрафа зависит от их выполнения.</p>
-  {% if can_manage_work %}
-  <details class="sub-fold task-create work-task-create" open>
-    <summary><span class="task-create-plus" aria-hidden="true">+</span> {{ 'Поставить задачу' if user.is_founder and not can_edit_work else 'Добавить задачу' }}</summary>
-    <form method="post" action="{{ work_base }}/work" class="grid-form" enctype="multipart/form-data">
-      <label>Название<input name="title" maxlength="300" required></label>
-      <label>Дедлайн (необязательно)<input type="date" name="deadline"></label>
-      {% if user.is_founder %}
-      <label>Время<input type="time" name="due_time" value="18:00"></label>
-      {% endif %}
-      <label class="wide">Описание<textarea name="detail" rows="2" maxlength="4000" required></textarea></label>
-      <details class="wide attachment-fold">
-        <summary>Вложение</summary>
-        <div class="attachment-box">
-          <label class="field-item">
-            <span class="small muted">Ссылка на документ</span>
-            <input type="url" name="attachment_url" placeholder="https://docs.google.com/spreadsheets/d/...">
-          </label>
-          <label class="field-item">
-            <span class="small muted">Или файл с компьютера</span>
-            <input type="file" name="attachment_file">
-          </label>
-        </div>
-      </details>
-      {% if user.is_founder %}
-      <label class="checkbox"><input type="checkbox" name="kpi_impact" data-kpi-toggle> Влияет на KPI</label>
-      <label data-kpi-fields hidden>+ если выполнена<input name="bonus_amount" inputmode="decimal" value="0"></label>
-      <label data-kpi-fields hidden>− если не выполнена<input name="penalty_amount" inputmode="decimal" value="0"></label>
-      {% endif %}
-      <div><button class="primary">{{ 'Поставить задачу' if user.is_founder and not can_edit_work else 'Добавить задачу' }}</button></div>
-    </form>
-  </details>
+  {% if can_manage_work and not assign_on_top %}
+  {% include "_task_assign_form.html" %}
   {% endif %}
 
   <div class="work-board">
