@@ -85,6 +85,7 @@ class MonthState:
     issues: list[Issue] = field(default_factory=list)
     metrics: dict[str, MetricValue] = field(default_factory=dict)
     closure: Closure | None = None
+    awaiting: set[str] = field(default_factory=set)  # submitted, founder has not accepted yet
 
 
 @dataclass
@@ -303,8 +304,15 @@ def calculate_month(state: MonthState, now=None, history: list[Issue] | tuple = 
     effective = state.closure.at if state.closure and state.closure.at <= now else now
     today = local_date(effective, tzname)
     start, month_last = parse_date(state.start_date), last_date(state.month)
-    results = [TaskResult(t, state.submissions.get(t.id), task_status(t, state.submissions.get(t.id), effective))
-               for t in tasks]
+    results = []
+    for t in tasks:
+        sub = state.submissions.get(t.id)
+        status = task_status(t, sub, effective)
+        # Accepted work is the only submission the score sees. Until the founder
+        # answers, an already submitted task stays pending instead of becoming overdue.
+        if sub is None and t.id in state.awaiting and status == "overdue":
+            status = "pending"
+        results.append(TaskResult(t, sub, status))
 
     ids = [b.id for b in rules.blocks]
     violations = {i: set() for i in ids}
@@ -321,12 +329,14 @@ def calculate_month(state: MonthState, now=None, history: list[Issue] | tuple = 
             pending[t.block].add(t.id)
         s = _submitted(r.submission, effective)
         past = effective > t.deadline
-        if t.zero_block_if_late and ((s and s.at > t.deadline) or (not s and past)):
+        on_review = s is None and t.id in state.awaiting
+        missed = not s and past and not on_review
+        if t.zero_block_if_late and ((s and s.at > t.deadline) or missed):
             zeroed.setdefault(t.block, t.zero_reason or f"Просрочена задача «{t.title}»: блок обнулён")
         for ac in t.also_counts:
             eligible[ac.block].add(t.id)
             val = s.checks.get(ac.check) if s else None
-            if (not s and past) or val is False or (s and not isinstance(val, bool) and past):
+            if missed or val is False or (s and not isinstance(val, bool) and past):
                 violations[ac.block].add(t.id)
             elif not s or not isinstance(val, bool):
                 pending[ac.block].add(t.id)

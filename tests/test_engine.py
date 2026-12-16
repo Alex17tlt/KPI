@@ -153,6 +153,22 @@ def test_late_morning_with_correct_cards_is_not_block4_violation():
     assert block(st, 4).violations == 1
 
 
+def test_submission_awaiting_review_is_not_overdue_after_deadline():
+    st = successful()
+    task = tasks_of(st, lambda t: t.zero_block_if_late)[0]
+    del st.submissions[task.id]
+    st.awaiting.add(task.id)
+    when = task.deadline + timedelta(minutes=30)
+    row = next(r for r in calc(st, when).task_results if r.task.id == task.id)
+    assert row.status == "pending"
+    assert calc(st, when).overdue_count == 0
+    assert task.block not in calc(st, when).zeroed_blocks
+    st.awaiting.clear()
+    missed = calc(st, when)
+    assert next(r for r in missed.task_results if r.task.id == task.id).status == "overdue"
+    assert missed.overdue_count == 1 and task.block in missed.zeroed_blocks
+
+
 def test_future_tasks_not_penalised_and_empty_month_not_earned():
     st = successful()
     st.submissions = {}
@@ -424,7 +440,9 @@ def test_state_from_record_excludes_submission_without_accepted_review():
     db = _review_db()
     rec = _dept_with_month(db)
     _add_submission(db, rec, "daily:2026-11-13:morning")
-    assert state_from_record(rec).submissions == {}          # ???? ???????? ? ?? ??????
+    state = state_from_record(rec)
+    assert state.submissions == {}
+    assert state.awaiting == {"daily:2026-11-13:morning"}
 
     db.add(TaskReview(month_id=rec.id, task_id="daily:2026-11-13:morning", action="accepted"))
     db.commit()

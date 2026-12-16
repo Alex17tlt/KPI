@@ -25,6 +25,7 @@ def issue_from_row(r: IssueRecord) -> Issue:
 def state_from_record(rec: MonthRecord) -> MonthState:
     # Only founder-accepted submissions count toward the KPI; awaiting ones stay pending.
     accepted = {r.task_id for r in rec.reviews if r.action == "accepted"}
+    awaiting = {s.task_id for s in rec.submissions if s.task_id not in accepted}
     subs = {s.task_id: Submission(
         s.task_id, parse_ts(s.at), dict(s.checks_json or {}), s.comment or "", s.by_name or "",
         getattr(s, "attachment_url", "") or "", getattr(s, "attachment_name", "") or ""
@@ -34,7 +35,8 @@ def state_from_record(rec: MonthRecord) -> MonthState:
     if rec.closure_json:
         closure = Closure(parse_ts(rec.closure_json["at"]), rec.closure_json.get("by", ""), rec.closure_json.get("note", ""))
     return MonthState(month=rec.month, rules=rules_of(rec), start_date=rec.start_date, submissions=subs,
-                      issues=[issue_from_row(i) for i in rec.issues], metrics=metrics, closure=closure)
+                      issues=[issue_from_row(i) for i in rec.issues], metrics=metrics, closure=closure,
+                      awaiting=awaiting)
 
 
 def review_state(rec: MonthRecord) -> dict:
