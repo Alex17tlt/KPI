@@ -6,7 +6,7 @@
 {% set cust_done = custom_tasks|default([])|selectattr('status', 'equalto', 'accepted')|list %}
 {% set cust_map = {'todo': cust_new, 'in_progress': cust_prog, 'done': cust_done} %}
 <details class="card vsec" id="work" open>
-  <summary class="h2">{{ 'Моя работа' if can_edit_work else 'Работа сотрудника' }} <span class="muted">({{ work_items|length + custom_tasks|default([])|length }})</span></summary>
+  <summary class="h2">{{ 'Моя работа' if can_edit_work else 'Обзор' }} <span class="muted">({{ work_items|length + custom_tasks|default([])|length }})</span></summary>
   <p class="muted small">Задачи отдела. Для задач с отметкой KPI начисление бонуса и штрафа зависит от их выполнения.</p>
   {% if can_manage_work and not assign_on_top %}
   {% include "_task_assign_form.html" %}

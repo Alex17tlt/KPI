@@ -31,7 +31,7 @@
     ] %}
   {% endif %}
   {% if own_work %}
-    {% set sections = [('work', 'work', 'tasks', 'Работа сотрудника', work_items|length + custom_tasks|default([])|length)] + sections %}
+    {% set sections = [('work', 'work', 'tasks', 'Обзор', work_items|length + custom_tasks|default([])|length)] + sections %}
   {% endif %}
   <nav class="founder-sidebar" aria-label="Разделы отдела">
     <p class="sidebar-heading">Разделы</p>
