@@ -4,7 +4,8 @@ from pydantic import ValidationError
 from sqlalchemy import select
 
 from app.engine import Closure, MetricValue, MonthState, Rules, calculate_month, parse_ts
-from app.models import AuditLog, CustomTask, Department, RuleVersion, User, WorkItem
+from app.bootstrap import bootstrap
+from app.models import AuditLog, CustomTask, Department, MonthRecord, RuleVersion, User, WorkItem
 from app.rules import build_rules, load_template
 from app.security import hash_password
 from app.services.months import current_month
@@ -64,6 +65,10 @@ def test_open_month_is_provisional_forecast():
 # ── engine: tracked-only and derived metrics ─────────────────────────────────
 def _with_derived_cost(st: MonthState) -> MonthState:
     data = st.rules.model_dump(mode="json")
+    data["metrics"].append({
+        "key": "expenses", "label": "Расходы", "unit": "$", "min_value": 0, "max_value": 100000000,
+        "require_evidence": False,
+    })
     data["metrics"].append({
         "key": "cost_percent", "label": "Кост", "unit": "%", "min_value": 0, "max_value": 100,
         "direction": "lower", "ratio": {"numerator": "expenses", "denominator": "spend", "multiplier": 100},
@@ -265,11 +270,11 @@ def test_accounting_department_end_to_end(client, db, admin):
     assert client.post("/d/akkaunting/months", data={"month": cur, "start_date": f"{cur}-01"},
                        follow_redirects=False).status_code == 303
     page = client.get("/d/akkaunting")
-    assert page.status_code == 200 and "Ввод показателей" in page.text and "Кост направления" not in page.text
+    assert page.status_code == 200 and "Ввод показателей" in page.text
+    assert "Учитываемые расходы направления" not in page.text and "Кост направления" not in page.text
     r = client.post(f"/d/akkaunting/{cur}/metrics", follow_redirects=True, data={
         "revision": "0", "metric_spend": "300000", "evidence_spend": "Отчёт трекера",
-        "metric_expenses": "15000", "evidence_expenses": "", "metric_fulfilment_percent": "100",
-        "evidence_fulfilment_percent": ""})
+        "metric_fulfilment_percent": "100", "evidence_fulfilment_percent": ""})
     assert "Показатели сохранены" in r.text
     page = client.get("/d/akkaunting").text
     assert "750" in page and "80 000" in page                   # bonus $750 and salary ₽80 000 shown separately
@@ -292,6 +297,34 @@ def test_accounting_department_end_to_end(client, db, admin):
     client.cookies.clear()
     _login(client, "a@x.io")
     assert "750" in client.get("/dashboard").text
+
+
+def test_existing_accounting_month_drops_retired_inputs(db):
+    s = db[0]
+    rules = load_template("accounting_olesya").model_dump(mode="json")
+    rules["metrics"] += [
+        {"key": "expenses", "label": "Учитываемые расходы направления", "unit": "$",
+         "min_value": 0, "max_value": 100000000, "require_evidence": False, "evidence_label": "Состав расходов"},
+        {"key": "cost_percent", "label": "Кост направления", "unit": "%", "min_value": 0, "max_value": 100,
+         "direction": "lower", "ratio": {"numerator": "expenses", "denominator": "spend", "multiplier": 100}},
+    ]
+    rules["warnings"] = [
+        "Расходы направления и выполнение заявок только отслеживаются и на бонус не влияют.",
+        *rules["warnings"][1:],
+    ]
+    Rules.model_validate(rules)
+    dept = Department(slug="akkaunting", name="Аккаунтинг", rules_json=rules)
+    s.add(dept)
+    s.flush()
+    s.add(MonthRecord(department_id=dept.id, month="2026-12", start_date="2026-12-01", rules_json=rules))
+    s.commit()
+    bootstrap(s)
+    s.expire_all()
+    stored = s.scalar(select(Department).where(Department.slug == "akkaunting"))
+    month = s.scalar(select(MonthRecord).where(MonthRecord.department_id == dept.id))
+    assert {m["key"] for m in stored.rules_json["metrics"]} == {"spend", "fulfilment_percent"}
+    assert {m["key"] for m in month.rules_json["metrics"]} == {"spend", "fulfilment_percent"}
+    assert "Расходы направления" not in " ".join(month.rules_json["warnings"])
 
 
 def test_fixed_salary_department_pages_render(client, db, admin):

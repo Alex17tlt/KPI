@@ -5,11 +5,33 @@ from sqlalchemy import select, text
 from sqlalchemy.orm import Session
 
 from app.config import settings
-from app.models import Department, RuleVersion, User
+from app.models import Department, MonthRecord, RuleVersion, User
 from app.rules import load_template
 from app.security import hash_password
 
 log = logging.getLogger("kpi.bootstrap")
+
+_ACCOUNTING_INPUTS = {"expenses", "cost_percent"}
+_OLD_ACCOUNTING_NOTE = "Расходы направления и выполнение заявок только отслеживаются и на бонус не влияют."
+_NEW_ACCOUNTING_NOTE = "Выполнение заявок только отслеживается и на бонус не влияет."
+
+
+def _without_accounting_inputs(raw: dict) -> dict | None:
+    """Drop the retired accounting cost inputs from a stored rules snapshot."""
+    if raw.get("version") != "accounting1":
+        return None
+    metrics = raw.get("metrics") or []
+    kept = [m for m in metrics if not isinstance(m, dict) or m.get("key") not in _ACCOUNTING_INPUTS]
+    warnings = [
+        _NEW_ACCOUNTING_NOTE if w == _OLD_ACCOUNTING_NOTE else w
+        for w in (raw.get("warnings") or [])
+    ]
+    if len(kept) == len(metrics) and warnings == list(raw.get("warnings") or []):
+        return None
+    updated = dict(raw)
+    updated["metrics"] = kept
+    updated["warnings"] = warnings
+    return updated
 
 
 def bootstrap(db: Session) -> None:
@@ -67,6 +89,25 @@ def bootstrap(db: Session) -> None:
         db.commit()
     except Exception as e:
         log.warning("Миграция колонок custom_tasks: %s", e)
+        db.rollback()
+
+    try:
+        changed = False
+        for dept in db.scalars(select(Department)):
+            updated = _without_accounting_inputs(dept.rules_json or {})
+            if updated is not None:
+                dept.rules_json = updated
+                changed = True
+        for rec in db.scalars(select(MonthRecord)):
+            updated = _without_accounting_inputs(rec.rules_json or {})
+            if updated is not None:
+                rec.rules_json = updated
+                changed = True
+        if changed:
+            db.commit()
+            log.info("Из учёта убраны расходы направления и кост направления")
+    except Exception as e:
+        log.warning("Миграция показателей аккаунтинга: %s", e)
         db.rollback()
 
     if settings.ADMIN_EMAIL and settings.ADMIN_PASSWORD:
