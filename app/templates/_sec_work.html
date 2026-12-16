@@ -1,18 +1,29 @@
 {% set cols = [('todo', 'Новые'), ('in_progress', 'В работе'), ('done', 'Сделано')] %}
 {% set board = {'todo': [], 'in_progress': [], 'done': []} %}
 {% for t in work_items %}{% if t.status in board %}{% set _ = board[t.status].append(t) %}{% endif %}{% endfor %}
-{% set founder_new = custom_tasks|default([])|selectattr('status', 'equalto', 'todo')|list %}
+{% set cust_new = custom_tasks|default([])|selectattr('status', 'in', ['todo', 'declined'])|list %}
+{% set cust_prog = custom_tasks|default([])|selectattr('status', 'equalto', 'submitted')|list %}
+{% set cust_done = custom_tasks|default([])|selectattr('status', 'equalto', 'accepted')|list %}
+{% set cust_map = {'todo': cust_new, 'in_progress': cust_prog, 'done': cust_done} %}
 <details class="card vsec" id="work" open>
-  <summary class="h2">{{ 'Моя работа' if can_edit_work else 'Работа сотрудника' }} <span class="muted">({{ work_items|length + founder_new|length }})</span></summary>
-  <p class="muted small">Новые → «Начать» → в работе → «Сделано». На бонус не влияет.</p>
+  <summary class="h2">{{ 'Моя работа' if can_edit_work else 'Работа сотрудника' }} <span class="muted">({{ work_items|length + custom_tasks|default([])|length }})</span></summary>
+  <p class="muted small">Задачи отдела. Для задач с отметкой KPI начисление бонуса и штрафа зависит от их выполнения.</p>
   {% if can_manage_work %}
   <details class="sub-fold task-create" open>
     <summary><span class="task-create-plus" aria-hidden="true">+</span> {{ 'Поставить задачу' if user.is_founder and not can_edit_work else 'Добавить задачу' }}</summary>
     <form method="post" action="{{ work_base }}/work" class="grid-form">
       <label>Название<input name="title" maxlength="300" required></label>
       <label>Дедлайн (необязательно)<input type="date" name="deadline"></label>
-      <label class="wide">Описание<textarea name="detail" rows="3" maxlength="4000" required></textarea></label>
-      <div><button class="primary">Добавить</button></div>
+      {% if user.is_founder %}
+      <label>Время<input type="time" name="due_time" value="18:00"></label>
+      {% endif %}
+      <label class="wide">Описание<textarea name="detail" rows="2" maxlength="4000" required></textarea></label>
+      {% if user.is_founder %}
+      <label class="checkbox"><input type="checkbox" name="kpi_impact"> Влияет на KPI</label>
+      <label>+ если выполнена<input name="bonus_amount" inputmode="decimal" value="0"></label>
+      <label>− если не выполнена<input name="penalty_amount" inputmode="decimal" value="0"></label>
+      {% endif %}
+      <div><button class="primary">{{ 'Поставить задачу' if user.is_founder and not can_edit_work else 'Добавить задачу' }}</button></div>
     </form>
   </details>
   {% endif %}
@@ -20,21 +31,94 @@
   <div class="work-board">
   {% for key, label in cols %}
     <div class="work-col" data-col="{{ key }}">
-      <h3 class="work-col-h">{{ label }} <span class="muted">{{ board[key]|length + (founder_new|length if key == 'todo' else 0) }}</span></h3>
+      <h3 class="work-col-h">{{ label }} <span class="muted">{{ board[key]|length + cust_map[key]|length }}</span></h3>
       <div class="work-col-body">
       {% if key == 'todo' %}
-      {% for t in founder_new %}
-      <article class="vcard vitem" data-status="todo">
+      {% for t in cust_map['todo'] %}
+      <article class="vcard vitem" data-status="{{ t.status }}">
         <div class="vcard-top">
-          <span class="vdot vdot-pending" aria-hidden="true"></span>
+          <span class="vdot vdot-{{ 'overdue' if t.status == 'declined' else 'pending' }}" aria-hidden="true"></span>
           <b class="vcard-title">{{ t.title }}</b>
+          {% if t.status == 'declined' %}
+          <span class="vstate vstate-bad">Возвращена</span>
+          {% endif %}
         </div>
         <div class="vcard-meta">
           <span class="vmeta{{ ' vmeta-bad' if t.due_date < work_today }}">Дедлайн: {{ t.due_date }} {{ t.due_time }}</span>
+          {% if t.kpi_impact %}<span class="vmeta">KPI: +{{ t.bonus_amount|num }}{% if t.penalty_amount %} / −{{ t.penalty_amount|num }}{% endif %}</span>{% endif %}
           <span class="vmeta">От фаундера</span>
         </div>
         {% if t.detail %}<div class="pre">{{ t.detail }}</div>{% endif %}
-        <a class="vlink" href="#custom">Открыть в «Задачи от фаундера» →</a>
+        {% if t.status == 'declined' and t.review_comment %}
+        <div class="vnote">Фаундер: «{{ t.review_comment }}» — сдайте задачу снова.</div>
+        {% endif %}
+        {% if can_manage_work and user.is_founder and not closed %}
+        <div class="vrow-actions">
+          <form method="post" action="/d/{{ dept.slug }}/custom-tasks/{{ t.id }}/delete">
+            <input type="hidden" name="from" value="work">
+            <button class="vbtn-sm vbtn-quiet">Удалить</button>
+          </form>
+        </div>
+        <details class="vmore-det"><summary>Изменить</summary>
+          <form method="post" action="/d/{{ dept.slug }}/custom-tasks/{{ t.id }}/edit" class="stack">
+            <input type="hidden" name="from" value="work">
+            <label>Название<input name="title" value="{{ t.title }}" maxlength="300" required></label>
+            <label>Дедлайн<input type="date" name="due_date" value="{{ t.due_date }}" required></label>
+            <label>Время<input type="time" name="due_time" value="{{ t.due_time }}"></label>
+            <label>Описание<textarea class="vauto" name="detail" rows="2" maxlength="4000">{{ t.detail }}</textarea></label>
+            <label class="checkbox"><input type="checkbox" name="kpi_impact" {{ 'checked' if t.kpi_impact }}> Влияет на KPI</label>
+            <label>+ если выполнена<input name="bonus_amount" value="{{ t.bonus_amount|plain }}"></label>
+            <label>− если не выполнена<input name="penalty_amount" value="{{ t.penalty_amount|plain }}"></label>
+            <div class="row"><button>Сохранить</button></div>
+          </form>
+        </details>
+        {% elif can_edit_work and can_submit and not closed %}
+        <form method="post" action="/w/{{ dept.slug }}/custom/{{ t.id }}/submit" class="vreview">
+          <textarea class="vauto" name="comment" rows="1" maxlength="4000" placeholder="Комментарий (необязательно)" aria-label="Комментарий"></textarea>
+          <div class="vactions"><button class="primary" type="submit">Сдано</button></div>
+        </form>
+        {% endif %}
+      </article>
+      {% endfor %}
+      {% elif key == 'in_progress' %}
+      {% for t in cust_map['in_progress'] %}
+      <article class="vcard vitem" data-status="submitted">
+        <div class="vcard-top">
+          <span class="vdot vdot-awaiting" aria-hidden="true"></span>
+          <b class="vcard-title">{{ t.title }}</b>
+          <span class="vstate vstate-warn">На проверке</span>
+        </div>
+        <div class="vcard-meta">
+          <span class="vmeta">Дедлайн: {{ t.due_date }} {{ t.due_time }}</span>
+          {% if t.kpi_impact %}<span class="vmeta">KPI: +{{ t.bonus_amount|num }}{% if t.penalty_amount %} / −{{ t.penalty_amount|num }}{% endif %}</span>{% endif %}
+          <span class="vmeta">От фаундера</span>
+        </div>
+        {% if t.detail %}<div class="pre">{{ t.detail }}</div>{% endif %}
+        {% if t.submitted_at %}
+        <div class="vsub">Сдано {{ t.submitted_at|msk }} ({{ t.submitted_by }}){% if t.employee_comment %}<br>«{{ t.employee_comment }}»{% endif %}</div>
+        {% endif %}
+        {% if user.is_founder %}
+        <a class="vlink" href="#today">Перейти к проверке в «Задачи сегодня» →</a>
+        {% endif %}
+      </article>
+      {% endfor %}
+      {% elif key == 'done' %}
+      {% for t in cust_map['done'] %}
+      <article class="vcard vitem" data-status="accepted">
+        <div class="vcard-top">
+          <span class="vdot vdot-done" aria-hidden="true"></span>
+          <b class="vcard-title">{{ t.title }}</b>
+          <span class="vstate vstate-good">Принято</span>
+        </div>
+        <div class="vcard-meta">
+          <span class="vmeta">Дедлайн: {{ t.due_date }} {{ t.due_time }}</span>
+          {% if t.kpi_impact %}<span class="vmeta">KPI: +{{ t.bonus_amount|num }}</span>{% endif %}
+          <span class="vmeta">От фаундера</span>
+        </div>
+        {% if t.detail %}<div class="pre">{{ t.detail }}</div>{% endif %}
+        {% if t.reviewed_at %}
+        <div class="vsub">Принял {{ t.reviewed_by }} · {{ t.reviewed_at|msk }}{% if t.review_comment %}<br>«{{ t.review_comment }}»{% endif %}</div>
+        {% endif %}
       </article>
       {% endfor %}
       {% endif %}
@@ -82,7 +166,7 @@
         {% endif %}
       </article>
       {% else %}
-      {% if not (key == 'todo' and founder_new) %}<p class="vempty">Пусто</p>{% endif %}
+      {% if not cust_map[key] %}<p class="vempty">Пусто</p>{% endif %}
       {% endfor %}
       </div>
     </div>

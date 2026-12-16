@@ -4,7 +4,7 @@ from pydantic import ValidationError
 from sqlalchemy import select
 
 from app.engine import Closure, MetricValue, MonthState, Rules, calculate_month, parse_ts
-from app.models import AuditLog, Department, RuleVersion, User
+from app.models import AuditLog, CustomTask, Department, RuleVersion, User
 from app.rules import build_rules, load_template
 from app.security import hash_password
 from app.services.months import current_month
@@ -417,6 +417,7 @@ def test_accounting_founder_assignment_is_listed_as_new(client, db, admin):
     client.post("/d/akkaunting/months", data={"month": cur, "start_date": f"{cur}-01"})
     client.cookies.clear()
     _login(client, "f@x.io")
+    # 1. Assign regular task via /work
     created = client.post("/d/akkaunting/work", data={
         "title": "Выдать аккаунты", "detail": "Закрыть заявки баинга", "deadline": "2030-01-05",
     }, follow_redirects=False)
@@ -424,13 +425,30 @@ def test_accounting_founder_assignment_is_listed_as_new(client, db, admin):
     page = client.get("/d/akkaunting").text
     todo = page.split('data-col="todo"', 1)[1].split('data-col="in_progress"', 1)[0]
     assert "Выдать аккаунты" in todo
-    client.post("/d/akkaunting/custom-tasks", data={
-        "title": "Выдать кабинеты", "detail": "По заявкам баинга", "due_date": "2030-01-06", "due_time": "18:00",
-    })
+
+    # 2. Assign KPI task via the single unified form on the board (/work with kpi_impact)
+    kpi_created = client.post("/d/akkaunting/work", data={
+        "title": "Настроить инфраструктуру", "detail": "Проверить прогрев", "deadline": "2030-01-07",
+        "due_time": "18:00", "kpi_impact": "on", "bonus_amount": "50", "penalty_amount": "10",
+    }, follow_redirects=False)
+    assert kpi_created.status_code == 303
     page = client.get("/d/akkaunting").text
     todo = page.split('data-col="todo"', 1)[1].split('data-col="in_progress"', 1)[0]
-    assert "Выдать кабинеты" in todo and "От фаундера" in todo
-    assert "Выдать кабинеты" in client.get("/dashboard").text
+    assert "Настроить инфраструктуру" in todo
+    assert "KPI: +50" in todo
+    assert "Проверить прогрев" in todo
+    assert "Открыть в «Задачи от фаундера»" not in todo
+
+    # 3. Inline edit/delete from the board keeps the founder on #work
+    s = db[0]
+    custom = s.scalar(select(CustomTask).where(CustomTask.title == "Настроить инфраструктуру"))
+    assert custom is not None and custom.kpi_impact is True
+    edited = client.post(f"/d/akkaunting/custom-tasks/{custom.id}/edit", data={
+        "from": "work", "title": "Настроить инфраструктуру v2", "due_date": "2030-01-08", "due_time": "19:00",
+        "detail": "Обновлённое описание", "kpi_impact": "on", "bonus_amount": "60", "penalty_amount": "15",
+    }, follow_redirects=False)
+    assert edited.status_code == 303
+    assert edited.headers["location"].endswith("#work")
 
 
 def test_founder_assigns_work_with_deadline_and_dashboard_shows_in_progress(client, db, admin):

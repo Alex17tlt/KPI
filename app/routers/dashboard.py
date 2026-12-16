@@ -53,9 +53,13 @@ def dashboard(request: Request, user: User = Depends(current_user), db: Session 
             board = work_board(list_work_items(db, dept))
             fresh = [SimpleNamespace(title=t.title, deadline=t.deadline) for t in board["todo"]]
             fresh += [SimpleNamespace(title=t.title, deadline=t.due_date) for t in db.scalars(
-                select(CustomTask).where(CustomTask.department_id == dept.id, CustomTask.status == "todo")
+                select(CustomTask).where(CustomTask.department_id == dept.id, CustomTask.status.in_(("todo", "declined")))
                 .order_by(CustomTask.due_date, CustomTask.due_time))]
-            work = {"new": fresh, "active": board["in_progress"],
+            active = [SimpleNamespace(title=t.title, deadline=t.deadline) for t in board["in_progress"]]
+            active += [SimpleNamespace(title=t.title, deadline=t.due_date) for t in db.scalars(
+                select(CustomTask).where(CustomTask.department_id == dept.id, CustomTask.status == "submitted")
+                .order_by(CustomTask.due_date, CustomTask.due_time))]
+            work = {"new": fresh, "active": active,
                     "counts": {k: len(v) for k, v in board.items()}}
         rows.append({"dept": dept, "trend": trend, "current": current, "attention": att, "work": work})
     def sort_key(r):  # worst score first; departments without a score % (variable/fixed pay) go last

@@ -82,7 +82,7 @@ def create_custom_task(db: Session, dept: Department, user: User, form: dict) ->
         id=new_id(), department_id=dept.id,
         title=_text(form.get("title"), "Название", 300),
         detail=_text(form.get("detail"), "Описание", 4000, required=False),
-        due_date=_date(form.get("due_date"), "Срок", required=True), due_time=_time(form.get("due_time")),
+        due_date=_date(form.get("due_date") or form.get("deadline"), "Срок", required=True), due_time=_time(form.get("due_time")),
         status="todo", kpi_impact=impact, bonus_amount=bonus, penalty_amount=penalty,
         created_by_id=user.id, created_at=now_iso(), updated_at=now_iso())
     db.add(task)

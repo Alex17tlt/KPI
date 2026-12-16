@@ -146,15 +146,17 @@ def custom_edit(request: Request, slug: str, task_id: str, form: dict = Depends(
                 user: User = Depends(require_founder), db: Session = Depends(get_db)):
     dept = get_department(db, slug)
     run_action(request, db, lambda: update_custom_task(db, dept, user, task_id, form), "Задача изменена.")
-    return _redirect(slug, "custom")
+    anchor = "work" if form.get("from") == "work" else "custom"
+    return _redirect(slug, anchor)
 
 
 @router.post("/d/{slug}/custom-tasks/{task_id}/delete")
-def custom_delete(request: Request, slug: str, task_id: str,
+def custom_delete(request: Request, slug: str, task_id: str, form: dict = Depends(form_dict),
                   user: User = Depends(require_founder), db: Session = Depends(get_db)):
     dept = get_department(db, slug)
     run_action(request, db, lambda: delete_custom_task(db, dept, user, task_id), "Задача удалена.")
-    return _redirect(slug, "custom")
+    anchor = "work" if form.get("from") == "work" else "custom"
+    return _redirect(slug, anchor)
 
 
 @router.post("/d/{slug}/custom-tasks/{task_id}/review")
@@ -209,7 +211,10 @@ def strategic_status_route(request: Request, slug: str, task_id: str, form: dict
 def work_create(request: Request, slug: str, form: dict = Depends(form_dict),
                 user: User = Depends(require_founder), db: Session = Depends(get_db)):
     dept = get_department(db, slug)
-    run_action(request, db, lambda: create_work_item(db, dept, user, form, assign=True), "Задача поставлена.")
+    if form.get("kpi_impact"):
+        run_action(request, db, lambda: create_custom_task(db, dept, user, form), "Задача поставлена.")
+    else:
+        run_action(request, db, lambda: create_work_item(db, dept, user, form, assign=True), "Задача поставлена.")
     return _redirect(slug, "work")
 
 
