@@ -35,7 +35,7 @@
     {% endif %}
     <a href="#tab-tasks" data-tab="tasks" role="tab" class="vtile{{ '' if own_work and default_pane == 'work' else ' vtile-main' }}">
       <span class="vtile-ico">{{ icons.i('tasks') }}</span>
-      <span class="vtile-label">Задачи</span>
+      <span class="vtile-label">{{ 'Задачи' if own_work else 'Обзор' }}</span>
       <span class="vtile-num">{{ n_today + n_over }}</span>
       <span class="vtile-sub">
         <span>{{ n_today }} сейчас</span> ·
@@ -83,16 +83,16 @@
       {% if calc.variable_bonus or not calc.has_kpi %}<span>{{ 'Итог' if not calc.provisional else 'Прогноз' }} бонуса <b>{{ (calc.bonus if not calc.provisional else calc.potential_bonus)|num }} {{ rules.currency }}</b></span>
       {% elif calc.has_kpi %}<span>{{ 'Итог' if not calc.provisional else 'Прогноз' }} <b>{{ (calc.score_pct if not calc.provisional else calc.potential_score_pct)|num }}%</b></span>{% endif %}
     </div>
-    <div class="vboard">
-      <section class="vcol vcol-primary" id="today">
-        <header class="vcol-head"><h3>Сейчас · {{ today.strftime('%d.%m') }}</h3><span class="count-pill">{{ n_today }}</span></header>
+    <div class="vboard{{ ' vboard-compact' if not n_today or not n_wait }}">
+      <details class="vcol vcol-fold vcol-primary" id="today"{{ ' open' if n_today }}>
+        <summary class="vcol-head"><h3>Сейчас · {{ today.strftime('%d.%m') }}</h3><span class="count-pill">{{ n_today }}</span></summary>
         <div class="vcol-body">
           {% for r in today_tasks %}{% set mode = 'today' %}{% include "_emp_task_card.html" %}
           {% else %}<p class="vempty">На сегодня всё сдано ✓</p>{% endfor %}
         </div>
-      </section>
-      <section class="vcol vcol-warn" id="review">
-        <header class="vcol-head"><h3>На проверке у фаундера</h3><span class="count-pill count-warn">{{ n_wait }}</span></header>
+      </details>
+      <details class="vcol vcol-fold vcol-warn" id="review"{{ ' open' if n_wait }}>
+        <summary class="vcol-head"><h3>На проверке у фаундера</h3><span class="count-pill count-warn">{{ n_wait }}</span></summary>
         <div class="vcol-body">
           {% for it in awaiting_tasks %}{% set r = it.r %}{% set s = it.sub %}
           <article class="vcard vcard-awaiting">
@@ -120,8 +120,12 @@
           </article>
           {% else %}<p class="vempty">Ничего не ждёт проверки</p>{% endfor %}
         </div>
-      </section>
+      </details>
     </div>
+    {% if not own_work %}
+    {% set board_id = 'assigned' %}
+    {% with work_items=[] %}{% include "_assigned_board.html" %}{% endwith %}
+    {% endif %}
   </section>
 
   {# ── Ближайшие 7 дней ── #}
@@ -140,6 +144,7 @@
   <section class="tab-pane" data-pane="custom">
     <details class="card vsec" id="custom" open>
       <summary class="h2">Задачи от фаундера <span class="muted">({{ custom_tasks|length }})</span></summary>
+      {% set board_id = 'assigned-custom' %}
       {% with work_items=[] %}{% include "_assigned_board.html" %}{% endwith %}
     </details>
   </section>
