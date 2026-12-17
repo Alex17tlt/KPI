@@ -4,7 +4,7 @@
 <div class="page-head">
   <div>
     <h1>AI Ассистент по KPI</h1>
-    <p class="muted subtitle">Отвечает по актуальным данным системы.</p>
+    <p class="muted subtitle">Отвечает по актуальным показателям, дедлайнам и задачам компании.</p>
   </div>
 </div>
 
@@ -49,17 +49,25 @@
     {% endif %}
   </aside>
 
-  <!-- Main Chat Workspace -->
-  <main class="chat-main">
-    <div id="chatHistoryArea">
-    {% if msgs %}
-      <form method="post" action="/chat/new" class="chat-reset">
+  <!-- United Chat Window: Dialogue + Fixed Query Window -->
+  <section class="card chat-window" aria-label="Чат с ассистентом">
+    <!-- Dialogue Top Header -->
+    <header class="chat-window-head">
+      <div class="chat-head-title">
+        <span>Диалог с ассистентом</span>
+        {% if is_employee and depts %}
+          <span class="muted">· {{ depts[0].name }}</span>
+        {% endif %}
+      </div>
+      <form method="post" action="/chat/new">
         <input type="hidden" name="dept" value="{{ dept }}">
-        <button type="submit" class="btn small-btn" aria-describedby="chat-reset-note">+ Начать новый диалог</button>
-        <small id="chat-reset-note" class="muted">Текущая переписка останется доступна в истории слева.</small>
+        <button type="submit" class="btn small-btn btn-quiet">+ Очистить / Новый</button>
       </form>
+    </header>
 
-      <section class="card chat-transcript" id="chatTranscript" aria-label="Текущий диалог">
+    <!-- Scrollable Dialogue Transcript Area -->
+    <div class="chat-transcript" id="chatTranscript" aria-live="polite">
+      {% if msgs %}
         {% for msg in msgs %}
           {% if msg.role == "user" %}
             <div class="chat-bubble chat-bubble-user">
@@ -73,45 +81,19 @@
             </div>
           {% endif %}
         {% endfor %}
-        <span id="end"></span>
-      </section>
-    {% else %}
-      <p class="chat-empty-state"><span class="chat-empty-icon" aria-hidden="true">?</span> Задайте вопрос по показателям или воспользуйтесь подсказками ниже.</p>
-    {% endif %}
+      {% else %}
+        <div class="chat-empty-center" id="emptyNotice">
+          <span class="chat-empty-icon" aria-hidden="true">💡</span>
+          <p class="muted">Задайте вопрос о KPI, дедлайнах или текущих задачах, либо выберите быструю подсказку ниже.</p>
+        </div>
+      {% endif %}
+      <span id="end"></span>
     </div>
 
-    <form id="chatForm" method="post" action="/chat" class="card chat-input-card stack">
-      <input type="hidden" name="thread" id="threadInput" value="{{ active_thread }}">
-      {% if is_employee %}
-        <input type="hidden" name="dept" id="deptInput" value="{{ dept }}">
-        <div class="chat-scope-label">
-          <span class="muted small">Отдел:</span> <b>{{ depts[0].name if depts else dept }}</b>
-        </div>
-      {% else %}
-        <label>Область данных:
-          <select name="dept" id="deptInput">
-            <option value="">Все отделы компании</option>
-            {% for d in depts %}
-              <option value="{{ d.slug }}" {{ 'selected' if d.slug == dept }}>{{ d.name }}</option>
-            {% endfor %}
-          </select>
-        </label>
-      {% endif %}
-
-      <div class="textarea-wrapper">
-        <textarea id="questionInput" name="question" rows="3" maxlength="{{ max_chars }}" required placeholder="Например: какие задачи у меня сейчас есть и какой прогноз KPI?" oninput="updateCounter(this)"></textarea>
-        <div class="char-counter"><span id="charCount">0</span> / {{ max_chars }} символов</div>
-      </div>
-
-      <div class="chat-form-bottom">
-        <button id="chatSubmitBtn" class="primary" type="submit">Спросить ассистента</button>
-        <span class="muted small rate-limit-hint">Лимит: {{ rate_limit_per_hour }} запросов в час</span>
-      </div>
-    </form>
-
-    <div class="suggest-section">
-      <span class="suggest-title muted small">Быстрые вопросы:</span>
-      <div class="suggest">
+    <!-- Fixed Query Window Pinned at the Bottom -->
+    <footer class="chat-window-foot">
+      <!-- Quick Suggestion Pills -->
+      <div class="chat-suggest-bar" aria-label="Быстрые вопросы">
         {% for s in suggestions %}
         <form method="post" action="/chat" class="suggest-form">
           <input type="hidden" name="thread" value="{{ active_thread }}">
@@ -121,14 +103,53 @@
         </form>
         {% endfor %}
       </div>
-    </div>
-  </main>
+
+      <!-- Main Input Query Form -->
+      <form id="chatForm" method="post" action="/chat" class="chat-input-form">
+        <input type="hidden" name="thread" id="threadInput" value="{{ active_thread }}">
+
+        <div class="chat-scope-bar">
+          {% if is_employee %}
+            <input type="hidden" name="dept" id="deptInput" value="{{ dept }}">
+            <span>Отдел: <b>{{ depts[0].name if depts else dept }}</b></span>
+          {% else %}
+            <label>Область данных:
+              <select name="dept" id="deptInput">
+                <option value="">Все отделы компании</option>
+                {% for d in depts %}
+                  <option value="{{ d.slug }}" {{ 'selected' if d.slug == dept }}>{{ d.name }}</option>
+                {% endfor %}
+              </select>
+            </label>
+          {% endif %}
+          <span class="muted small rate-limit-hint">Лимит: {{ rate_limit_per_hour }} в час</span>
+        </div>
+
+        <div class="chat-query-box">
+          <textarea id="questionInput" name="question" rows="2" maxlength="{{ max_chars }}" required
+                    placeholder="Спросите ассистента о KPI, дедлайнах или задачах... (Enter — перенос, Ctrl+Enter — отправить)"
+                    oninput="handleInput(this)"></textarea>
+
+          <div class="chat-query-foot">
+            <div class="chat-query-meta">
+              <span id="charCount">0</span> / {{ max_chars }}
+            </div>
+            <button id="chatSubmitBtn" class="primary chat-submit-btn" type="submit">Спросить ассистента</button>
+          </div>
+        </div>
+      </form>
+    </footer>
+  </section>
 </div>
 
 <script>
-function updateCounter(ta) {
+function handleInput(ta) {
   const cnt = document.getElementById('charCount');
   if (cnt && ta) cnt.textContent = ta.value.length;
+  if (ta) {
+    ta.style.height = 'auto';
+    ta.style.height = Math.min(Math.max(ta.scrollHeight, 48), 140) + 'px';
+  }
 }
 
 function escapeHtml(str) {
@@ -157,7 +178,7 @@ function setBusy(busy) {
 
   if (submitBtn) {
     submitBtn.disabled = busy;
-    submitBtn.textContent = busy ? 'Думаю… (до минуты)' : 'Спросить ассистента';
+    submitBtn.textContent = busy ? 'Думаю…' : 'Спросить ассистента';
   }
   if (ta) {
     ta.disabled = busy;
@@ -167,23 +188,10 @@ function setBusy(busy) {
 }
 
 function ensureTranscript() {
-  let transcript = document.getElementById('chatTranscript');
-  if (transcript) return transcript;
-
-  const historyArea = document.getElementById('chatHistoryArea');
-  if (!historyArea) return null;
-
-  const dept = getCurrentDept();
-  historyArea.innerHTML = `
-    <form method="post" action="/chat/new" class="chat-reset">
-      <input type="hidden" name="dept" value="${escapeHtml(dept)}">
-      <button type="submit" class="btn small-btn" aria-describedby="chat-reset-note">+ Начать новый диалог</button>
-      <small id="chat-reset-note" class="muted">Текущая переписка останется доступна в истории слева.</small>
-    </form>
-    <section class="card chat-transcript" id="chatTranscript" aria-label="Текущий диалог">
-      <span id="end"></span>
-    </section>
-  `;
+  const emptyNotice = document.getElementById('emptyNotice');
+  if (emptyNotice) {
+    emptyNotice.remove();
+  }
   return document.getElementById('chatTranscript');
 }
 
@@ -328,7 +336,7 @@ async function sendQuestion(question, dept) {
       const ta = document.getElementById('questionInput');
       if (ta) {
         ta.value = '';
-        updateCounter(ta);
+        handleInput(ta);
       }
       if (data.thread) {
         updateSidebarThread(data.thread, question);
@@ -369,7 +377,7 @@ document.addEventListener('DOMContentLoaded', () => {
 
   const ta = document.getElementById('questionInput');
   if (ta) {
-    updateCounter(ta);
+    handleInput(ta);
     ta.addEventListener('keydown', (e) => {
       if ((e.ctrlKey || e.metaKey) && e.key === 'Enter') {
         e.preventDefault();
@@ -377,6 +385,8 @@ document.addEventListener('DOMContentLoaded', () => {
       }
     });
   }
+
+  scrollToBottom();
 });
 </script>
 {% endblock %}
