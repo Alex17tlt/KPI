@@ -8,7 +8,7 @@
       <td>{{ a.at|msk }}</td>
       <td>{{ a.actor_name }}</td>
       <td>{{ ACTION_LABELS.get(a.action, a.action) }}{% if a.details.title %}: {{ a.details.title }}{% endif %}</td>
-      <td class="muted">{{ a.reason }}{% if a.details.changes %} {{ a.details.changes|join('; ') }}{% endif %}</td>
+      <td class="muted">{% if a.action == 'start_date' and a.details.before and a.details.after %}{{ a.details.before }} → {{ a.details.after }} {% endif %}{{ a.reason }}{% if a.details.changes %} {{ a.details.changes|join('; ') }}{% endif %}</td>
     </tr>
     {% else %}<tr><td class="muted">Записей нет.</td></tr>{% endfor %}
     </tbody>

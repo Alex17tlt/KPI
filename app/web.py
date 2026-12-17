@@ -23,6 +23,7 @@ ACTION_LABELS = {
     "create_month": "Месяц открыт", "submit": "Сдача задачи", "issue_add": "Замечание добавлено",
     "issue_void": "Замечание отменено", "issue_repeat": "Отметка повтора", "analysis": "Разбор замечания",
     "metrics": "Показатели изменены", "close": "Месяц закрыт", "reopen": "Месяц открыт повторно",
+    "start_date": "Начало учёта изменено",
     "rules_month": "Правила месяца изменены", "rules_template": "Шаблон правил изменён",
     "rules_confirm": "Правила подтверждены",
     "department_create": "Отдел создан", "department_update": "Отдел изменён",

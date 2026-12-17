@@ -669,6 +669,8 @@ def test_founder_can_correct_month_start_date(client, db, admin):
     r = client.post(f"/d/razrabotka/{cur}/start-date",
                     data={"start_date": f"{cur}-15", "revision": str(rec().revision)}, follow_redirects=False)
     assert r.status_code == 303 and rec().start_date == f"{cur}-15"
+    audit = client.get("/d/razrabotka").text.split('id="audit"', 1)[1].split("</details>", 1)[0]
+    assert "Начало учёта изменено" in audit and f"{cur}-01 → {cur}-15" in audit and "start_date" not in audit
     bad = client.post(f"/d/razrabotka/{cur}/start-date",
                       data={"start_date": "2000-01-01", "revision": str(rec().revision)}, follow_redirects=True)
     assert "внутри месяца" in bad.text and rec().start_date == f"{cur}-15"
