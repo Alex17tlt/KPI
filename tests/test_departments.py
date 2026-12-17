@@ -674,6 +674,66 @@ def test_founder_can_correct_month_start_date(client, db, admin):
     assert "внутри месяца" in bad.text and rec().start_date == f"{cur}-15"
 
 
+def test_later_start_drops_submitted_tasks_out_of_kpi(client, db, admin, monkeypatch):
+    from app.engine import generate_tasks
+    from app.models import IssueRecord, MonthRecord, TaskSubmission
+    from app.services.months import calculate_record, rules_of
+    s = db[0]
+    month = "2026-11"
+    _login(client, "a@x.io")
+    _create(client, name="Аналитика", type="analytics_daily", salary="1500", salary_currency="$", kpi_holder="Андрей")
+    assert client.post("/d/analitika/months", data={"month": month, "start_date": f"{month}-01"},
+                       follow_redirects=False).status_code == 303
+    dept_id = s.scalar(select(Department.id).where(Department.slug == "analitika"))
+    s.add(User(email="an@x.io", password_hash=hash_password("pass-word-1"), role="employee", status="active",
+               department_id=dept_id, full_name="Андрей"))
+    s.commit()
+
+    def rec():
+        s.expire_all()
+        return s.scalar(select(MonthRecord).where(MonthRecord.department_id == dept_id, MonthRecord.month == month))
+
+    task = generate_tasks(month, rules_of(rec()), rec().start_date)[0]
+    assert task.date.isoformat() == f"{month}-01"
+    monkeypatch.setattr("app.services.actions.now_iso", lambda: "2026-11-01T10:00:00.000Z")
+    client.cookies.clear()
+    _login(client, "an@x.io")
+    assert client.post(f"/w/analitika/{month}/submit", data={
+        "task_id": task.id, "revision": str(rec().revision),
+        "attachment_url": "https://docs.google.com/spreadsheets/d/analytics-daily/edit",
+    }, follow_redirects=False).status_code == 303
+
+    client.cookies.clear()
+    _login(client, "a@x.io")
+    assert client.post(f"/d/analitika/{month}/review", follow_redirects=False, data={
+        "task_id": task.id, "decision": "accept", "revision": str(rec().revision),
+        "check_complete": "yes", "check_accurate": "no", "comment": "Дубли",
+    }).status_code == 303
+    scored_at = "2026-11-01T12:00:00.000Z"
+    before = calculate_record(s, rec(), scored_at)
+    assert any(r.task.id == task.id and r.status == "violation" for r in before.task_results)
+    assert before.potential_bonus == 1125
+
+    moved = client.post(f"/d/analitika/{month}/start-date", data={
+        "start_date": f"{month}-02", "revision": str(rec().revision),
+    }, follow_redirects=False)
+    assert moved.status_code == 303 and rec().start_date == f"{month}-02"
+    assert s.scalar(select(TaskSubmission).where(TaskSubmission.task_id == task.id)) is not None
+    after = calculate_record(s, rec(), scored_at)
+    assert task.id not in {r.task.id for r in after.task_results}
+    assert all(r.task.date.isoformat() >= f"{month}-02" for r in after.task_results)
+    assert after.potential_bonus == 1500
+
+    s.add(IssueRecord(month_id=rec().id, department_id=dept_id, date=f"{month}-01",
+                      kind="report", severity="minor", description="раннее"))
+    s.commit()
+    blocked = client.post(f"/d/analitika/{month}/start-date", data={
+        "start_date": f"{month}-10", "revision": str(rec().revision),
+    }, follow_redirects=True)
+    assert "есть замечания раньше" in blocked.text and "не влияют на KPI" in blocked.text
+    assert rec().start_date == f"{month}-02"
+
+
 # ── analytics: daily report, violation days -> share of bonus ────────────────
 def _analytics_month(bad_days=0, late_days=0):
     from datetime import timedelta

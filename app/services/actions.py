@@ -313,7 +313,7 @@ def close_month(db: Session, rec: MonthRecord, user: User, note: str, expected: 
 
 
 def set_start_date(db: Session, rec: MonthRecord, user: User, start_date: str, expected: int | None) -> None:
-    """Correct the day tracking begins. Moving it later is refused if it would orphan existing work."""
+    """Correct the day tracking begins. Submissions before the new start stay stored and drop out of the KPI."""
     _ensure_open(rec)
     try:
         start = parse_date((start_date or "").strip())
@@ -324,11 +324,6 @@ def set_start_date(db: Session, rec: MonthRecord, user: User, start_date: str, e
     old = rec.start_date
     if start.isoformat() == old:
         raise ActionError("Эта дата уже установлена.")
-    rules = rules_of(rec)
-    new_ids = {t.id for t in generate_tasks(rec.month, rules, start.isoformat())}
-    lost = [x.task_id for x in rec.submissions if x.task_id not in new_ids]
-    if lost:
-        raise ActionError(f"Нельзя сдвинуть начало позже: есть сданные задачи раньше {start.isoformat()} ({len(lost)}).")
     if any(i.date < start.isoformat() and not i.voided for i in rec.issues):
         raise ActionError(f"Нельзя сдвинуть начало позже: есть замечания раньше {start.isoformat()}.")
     rev = _bump(db, rec, expected)
