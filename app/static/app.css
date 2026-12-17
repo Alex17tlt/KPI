@@ -829,6 +829,15 @@ details.sub-fold > summary + * { margin-top: var(--sp-4); }
 .chat-bubble-assistant .chat-bubble-author { color: var(--muted); }
 .chat-bubble-content { white-space: pre-wrap; overflow-wrap: anywhere; }
 .chat-bubble-error { border-color: var(--bad-line); background: var(--bad-bg); color: var(--bad); }
+.chat-bubble-thinking { display: flex; flex-direction: column; }
+.thinking-dots { display: inline-flex; gap: 4px; align-items: center; margin-right: 6px; vertical-align: middle; }
+.thinking-dots span { width: 6px; height: 6px; border-radius: 50%; background-color: var(--primary); display: inline-block; animation: thinking-bounce 1.4s infinite ease-in-out both; }
+.thinking-dots span:nth-child(1) { animation-delay: -0.32s; }
+.thinking-dots span:nth-child(2) { animation-delay: -0.16s; }
+@keyframes thinking-bounce {
+  0%, 80%, 100% { transform: scale(0.3); opacity: 0.3; }
+  40% { transform: scale(1); opacity: 1; }
+}
 .chat-empty-state { display: flex; align-items: center; gap: var(--sp-2); margin: 0 0 var(--sp-4); color: var(--muted); }
 .chat-empty-icon { font-size: 18px; line-height: 1; }
 .chat-input-card textarea { min-height: 104px; }

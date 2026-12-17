@@ -1,5 +1,5 @@
 from fastapi import APIRouter, Depends, Form, Request
-from fastapi.responses import RedirectResponse
+from fastapi.responses import JSONResponse, RedirectResponse
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
@@ -10,12 +10,17 @@ from app.models import ChatMessage, User, new_id
 from app.permissions import can_chat, ensure, get_department
 from app.security import current_user, limiter
 from app.services.departments import list_departments
-from app.web import flash, render, viewing_as_employee
+from app.web import _md, flash, render, viewing_as_employee
 
 router = APIRouter()
 MAX_QUESTION_CHARS = 2000
 RATE_LIMIT_REQUESTS = 10
 RATE_LIMIT_WINDOW_SEC = 3600  # 1 hour
+
+
+def _wants_json(request: Request) -> bool:
+    accept = request.headers.get("accept", "")
+    return "application/json" in accept or request.headers.get("x-requested-with") == "XMLHttpRequest"
 
 
 def _thread(request: Request) -> str:
@@ -100,6 +105,8 @@ def chat_post(
             slug = dept or request.session.get("view_dept") or ""
             target_dept = get_department(db, slug) if slug else None
         if target_dept is None:
+            if _wants_json(request):
+                return JSONResponse({"ok": False, "error": "Отдел не назначен."}, status_code=400)
             flash(request, "Отдел не назначен.", "error")
             return RedirectResponse("/chat", status_code=303)
         dept = target_dept.slug
@@ -108,21 +115,35 @@ def chat_post(
 
     raw_q = question.strip()
     if len(raw_q) > MAX_QUESTION_CHARS:
-        flash(request, f"Вопрос слишком длинный. Максимум {MAX_QUESTION_CHARS} символов.", "error")
+        err = f"Вопрос слишком длинный. Максимум {MAX_QUESTION_CHARS} символов."
+        if _wants_json(request):
+            return JSONResponse({"ok": False, "error": err}, status_code=400)
+        flash(request, err, "error")
         return RedirectResponse(f"/chat?dept={dept}#end", status_code=303)
 
     q = raw_q[:MAX_QUESTION_CHARS]
-    if q:
-        key = f"chat:{user.id}"
-        if limiter.blocked(key, limit=RATE_LIMIT_REQUESTS, window=RATE_LIMIT_WINDOW_SEC):
-            flash(
-                request,
-                f"Лимит запросов исчерпан ({RATE_LIMIT_REQUESTS} запросов в час). Попробуйте позже.",
-                "error",
-            )
-        else:
-            limiter.hit(key)
-            answer(db, user, _thread(request), q, target_dept, as_employee=as_employee)
+    if not q:
+        if _wants_json(request):
+            return JSONResponse({"ok": False, "error": "Вопрос не может быть пустым."}, status_code=400)
+        return RedirectResponse(f"/chat?dept={dept}#end", status_code=303)
+
+    key = f"chat:{user.id}"
+    if limiter.blocked(key, limit=RATE_LIMIT_REQUESTS, window=RATE_LIMIT_WINDOW_SEC):
+        err = f"Лимит запросов исчерпан ({RATE_LIMIT_REQUESTS} запросов в час). Попробуйте позже."
+        if _wants_json(request):
+            return JSONResponse({"ok": False, "error": err}, status_code=429)
+        flash(request, err, "error")
+    else:
+        limiter.hit(key)
+        msg = answer(db, user, _thread(request), q, target_dept, as_employee=as_employee)
+        if _wants_json(request):
+            is_err = bool((msg.meta or {}).get("error"))
+            return JSONResponse({
+                "ok": not is_err,
+                "content": msg.content,
+                "html": str(_md(msg.content)),
+                "error": is_err,
+            })
 
     return RedirectResponse(f"/chat?dept={dept}#end", status_code=303)
 

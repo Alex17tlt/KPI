@@ -12,6 +12,7 @@
 <div class="flash error">OPENROUTER_API_KEY не задан — ассистент временно недоступен.</div>
 {% endif %}
 
+<div id="chatHistoryArea">
 {% if msgs %}
 <form method="post" action="/chat/new" class="chat-reset">
   <input type="hidden" name="dept" value="{{ dept }}">
@@ -19,7 +20,7 @@
   <small id="chat-reset-note" class="muted">Предыдущие вопросы удалятся из памяти ассистента.</small>
 </form>
 
-<section class="card chat-transcript" aria-label="История диалога">
+<section class="card chat-transcript" id="chatTranscript" aria-label="История диалога">
   {% for msg in msgs %}
     {% if msg.role == "user" %}
       <div class="chat-bubble chat-bubble-user">
@@ -38,16 +39,17 @@
 {% else %}
 <p class="chat-empty-state"><span class="chat-empty-icon" aria-hidden="true">?</span> Задайте вопрос по показателям или воспользуйтесь подсказками ниже.</p>
 {% endif %}
+</div>
 
-<form method="post" action="/chat" class="card chat-input-card stack" onsubmit="busy(this)">
+<form id="chatForm" method="post" action="/chat" class="card chat-input-card stack">
   {% if is_employee %}
-    <input type="hidden" name="dept" value="{{ dept }}">
+    <input type="hidden" name="dept" id="deptInput" value="{{ dept }}">
     <div class="chat-scope-label">
       <span class="muted small">Отдел:</span> <b>{{ depts[0].name if depts else dept }}</b>
     </div>
   {% else %}
     <label>Область данных:
-      <select name="dept">
+      <select name="dept" id="deptInput">
         <option value="">Все отделы компании</option>
         {% for d in depts %}
           <option value="{{ d.slug }}" {{ 'selected' if d.slug == dept }}>{{ d.name }}</option>
@@ -62,7 +64,7 @@
   </div>
 
   <div class="chat-form-bottom">
-    <button class="primary" type="submit">Спросить ассистента</button>
+    <button id="chatSubmitBtn" class="primary" type="submit">Спросить ассистента</button>
     <span class="muted small rate-limit-hint">Лимит: {{ rate_limit_per_hour }} запросов в час</span>
   </div>
 </form>
@@ -71,7 +73,7 @@
   <span class="suggest-title muted small">Быстрые вопросы:</span>
   <div class="suggest">
     {% for s in suggestions %}
-    <form method="post" action="/chat" onsubmit="busy(this)">
+    <form method="post" action="/chat" class="suggest-form">
       <input type="hidden" name="dept" value="{{ dept }}">
       <input type="hidden" name="question" value="{{ s }}">
       <button type="submit" class="suggest-btn">{{ s }}</button>
@@ -81,20 +83,196 @@
 </div>
 
 <script>
-function busy(f) {
-  const b = f.querySelector('button[type="submit"]');
-  if (b) {
-    setTimeout(() => {
-      b.disabled = true;
-      b.textContent = 'Думаю… (до минуты)';
-    }, 0);
+function updateCounter(ta) {
+  const cnt = document.getElementById('charCount');
+  if (cnt && ta) cnt.textContent = ta.value.length;
+}
+
+function escapeHtml(str) {
+  const div = document.createElement('div');
+  div.textContent = str || '';
+  return div.innerHTML;
+}
+
+function getCurrentDept() {
+  const input = document.getElementById('deptInput');
+  return input ? input.value : '';
+}
+
+let isBusy = false;
+
+function setBusy(busy) {
+  isBusy = busy;
+  const submitBtn = document.getElementById('chatSubmitBtn');
+  const ta = document.getElementById('questionInput');
+  const suggestBtns = document.querySelectorAll('.suggest-btn');
+
+  if (submitBtn) {
+    submitBtn.disabled = busy;
+    submitBtn.textContent = busy ? 'Думаю… (до минуты)' : 'Спросить ассистента';
+  }
+  if (ta) {
+    ta.disabled = busy;
+    if (!busy) ta.focus();
+  }
+  suggestBtns.forEach(b => { b.disabled = busy; });
+}
+
+function ensureTranscript() {
+  let transcript = document.getElementById('chatTranscript');
+  if (transcript) return transcript;
+
+  const historyArea = document.getElementById('chatHistoryArea');
+  if (!historyArea) return null;
+
+  const dept = getCurrentDept();
+  historyArea.innerHTML = `
+    <form method="post" action="/chat/new" class="chat-reset">
+      <input type="hidden" name="dept" value="${escapeHtml(dept)}">
+      <button type="submit" class="btn small-btn" aria-describedby="chat-reset-note">Очистить диалог</button>
+      <small id="chat-reset-note" class="muted">Предыдущие вопросы удалятся из памяти ассистента.</small>
+    </form>
+    <section class="card chat-transcript" id="chatTranscript" aria-label="История диалога">
+      <span id="end"></span>
+    </section>
+  `;
+  return document.getElementById('chatTranscript');
+}
+
+function scrollToBottom() {
+  const transcript = document.getElementById('chatTranscript');
+  if (transcript) {
+    transcript.scrollTop = transcript.scrollHeight;
+  }
+  const endSpan = document.getElementById('end');
+  if (endSpan) {
+    endSpan.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
   }
 }
 
-function updateCounter(ta) {
-  const cnt = document.getElementById('charCount');
-  if (cnt) cnt.textContent = ta.value.length;
+function addUserBubble(text) {
+  const transcript = ensureTranscript();
+  const endSpan = document.getElementById('end');
+  const bubble = document.createElement('div');
+  bubble.className = 'chat-bubble chat-bubble-user';
+  bubble.innerHTML = `
+    <div class="chat-bubble-author">Вы</div>
+    <div class="chat-bubble-content">${escapeHtml(text)}</div>
+  `;
+  transcript.insertBefore(bubble, endSpan);
+  scrollToBottom();
 }
-updateCounter(document.getElementById('questionInput'));
+
+function addThinkingBubble() {
+  const transcript = ensureTranscript();
+  const endSpan = document.getElementById('end');
+  const bubble = document.createElement('div');
+  bubble.id = 'thinkingBubble';
+  bubble.className = 'chat-bubble chat-bubble-assistant chat-bubble-thinking';
+  bubble.innerHTML = `
+    <div class="chat-bubble-author">Ассистент Seven Group</div>
+    <div class="chat-bubble-content">
+      <span class="thinking-dots" aria-hidden="true"><span></span><span></span><span></span></span>
+      <span>Думаю…</span>
+    </div>
+  `;
+  transcript.insertBefore(bubble, endSpan);
+  scrollToBottom();
+}
+
+function removeThinkingBubble() {
+  const bubble = document.getElementById('thinkingBubble');
+  if (bubble) bubble.remove();
+}
+
+function addAssistantBubble(htmlContent, isError) {
+  const transcript = ensureTranscript();
+  const endSpan = document.getElementById('end');
+  const bubble = document.createElement('div');
+  bubble.className = 'chat-bubble chat-bubble-assistant' + (isError ? ' chat-bubble-error' : '');
+  bubble.innerHTML = `
+    <div class="chat-bubble-author">Ассистент Seven Group</div>
+    <div class="chat-bubble-content">${htmlContent}</div>
+  `;
+  transcript.insertBefore(bubble, endSpan);
+  scrollToBottom();
+}
+
+async function sendQuestion(question, dept) {
+  if (!question || isBusy) return;
+  setBusy(true);
+
+  addUserBubble(question);
+  addThinkingBubble();
+
+  const fd = new FormData();
+  fd.append('question', question);
+  fd.append('dept', dept !== undefined ? dept : getCurrentDept());
+
+  try {
+    const res = await fetch('/chat', {
+      method: 'POST',
+      body: fd,
+      headers: { 'Accept': 'application/json' }
+    });
+
+    const data = await res.json().catch(() => null);
+    removeThinkingBubble();
+
+    if (!res.ok) {
+      const errMsg = (data && data.error) ? data.error : ('Ошибка сервера (' + res.status + ')');
+      addAssistantBubble(escapeHtml(errMsg), true);
+    } else if (data && data.ok) {
+      addAssistantBubble(data.html || escapeHtml(data.content || ''), false);
+      const ta = document.getElementById('questionInput');
+      if (ta) {
+        ta.value = '';
+        updateCounter(ta);
+      }
+    } else {
+      const errMsg = (data && (data.error || data.content)) ? (data.error || data.content) : 'Не удалось получить ответ.';
+      addAssistantBubble(escapeHtml(errMsg), true);
+    }
+  } catch (err) {
+    removeThinkingBubble();
+    addAssistantBubble(escapeHtml('Ошибка соединения: ' + (err.message || 'не удалось связаться с сервером.')), true);
+  } finally {
+    setBusy(false);
+  }
+}
+
+document.addEventListener('DOMContentLoaded', () => {
+  const chatForm = document.getElementById('chatForm');
+  if (chatForm) {
+    chatForm.addEventListener('submit', (e) => {
+      e.preventDefault();
+      const ta = document.getElementById('questionInput');
+      const question = ta ? ta.value.trim() : '';
+      if (!question) return;
+      sendQuestion(question, getCurrentDept());
+    });
+  }
+
+  document.querySelectorAll('.suggest-form').forEach(f => {
+    f.addEventListener('submit', (e) => {
+      e.preventDefault();
+      const qInput = f.querySelector('input[name="question"]');
+      const question = qInput ? qInput.value.trim() : '';
+      if (!question) return;
+      sendQuestion(question, getCurrentDept());
+    });
+  });
+
+  const ta = document.getElementById('questionInput');
+  if (ta) {
+    updateCounter(ta);
+    ta.addEventListener('keydown', (e) => {
+      if ((e.ctrlKey || e.metaKey) && e.key === 'Enter') {
+        e.preventDefault();
+        chatForm?.requestSubmit();
+      }
+    });
+  }
+});
 </script>
 {% endblock %}

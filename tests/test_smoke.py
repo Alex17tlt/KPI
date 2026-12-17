@@ -807,6 +807,34 @@ def test_admin_employee_view_keeps_assistant(client, db):
     assert 'href="/w" class="on"' not in founder.text
 
 
+def test_chat_ajax_json_response(client, db, monkeypatch):
+    from app.llm import chat as chat_module
+    _login(client, "f@x.io")
+    monkeypatch.setattr(chat_module, "call", lambda msgs, **kw: "Ответ ассистента: **всё в порядке**")
+
+    # JSON POST
+    res = client.post(
+        "/chat",
+        data={"question": "Как дела?", "dept": "finance"},
+        headers={"Accept": "application/json"},
+    )
+    assert res.status_code == 200
+    data = res.json()
+    assert data["ok"] is True
+    assert data["content"] == "Ответ ассистента: **всё в порядке**"
+    assert data["html"] == "Ответ ассистента: <b>всё в порядке</b>"
+    assert data["error"] is False
+
+    # Empty question rejected
+    bad = client.post(
+        "/chat",
+        data={"question": "   ", "dept": "finance"},
+        headers={"Accept": "application/json"},
+    )
+    assert bad.status_code == 400
+    assert bad.json()["ok"] is False
+
+
 def test_admin_users_page_renders_cards(client, db):
     s = db[0]
     s.add(User(email="a@x.io", password_hash=hash_password("pass-word-1"), role="admin", status="active"))
