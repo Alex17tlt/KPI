@@ -92,17 +92,17 @@
 
     <!-- Fixed Query Window Pinned at the Bottom -->
     <footer class="chat-window-foot">
-<!--      &lt;!&ndash; Quick Suggestion Pills &ndash;&gt;-->
-<!--      <div class="chat-suggest-bar" aria-label="Быстрые вопросы">-->
-<!--        {% for s in suggestions %}-->
-<!--        <form method="post" action="/chat" class="suggest-form">-->
-<!--          <input type="hidden" name="thread" value="{{ active_thread }}">-->
-<!--          <input type="hidden" name="dept" value="{{ dept }}">-->
-<!--          <input type="hidden" name="question" value="{{ s }}">-->
-<!--          <button type="submit" class="suggest-btn">{{ s }}</button>-->
-<!--        </form>-->
-<!--        {% endfor %}-->
-<!--      </div>-->
+      <!-- Quick Suggestion Pills -->
+      <div class="chat-suggest-bar" aria-label="Быстрые вопросы">
+        {% for s in suggestions %}
+        <form method="post" action="/chat" class="suggest-form">
+          <input type="hidden" name="thread" value="{{ active_thread }}">
+          <input type="hidden" name="dept" value="{{ dept }}">
+          <input type="hidden" name="question" value="{{ s }}">
+          <button type="submit" class="suggest-btn">{{ s }}</button>
+        </form>
+        {% endfor %}
+      </div>
 
       <!-- Main Input Query Form -->
       <form id="chatForm" method="post" action="/chat" class="chat-input-form">
@@ -111,16 +111,41 @@
         <div class="chat-scope-bar">
           {% if is_employee %}
             <input type="hidden" name="dept" id="deptInput" value="{{ dept }}">
-            <span>Отдел: <b>{{ depts[0].name if depts else dept }}</b></span>
+            <span class="chat-scope-badge">
+              <svg class="chat-dept-trigger-icon" viewBox="0 0 16 16" fill="currentColor" aria-hidden="true"><path d="M1 2.5A1.5 1.5 0 0 1 2.5 1h11A1.5 1.5 0 0 1 15 2.5v11a1.5 1.5 0 0 1-1.5 1.5h-11A1.5 1.5 0 0 1 1 13.5v-11zm2 .5v10h10V3H3zm2 2h2v2H5V5zm4 0h2v2H9V5zm-4 4h2v2H5V9zm4 0h2v2H9V9z"/></svg>
+              <span>Отдел: <b>{{ depts[0].name if depts else dept }}</b></span>
+            </span>
           {% else %}
-            <label>Область данных:
-              <select name="dept" id="deptInput">
-                <option value="">Все отделы компании</option>
+            {% set active_dept_name = 'Все отделы компании' %}
+            {% for d in depts if d.slug == dept %}
+              {% set active_dept_name = d.name %}
+            {% endfor %}
+            <input type="hidden" name="dept" id="deptInput" value="{{ dept }}">
+
+            <details class="chat-dept-dropdown" id="deptDropdown">
+              <summary class="chat-dept-trigger" aria-label="Выбрать отдел">
+                <svg class="chat-dept-trigger-icon" viewBox="0 0 16 16" fill="currentColor" aria-hidden="true"><path d="M1 2.5A1.5 1.5 0 0 1 2.5 1h11A1.5 1.5 0 0 1 15 2.5v11a1.5 1.5 0 0 1-1.5 1.5h-11A1.5 1.5 0 0 1 1 13.5v-11zm2 .5v10h10V3H3zm2 2h2v2H5V5zm4 0h2v2H9V5zm-4 4h2v2H5V9zm4 0h2v2H9V9z"/></svg>
+                <span class="chat-dept-trigger-label">Область:</span>
+                <span class="chat-dept-trigger-text" id="deptTriggerText">{{ active_dept_name }}</span>
+                <svg class="chat-dept-trigger-chevron" viewBox="0 0 12 12" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m2 4 4 4 4-4"/></svg>
+              </summary>
+
+              <div class="chat-dept-menu">
+                <div class="chat-dept-menu-header">Область аналитики</div>
+                <button type="button" class="chat-dept-option {% if not dept %}is-selected{% endif %}" data-slug="" data-name="Все отделы компании">
+                  <span class="chat-dept-opt-icon">🏢</span>
+                  <span class="chat-dept-opt-name">Все отделы компании</span>
+                  <span class="chat-dept-opt-check">✓</span>
+                </button>
                 {% for d in depts %}
-                  <option value="{{ d.slug }}" {{ 'selected' if d.slug == dept }}>{{ d.name }}</option>
+                  <button type="button" class="chat-dept-option {% if d.slug == dept %}is-selected{% endif %}" data-slug="{{ d.slug }}" data-name="{{ d.name }}">
+                    <span class="chat-dept-opt-icon">📁</span>
+                    <span class="chat-dept-opt-name">{{ d.name }}</span>
+                    <span class="chat-dept-opt-check">✓</span>
+                  </button>
                 {% endfor %}
-              </select>
-            </label>
+              </div>
+            </details>
           {% endif %}
           <span class="muted small rate-limit-hint">Лимит: {{ rate_limit_per_hour }} в час</span>
         </div>
@@ -382,6 +407,34 @@ document.addEventListener('DOMContentLoaded', () => {
       if ((e.ctrlKey || e.metaKey) && e.key === 'Enter') {
         e.preventDefault();
         chatForm?.requestSubmit();
+      }
+    });
+  }
+
+  // Handle modern department custom dropdown
+  const deptDropdown = document.getElementById('deptDropdown');
+  if (deptDropdown) {
+    deptDropdown.querySelectorAll('.chat-dept-option').forEach(btn => {
+      btn.addEventListener('click', () => {
+        const slug = btn.getAttribute('data-slug') || '';
+        const name = btn.getAttribute('data-name') || '';
+
+        const deptInput = document.getElementById('deptInput');
+        if (deptInput) deptInput.value = slug;
+
+        const triggerText = document.getElementById('deptTriggerText');
+        if (triggerText) triggerText.textContent = name;
+
+        deptDropdown.querySelectorAll('.chat-dept-option').forEach(b => b.classList.remove('is-selected'));
+        btn.classList.add('is-selected');
+
+        deptDropdown.open = false;
+      });
+    });
+
+    document.addEventListener('click', (e) => {
+      if (deptDropdown.open && !deptDropdown.contains(e.target)) {
+        deptDropdown.open = false;
       }
     });
   }
