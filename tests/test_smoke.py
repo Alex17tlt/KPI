@@ -194,6 +194,12 @@ def test_founder_sees_overdue_under_today(client, db, monkeypatch):
     dash_html = client.get("/dashboard").text
     assert 'id="today"' not in dash_html
     assert 'href="/d/finance#overdue"' in dash_html
+    assert "Просрочено:" in dash_html
+    assert "Динамика KPI" not in dash_html
+    assert "потеряно на блоках" not in dash_html
+    assert "Просрочено и не сдано задач" not in dash_html
+    assert "блоков" not in dash_html
+    assert "1 блок" not in dash_html
 
 
 def test_calendar_shows_only_selected_day(client, db, monkeypatch):

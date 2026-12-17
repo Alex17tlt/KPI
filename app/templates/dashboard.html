@@ -54,26 +54,6 @@
           <span class="muted">из {{ c.money.max|num }}</span>
         </div>
         {{ m.money_bar(c.money, c.rules.currency) }}
-
-        <!-- KPI Trend History Chart -->
-        <div class="trend-section">
-          <div class="trend-header">
-            <span class="trend-title">Динамика KPI</span>
-            <span class="trend-sub">{{ 'за ' ~ row.trend|length ~ ' мес.' if row.trend|length > 1 else 'текущий месяц' }}</span>
-          </div>
-          <div class="bars-track">
-            {% for t in row.trend %}{% if 'score' in t %}
-            <div class="bar-col" title="{{ t.month }}: {{ t.score|num }}%{{ '' if t.final else ' (прогноз)' }}">
-              <span class="bar-val">{{ t.score|num }}%</span>
-              <div class="bar-slot">
-                <div class="bar {{ m.score_class(t.score) }}{{ '' if t.final else ' open' }}" style="height: {{ [t.score, 6]|max }}%"></div>
-              </div>
-              <span class="bar-month">{{ t.month|month_name }}</span>
-            </div>
-            {% endif %}{% endfor %}
-          </div>
-        </div>
-
       </div>
     </div>
     {% endif %}
@@ -91,7 +71,6 @@
           <span class="badge-chip chip-good">Задачи в графике</span>
         {% endif %}
       {% endif %}
-      {% if c.calc.needs_tasks %}<span class="badge-chip chip-neutral">{{ c.blocks|length }} {{ 'блок' if c.blocks|length == 1 else 'блоков' }}</span>{% endif %}
     </div>
   {% endif %}
 

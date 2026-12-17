@@ -47,7 +47,8 @@ def dashboard(request: Request, user: User = Depends(current_user), db: Session 
             current["today"] = today_view(db, dept, current["rec"], current["calc"],
                                           current["rules"], now=now)
         unclosed = [r.month for r in recs if r.month < month and not r.closure_json]
-        att = attention(current.get("calc") if current else None, current.get("rules") if current else None, unclosed)
+        att = attention(current.get("calc") if current else None, current.get("rules") if current else None,
+                        unclosed, include_overdue=False)
         work = None
         if logs_own_work(dept):
             board = work_board(list_work_items(db, dept))

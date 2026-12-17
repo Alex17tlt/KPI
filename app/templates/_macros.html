@@ -52,12 +52,11 @@
 
 {% macro money_bar(mo, cur) %}
 {% if not mo.variable %}
-<div class="split" title="KPI {{ mo.bonus|num }} · штрафы {{ mo.penalties|num }} · потеряно на блоках {{ mo.lost|num }}">
-  <span class="seg good" style="width: {{ mo.w_bonus }}%"></span><span class="seg pen" style="width: {{ mo.w_pen }}%"></span><span class="seg lost" style="width: {{ mo.w_lost }}%"></span>
+<div class="split" title="KPI {{ mo.bonus|num }}{% if mo.penalties %} · штрафы {{ mo.penalties|num }}{% endif %}">
+  <span class="seg good" style="width: {{ mo.w_bonus }}%"></span>{% if mo.penalties %}<span class="seg pen" style="width: {{ mo.w_pen }}%"></span>{% endif %}
 </div>
 <div class="legend">
   <span><i class="seg good"></i>KPI {{ mo.bonus|num }} {{ cur }}</span>
-  {% if mo.lost %}<span><i class="seg lost"></i>потеряно на блоках {{ mo.lost|num }}</span>{% endif %}
   {% if mo.penalties %}<span><i class="seg pen"></i>штрафы {{ mo.penalties|num }}</span>{% endif %}
 </div>
 {% endif %}
