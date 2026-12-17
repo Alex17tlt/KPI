@@ -796,6 +796,7 @@ def test_admin_employee_view_keeps_assistant(client, db):
     assert chat.status_code == 200
     assert "Что мне нужно сдать на этой неделе?" in chat.text
     assert "Все отделы компании" not in chat.text
+    assert "Лимит: 20 в час" in chat.text
     assert 'href="/w" class="on"' in chat.text
     assert 'href="/dashboard" class="on"' not in chat.text
 
@@ -803,6 +804,14 @@ def test_admin_employee_view_keeps_assistant(client, db):
     founder = client.get("/chat?dept=finance")
     assert "Все отделы компании" in founder.text
     assert "Кто отстаёт и почему?" in founder.text
+    assert "Лимит: 20 в час" in founder.text
+
+    client.cookies.clear()
+    _login(client, "e@x.io")
+    employee = client.get("/chat")
+    assert employee.status_code == 200
+    assert "Лимит: 10 в час" in employee.text
+    assert "Лимит: 20 в час" not in employee.text
     assert 'href="/dashboard" class="on"' in founder.text
     assert 'href="/w" class="on"' not in founder.text
 

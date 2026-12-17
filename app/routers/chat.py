@@ -14,8 +14,13 @@ from app.web import _md, flash, render, viewing_as_employee
 
 router = APIRouter()
 MAX_QUESTION_CHARS = 2000
-RATE_LIMIT_REQUESTS = 10
+RATE_LIMIT_EMPLOYEE = 10
+RATE_LIMIT_FOUNDER = 20
 RATE_LIMIT_WINDOW_SEC = 3600  # 1 hour
+
+
+def _rate_limit(user: User) -> int:
+    return RATE_LIMIT_FOUNDER if user.is_founder else RATE_LIMIT_EMPLOYEE
 
 
 def _wants_json(request: Request) -> bool:
@@ -136,7 +141,7 @@ def chat_page(
         dept=dept,
         suggestions=suggestions,
         max_chars=MAX_QUESTION_CHARS,
-        rate_limit_per_hour=RATE_LIMIT_REQUESTS,
+        rate_limit_per_hour=_rate_limit(user),
         is_employee=as_employee,
         llm_ready=bool(settings.OPENROUTER_API_KEY),
     )
@@ -188,8 +193,9 @@ def chat_post(
     request.session["chat_thread"] = active_thread
 
     key = f"chat:{user.id}"
-    if limiter.blocked(key, limit=RATE_LIMIT_REQUESTS, window=RATE_LIMIT_WINDOW_SEC):
-        err = f"Лимит запросов исчерпан ({RATE_LIMIT_REQUESTS} запросов в час). Попробуйте позже."
+    limit = _rate_limit(user)
+    if limiter.blocked(key, limit=limit, window=RATE_LIMIT_WINDOW_SEC):
+        err = f"Лимит запросов исчерпан ({limit} запросов в час). Попробуйте позже."
         if _wants_json(request):
             return JSONResponse({"ok": False, "error": err}, status_code=429)
         flash(request, err, "error")
