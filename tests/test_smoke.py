@@ -835,6 +835,54 @@ def test_chat_ajax_json_response(client, db, monkeypatch):
     assert bad.json()["ok"] is False
 
 
+def test_chat_context_includes_custom_tasks(db):
+    from app.llm.context import build_context
+    s, dept, rec, maker = db
+    ct = CustomTask(department_id=dept.id, title="Срочная сверка от фаундера", due_date=f"{rec.month}-15", status="todo")
+    s.add(ct)
+    s.commit()
+
+    ctx_str = build_context(s, [dept])
+    assert "Срочная сверка от фаундера" in ctx_str
+    assert "custom_tasks" in ctx_str
+
+
+def test_chat_conversation_history_new_and_delete(client, db, monkeypatch):
+    from app.llm import chat as chat_module
+    s, dept, rec, maker = db
+    _login(client, "f@x.io")
+    monkeypatch.setattr(chat_module, "call", lambda msgs, **kw: "Тестовый ответ")
+
+    # Ask in first thread
+    r1 = client.post("/chat", data={"question": "Первый вопрос фаундера", "dept": "finance"}, headers={"Accept": "application/json"})
+    assert r1.status_code == 200
+    t1 = r1.json()["thread"]
+
+    # Start new thread
+    r_new = client.post("/chat/new", data={"dept": "finance"}, follow_redirects=False)
+    assert r_new.status_code == 303
+    t2 = r_new.headers["location"].split("thread=")[1]
+    assert t2 != t1
+
+    # Ask in second thread
+    r2 = client.post("/chat", data={"question": "Второй вопрос фаундера", "dept": "finance", "thread": t2}, headers={"Accept": "application/json"})
+    assert r2.status_code == 200
+
+    # Page should show both in sidebar
+    page = client.get("/chat").text
+    assert "Первый вопрос фаундера" in page
+    assert "Второй вопрос фаундера" in page
+
+    # Delete first thread
+    del_res = client.post("/chat/delete", data={"thread": t1, "dept": "finance"}, follow_redirects=False)
+    assert del_res.status_code == 303
+
+    # First thread should be gone
+    page2 = client.get("/chat").text
+    assert "Первый вопрос фаундера" not in page2
+    assert "Второй вопрос фаундера" in page2
+
+
 def test_admin_users_page_renders_cards(client, db):
     s = db[0]
     s.add(User(email="a@x.io", password_hash=hash_password("pass-word-1"), role="admin", status="active"))

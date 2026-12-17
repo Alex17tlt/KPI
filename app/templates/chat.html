@@ -12,74 +12,117 @@
 <div class="flash error">OPENROUTER_API_KEY не задан — ассистент временно недоступен.</div>
 {% endif %}
 
-<div id="chatHistoryArea">
-{% if msgs %}
-<form method="post" action="/chat/new" class="chat-reset">
-  <input type="hidden" name="dept" value="{{ dept }}">
-  <button type="submit" class="btn small-btn" aria-describedby="chat-reset-note">Очистить диалог</button>
-  <small id="chat-reset-note" class="muted">Предыдущие вопросы удалятся из памяти ассистента.</small>
-</form>
-
-<section class="card chat-transcript" id="chatTranscript" aria-label="История диалога">
-  {% for msg in msgs %}
-    {% if msg.role == "user" %}
-      <div class="chat-bubble chat-bubble-user">
-        <div class="chat-bubble-author">Вы</div>
-        <div class="chat-bubble-content">{{ msg.content }}</div>
-      </div>
-    {% else %}
-      <div class="chat-bubble chat-bubble-assistant {% if (msg.meta or {}).get('error') %}chat-bubble-error{% endif %}">
-        <div class="chat-bubble-author">Ассистент Seven Group</div>
-        <div class="chat-bubble-content">{{ msg.content | md }}</div>
-      </div>
-    {% endif %}
-  {% endfor %}
-  <span id="end"></span>
-</section>
-{% else %}
-<p class="chat-empty-state"><span class="chat-empty-icon" aria-hidden="true">?</span> Задайте вопрос по показателям или воспользуйтесь подсказками ниже.</p>
-{% endif %}
-</div>
-
-<form id="chatForm" method="post" action="/chat" class="card chat-input-card stack">
-  {% if is_employee %}
-    <input type="hidden" name="dept" id="deptInput" value="{{ dept }}">
-    <div class="chat-scope-label">
-      <span class="muted small">Отдел:</span> <b>{{ depts[0].name if depts else dept }}</b>
+<div class="chat-layout">
+  <!-- Conversation History Sidebar -->
+  <aside class="card chat-sidebar" aria-label="История диалогов">
+    <div class="chat-sidebar-head">
+      <form method="post" action="/chat/new">
+        <input type="hidden" name="dept" value="{{ dept }}">
+        <button type="submit" class="btn primary full-btn">+ Новый диалог</button>
+      </form>
     </div>
-  {% else %}
-    <label>Область данных:
-      <select name="dept" id="deptInput">
-        <option value="">Все отделы компании</option>
-        {% for d in depts %}
-          <option value="{{ d.slug }}" {{ 'selected' if d.slug == dept }}>{{ d.name }}</option>
+
+    <div class="chat-sidebar-title muted small">
+      <span>История диалогов</span>
+      <span class="chat-thread-badge" id="threadCountBadge">{{ threads|length }}</span>
+    </div>
+
+    {% if not threads %}
+      <p class="muted small chat-no-threads" id="noThreadsNotice">Нет сохранённых диалогов</p>
+      <ul class="chat-thread-list" id="threadList"></ul>
+    {% else %}
+      <ul class="chat-thread-list" id="threadList">
+        {% for t in threads %}
+          <li class="chat-thread-item {% if t.thread == active_thread %}is-active{% endif %}" id="thread-item-{{ t.thread }}">
+            <a href="/chat?dept={{ dept }}&thread={{ t.thread }}" class="chat-thread-link" title="{{ t.title }}">
+              <span class="chat-thread-title">{{ t.title }}</span>
+              <span class="chat-thread-date muted small">{{ t.updated_at|msk if t.updated_at else '' }}</span>
+            </a>
+            <form method="post" action="/chat/delete" class="chat-thread-del-form" onsubmit="return confirm('Удалить этот диалог?')">
+              <input type="hidden" name="thread" value="{{ t.thread }}">
+              <input type="hidden" name="dept" value="{{ dept }}">
+              <button type="submit" class="chat-thread-del-btn" title="Удалить диалог" aria-label="Удалить диалог">✕</button>
+            </form>
+          </li>
         {% endfor %}
-      </select>
-    </label>
-  {% endif %}
+      </ul>
+    {% endif %}
+  </aside>
 
-  <div class="textarea-wrapper">
-    <textarea id="questionInput" name="question" rows="3" maxlength="{{ max_chars }}" required placeholder="Например: какой прогноз KPI на этот месяц и какие задачи нужно сдать в первую очередь?" oninput="updateCounter(this)"></textarea>
-    <div class="char-counter"><span id="charCount">0</span> / {{ max_chars }} символов</div>
-  </div>
+  <!-- Main Chat Workspace -->
+  <main class="chat-main">
+    <div id="chatHistoryArea">
+    {% if msgs %}
+      <form method="post" action="/chat/new" class="chat-reset">
+        <input type="hidden" name="dept" value="{{ dept }}">
+        <button type="submit" class="btn small-btn" aria-describedby="chat-reset-note">+ Начать новый диалог</button>
+        <small id="chat-reset-note" class="muted">Текущая переписка останется доступна в истории слева.</small>
+      </form>
 
-  <div class="chat-form-bottom">
-    <button id="chatSubmitBtn" class="primary" type="submit">Спросить ассистента</button>
-    <span class="muted small rate-limit-hint">Лимит: {{ rate_limit_per_hour }} запросов в час</span>
-  </div>
-</form>
+      <section class="card chat-transcript" id="chatTranscript" aria-label="Текущий диалог">
+        {% for msg in msgs %}
+          {% if msg.role == "user" %}
+            <div class="chat-bubble chat-bubble-user">
+              <div class="chat-bubble-author">Вы</div>
+              <div class="chat-bubble-content">{{ msg.content }}</div>
+            </div>
+          {% else %}
+            <div class="chat-bubble chat-bubble-assistant {% if (msg.meta or {}).get('error') %}chat-bubble-error{% endif %}">
+              <div class="chat-bubble-author">Ассистент Seven Group</div>
+              <div class="chat-bubble-content">{{ msg.content | md }}</div>
+            </div>
+          {% endif %}
+        {% endfor %}
+        <span id="end"></span>
+      </section>
+    {% else %}
+      <p class="chat-empty-state"><span class="chat-empty-icon" aria-hidden="true">?</span> Задайте вопрос по показателям или воспользуйтесь подсказками ниже.</p>
+    {% endif %}
+    </div>
 
-<div class="suggest-section">
-  <span class="suggest-title muted small">Быстрые вопросы:</span>
-  <div class="suggest">
-    {% for s in suggestions %}
-    <form method="post" action="/chat" class="suggest-form">
-      <input type="hidden" name="dept" value="{{ dept }}">
-      <input type="hidden" name="question" value="{{ s }}">
-      <button type="submit" class="suggest-btn">{{ s }}</button>
+    <form id="chatForm" method="post" action="/chat" class="card chat-input-card stack">
+      <input type="hidden" name="thread" id="threadInput" value="{{ active_thread }}">
+      {% if is_employee %}
+        <input type="hidden" name="dept" id="deptInput" value="{{ dept }}">
+        <div class="chat-scope-label">
+          <span class="muted small">Отдел:</span> <b>{{ depts[0].name if depts else dept }}</b>
+        </div>
+      {% else %}
+        <label>Область данных:
+          <select name="dept" id="deptInput">
+            <option value="">Все отделы компании</option>
+            {% for d in depts %}
+              <option value="{{ d.slug }}" {{ 'selected' if d.slug == dept }}>{{ d.name }}</option>
+            {% endfor %}
+          </select>
+        </label>
+      {% endif %}
+
+      <div class="textarea-wrapper">
+        <textarea id="questionInput" name="question" rows="3" maxlength="{{ max_chars }}" required placeholder="Например: какие задачи у меня сейчас есть и какой прогноз KPI?" oninput="updateCounter(this)"></textarea>
+        <div class="char-counter"><span id="charCount">0</span> / {{ max_chars }} символов</div>
+      </div>
+
+      <div class="chat-form-bottom">
+        <button id="chatSubmitBtn" class="primary" type="submit">Спросить ассистента</button>
+        <span class="muted small rate-limit-hint">Лимит: {{ rate_limit_per_hour }} запросов в час</span>
+      </div>
     </form>
-    {% endfor %}
-  </div>
+
+    <div class="suggest-section">
+      <span class="suggest-title muted small">Быстрые вопросы:</span>
+      <div class="suggest">
+        {% for s in suggestions %}
+        <form method="post" action="/chat" class="suggest-form">
+          <input type="hidden" name="thread" value="{{ active_thread }}">
+          <input type="hidden" name="dept" value="{{ dept }}">
+          <input type="hidden" name="question" value="{{ s }}">
+          <button type="submit" class="suggest-btn">{{ s }}</button>
+        </form>
+        {% endfor %}
+      </div>
+    </div>
+  </main>
 </div>
 
 <script>
@@ -96,6 +139,11 @@ function escapeHtml(str) {
 
 function getCurrentDept() {
   const input = document.getElementById('deptInput');
+  return input ? input.value : '';
+}
+
+function getCurrentThread() {
+  const input = document.getElementById('threadInput');
   return input ? input.value : '';
 }
 
@@ -129,10 +177,10 @@ function ensureTranscript() {
   historyArea.innerHTML = `
     <form method="post" action="/chat/new" class="chat-reset">
       <input type="hidden" name="dept" value="${escapeHtml(dept)}">
-      <button type="submit" class="btn small-btn" aria-describedby="chat-reset-note">Очистить диалог</button>
-      <small id="chat-reset-note" class="muted">Предыдущие вопросы удалятся из памяти ассистента.</small>
+      <button type="submit" class="btn small-btn" aria-describedby="chat-reset-note">+ Начать новый диалог</button>
+      <small id="chat-reset-note" class="muted">Текущая переписка останется доступна в истории слева.</small>
     </form>
-    <section class="card chat-transcript" id="chatTranscript" aria-label="История диалога">
+    <section class="card chat-transcript" id="chatTranscript" aria-label="Текущий диалог">
       <span id="end"></span>
     </section>
   `;
@@ -198,6 +246,57 @@ function addAssistantBubble(htmlContent, isError) {
   scrollToBottom();
 }
 
+function updateSidebarThread(threadId, question) {
+  const threadList = document.getElementById('threadList');
+  if (!threadList) return;
+
+  const noThreads = document.getElementById('noThreadsNotice');
+  if (noThreads) noThreads.remove();
+
+  let item = document.getElementById('thread-item-' + threadId);
+  const titleText = question.length > 42 ? question.substring(0, 40) + '…' : question;
+  const dept = getCurrentDept();
+
+  if (!item) {
+    item = document.createElement('li');
+    item.className = 'chat-thread-item is-active';
+    item.id = 'thread-item-' + threadId;
+    item.innerHTML = `
+      <a href="/chat?dept=${encodeURIComponent(dept)}&thread=${encodeURIComponent(threadId)}" class="chat-thread-link" title="${escapeHtml(question)}">
+        <span class="chat-thread-title">${escapeHtml(titleText)}</span>
+        <span class="chat-thread-date muted small">только что</span>
+      </a>
+      <form method="post" action="/chat/delete" class="chat-thread-del-form" onsubmit="return confirm('Удалить этот диалог?')">
+        <input type="hidden" name="thread" value="${escapeHtml(threadId)}">
+        <input type="hidden" name="dept" value="${escapeHtml(dept)}">
+        <button type="submit" class="chat-thread-del-btn" title="Удалить диалог" aria-label="Удалить диалог">✕</button>
+      </form>
+    `;
+    threadList.insertBefore(item, threadList.firstChild);
+
+    const badge = document.getElementById('threadCountBadge');
+    if (badge) {
+      const cur = parseInt(badge.textContent, 10) || 0;
+      badge.textContent = cur + 1;
+    }
+  } else {
+    item.classList.add('is-active');
+  }
+
+  // Deselect other items
+  document.querySelectorAll('.chat-thread-item').forEach(el => {
+    if (el !== item) el.classList.remove('is-active');
+  });
+
+  // Update browser URL silently without reloading
+  try {
+    const url = new URL(window.location.href);
+    url.searchParams.set('thread', threadId);
+    if (dept) url.searchParams.set('dept', dept);
+    window.history.replaceState(null, '', url.toString());
+  } catch (_) {}
+}
+
 async function sendQuestion(question, dept) {
   if (!question || isBusy) return;
   setBusy(true);
@@ -205,9 +304,11 @@ async function sendQuestion(question, dept) {
   addUserBubble(question);
   addThinkingBubble();
 
+  const activeThread = getCurrentThread();
   const fd = new FormData();
   fd.append('question', question);
   fd.append('dept', dept !== undefined ? dept : getCurrentDept());
+  fd.append('thread', activeThread);
 
   try {
     const res = await fetch('/chat', {
@@ -228,6 +329,9 @@ async function sendQuestion(question, dept) {
       if (ta) {
         ta.value = '';
         updateCounter(ta);
+      }
+      if (data.thread) {
+        updateSidebarThread(data.thread, question);
       }
     } else {
       const errMsg = (data && (data.error || data.content)) ? (data.error || data.content) : 'Не удалось получить ответ.';

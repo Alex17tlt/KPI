@@ -29,10 +29,48 @@ def _thread(request: Request) -> str:
     return request.session["chat_thread"]
 
 
+def list_user_threads(db: Session, user_id: int) -> list[dict]:
+    rows = list(
+        db.scalars(
+            select(ChatMessage)
+            .where(ChatMessage.user_id == user_id)
+            .order_by(ChatMessage.id.desc())
+        )
+    )
+    threads_map: dict[str, dict] = {}
+    for m in rows:
+        t = m.thread
+        if t not in threads_map:
+            threads_map[t] = {
+                "thread": t,
+                "created_at": m.created_at,
+                "updated_at": m.created_at,
+                "first_question": m.content if m.role == "user" else "",
+                "last_content": m.content,
+                "count": 1,
+            }
+        else:
+            threads_map[t]["count"] += 1
+            threads_map[t]["created_at"] = m.created_at
+            if m.role == "user":
+                threads_map[t]["first_question"] = m.content
+
+    out = []
+    for t_data in threads_map.values():
+        q = t_data["first_question"] or t_data["last_content"] or "Новый диалог"
+        title = q.strip().replace("\n", " ")
+        if len(title) > 42:
+            title = title[:40] + "…"
+        t_data["title"] = title
+        out.append(t_data)
+    return out
+
+
 @router.get("/chat")
 def chat_page(
     request: Request,
     dept: str = "",
+    thread: str = "",
     user: User = Depends(current_user),
     db: Session = Depends(get_db),
 ):
@@ -62,12 +100,28 @@ def chat_page(
         depts = list_departments(db)
         suggestions = SUGGESTIONS_FOUNDER
 
+    threads = list_user_threads(db, user.id)
+
+    # Determine active thread
+    req_thread = thread.strip()
+    if req_thread:
+        active_thread = req_thread
+        request.session["chat_thread"] = active_thread
+    else:
+        active_thread = request.session.get("chat_thread")
+        if not active_thread:
+            if threads:
+                active_thread = threads[0]["thread"]
+            else:
+                active_thread = new_id()
+            request.session["chat_thread"] = active_thread
+
     msgs = list(
         db.scalars(
             select(ChatMessage)
             .where(
                 ChatMessage.user_id == user.id,
-                ChatMessage.thread == _thread(request),
+                ChatMessage.thread == active_thread,
             )
             .order_by(ChatMessage.id)
         )
@@ -76,6 +130,8 @@ def chat_page(
         request,
         "chat.html",
         msgs=msgs,
+        threads=threads,
+        active_thread=active_thread,
         depts=depts,
         dept=dept,
         suggestions=suggestions,
@@ -91,6 +147,7 @@ def chat_post(
     request: Request,
     question: str = Form(...),
     dept: str = Form(""),
+    thread: str = Form(""),
     user: User = Depends(current_user),
     db: Session = Depends(get_db),
 ):
@@ -127,6 +184,9 @@ def chat_post(
             return JSONResponse({"ok": False, "error": "Вопрос не может быть пустым."}, status_code=400)
         return RedirectResponse(f"/chat?dept={dept}#end", status_code=303)
 
+    active_thread = thread.strip() or _thread(request)
+    request.session["chat_thread"] = active_thread
+
     key = f"chat:{user.id}"
     if limiter.blocked(key, limit=RATE_LIMIT_REQUESTS, window=RATE_LIMIT_WINDOW_SEC):
         err = f"Лимит запросов исчерпан ({RATE_LIMIT_REQUESTS} запросов в час). Попробуйте позже."
@@ -135,7 +195,7 @@ def chat_post(
         flash(request, err, "error")
     else:
         limiter.hit(key)
-        msg = answer(db, user, _thread(request), q, target_dept, as_employee=as_employee)
+        msg = answer(db, user, active_thread, q, target_dept, as_employee=as_employee)
         if _wants_json(request):
             is_err = bool((msg.meta or {}).get("error"))
             return JSONResponse({
@@ -143,9 +203,10 @@ def chat_post(
                 "content": msg.content,
                 "html": str(_md(msg.content)),
                 "error": is_err,
+                "thread": active_thread,
             })
 
-    return RedirectResponse(f"/chat?dept={dept}#end", status_code=303)
+    return RedirectResponse(f"/chat?dept={dept}&thread={active_thread}#end", status_code=303)
 
 
 @router.post("/chat/new")
@@ -160,5 +221,39 @@ def chat_new(
             dept = user.department.slug
         elif request.session.get("view_dept"):
             dept = request.session["view_dept"]
-    request.session["chat_thread"] = new_id()
+    new_thread = new_id()
+    request.session["chat_thread"] = new_thread
+    return RedirectResponse(f"/chat?dept={dept}&thread={new_thread}", status_code=303)
+
+
+@router.post("/chat/delete")
+def chat_delete(
+    request: Request,
+    thread: str = Form(...),
+    dept: str = Form(""),
+    user: User = Depends(current_user),
+    db: Session = Depends(get_db),
+):
+    ensure(can_chat(user))
+    target_thread = thread.strip()
+    if target_thread:
+        msgs_to_del = list(
+            db.scalars(
+                select(ChatMessage)
+                .where(
+                    ChatMessage.user_id == user.id,
+                    ChatMessage.thread == target_thread,
+                )
+            )
+        )
+        for m in msgs_to_del:
+            db.delete(m)
+        db.commit()
+
+    if request.session.get("chat_thread") == target_thread:
+        request.session["chat_thread"] = new_id()
+
+    if _wants_json(request):
+        return JSONResponse({"ok": True, "deleted": target_thread})
+
     return RedirectResponse(f"/chat?dept={dept}", status_code=303)

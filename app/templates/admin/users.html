@@ -55,7 +55,7 @@
   {{ list_end() }}
 </div>
 
-<section class="card" style="margin-top: var(--sp-6)">
+<section class="card" style="margin-top: var(--sp-8)">
   <h2>Создать пользователя</h2>
   <form method="post" action="/admin/users" class="grid-form">
     <label>Почта<input type="email" name="email" placeholder="name@company.com" required></label>
@@ -66,7 +66,7 @@
   </form>
 </section>
 
-<section class="card" style="margin-top: var(--sp-6)">
+<section class="card" style="margin-top: var(--sp-8)">
   <h2>Назначенные задачи</h2>
   <p class="muted">Задачи, поставленные отделам. Можно удалить новую, задачу в работе и уже сделанную — в любом отделе.</p>
   {% set cust_labels = {'todo': 'Новая', 'in_progress': 'В работе', 'submitted': 'На проверке', 'accepted': 'Сделано', 'declined': 'Возвращена'} %}
@@ -91,7 +91,7 @@
   {% endfor %}
 </section>
 
-<section class="card" style="margin-top: var(--sp-6)">
+<section class="card" style="margin-top: var(--sp-8)">
   <h2>Очистить задачи</h2>
   <p class="muted">Удаляются сданные и назначенные задачи. Пользователи, отделы и правила остаются.</p>
   <form method="post" action="/admin/tasks/clear" onsubmit="return confirm('Удалить все сданные и назначенные задачи? Пользователи, отделы и правила останутся. Это нельзя отменить.')">
