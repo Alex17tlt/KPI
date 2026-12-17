@@ -68,7 +68,7 @@
           <a href="/d/{{ slug }}#overdue" class="badge-chip chip-bad">Просрочено: {{ c.today.n_overdue }}</a>
         {% endif %}
         {% if c.today.n_awaiting_total == 0 and c.today.n_overdue == 0 %}
-          <span class="badge-chip chip-good">Задачи в графике</span>
+          <span class="badge-chip chip-good">Всё по графику</span>
         {% endif %}
       {% endif %}
     </div>
