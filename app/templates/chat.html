@@ -92,17 +92,17 @@
 
     <!-- Fixed Query Window Pinned at the Bottom -->
     <footer class="chat-window-foot">
-      <!-- Quick Suggestion Pills -->
-      <div class="chat-suggest-bar" aria-label="Быстрые вопросы">
-        {% for s in suggestions %}
-        <form method="post" action="/chat" class="suggest-form">
-          <input type="hidden" name="thread" value="{{ active_thread }}">
-          <input type="hidden" name="dept" value="{{ dept }}">
-          <input type="hidden" name="question" value="{{ s }}">
-          <button type="submit" class="suggest-btn">{{ s }}</button>
-        </form>
-        {% endfor %}
-      </div>
+<!--      &lt;!&ndash; Quick Suggestion Pills &ndash;&gt;-->
+<!--      <div class="chat-suggest-bar" aria-label="Быстрые вопросы">-->
+<!--        {% for s in suggestions %}-->
+<!--        <form method="post" action="/chat" class="suggest-form">-->
+<!--          <input type="hidden" name="thread" value="{{ active_thread }}">-->
+<!--          <input type="hidden" name="dept" value="{{ dept }}">-->
+<!--          <input type="hidden" name="question" value="{{ s }}">-->
+<!--          <button type="submit" class="suggest-btn">{{ s }}</button>-->
+<!--        </form>-->
+<!--        {% endfor %}-->
+<!--      </div>-->
 
       <!-- Main Input Query Form -->
       <form id="chatForm" method="post" action="/chat" class="chat-input-form">
