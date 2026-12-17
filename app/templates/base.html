@@ -74,8 +74,8 @@
       {% endif %}
       {% if user.is_admin and not impersonating %}
         <span class="view-switch">
-          <a href="/dashboard" class="{{ 'on' if not request.url.path.startswith('/w') }}">Фаундер</a>
-          <a href="/w" class="{{ 'on' if request.url.path.startswith('/w') }}">Сотрудник</a>
+          <a href="/dashboard" class="{{ 'on' if not employee_view else '' }}">Фаундер</a>
+          <a href="/w" class="{{ 'on' if employee_view else '' }}">Сотрудник</a>
         </span>
       {% endif %}
     </nav>

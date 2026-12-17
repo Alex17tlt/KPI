@@ -785,6 +785,28 @@ def test_admin_deletes_custom_tasks_of_any_status(client, db):
     assert s.scalar(select(CustomTask)) is None
 
 
+def test_admin_employee_view_keeps_assistant(client, db):
+    s = db[0]
+    s.add(User(email="a@x.io", password_hash=hash_password("pass-word-1"), role="admin", status="active"))
+    s.commit()
+    _login(client, "a@x.io")
+
+    assert client.get("/w/finance").status_code == 200
+    chat = client.get("/chat?dept=finance")
+    assert chat.status_code == 200
+    assert "Что мне нужно сдать на этой неделе?" in chat.text
+    assert "Все отделы компании" not in chat.text
+    assert 'href="/w" class="on"' in chat.text
+    assert 'href="/dashboard" class="on"' not in chat.text
+
+    assert client.get("/dashboard").status_code == 200
+    founder = client.get("/chat?dept=finance")
+    assert "Все отделы компании" in founder.text
+    assert "Кто отстаёт и почему?" in founder.text
+    assert 'href="/dashboard" class="on"' in founder.text
+    assert 'href="/w" class="on"' not in founder.text
+
+
 def test_admin_users_page_renders_cards(client, db):
     s = db[0]
     s.add(User(email="a@x.io", password_hash=hash_password("pass-word-1"), role="admin", status="active"))

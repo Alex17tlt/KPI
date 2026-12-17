@@ -15,7 +15,7 @@ from app.services.daily import today_view
 from app.services.departments import list_departments
 from app.services.months import current_month, rules_of, safe_calc
 from app.services.visuals import attention, block_views, is_final, metric_cards, money_split, score
-from app.web import render
+from app.web import remember_admin_view, render
 
 router = APIRouter()
 TREND_MONTHS = 6
@@ -24,6 +24,7 @@ TREND_MONTHS = 6
 @router.get("/dashboard")
 def dashboard(request: Request, user: User = Depends(current_user), db: Session = Depends(get_db)):
     ensure(can_view_overview(user))
+    remember_admin_view(request, user, "founder")
     month = current_month()
     rows = []
     now = utcnow()

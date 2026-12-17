@@ -114,11 +114,30 @@ def flash(request: Request, msg: str, kind: str = "ok") -> None:
     request.session["flash"] = [*request.session.get("flash", []), {"msg": msg, "kind": kind}]
 
 
+def remember_admin_view(request: Request, user, mode: str, dept: str | None = None) -> None:
+    """Remember whether an admin is previewing the product as a founder or as an employee."""
+    if not getattr(user, "is_admin", False) or request.session.get("imp_by"):
+        return
+    request.session["view_as"] = mode
+    if dept:
+        request.session["view_dept"] = dept
+
+
+def viewing_as_employee(request: Request, user) -> bool:
+    if getattr(user, "role", None) == "employee":
+        return True
+    return bool(getattr(user, "is_admin", False) and not request.session.get("imp_by")
+                and request.session.get("view_as") == "employee")
+
+
 def render(request: Request, name: str, *, status_code: int = 200, **ctx):
     ctx.setdefault("user", getattr(request.state, "user", None))
     ctx["unread"] = getattr(request.state, "unread", 0)
     ctx["flashes"] = request.session.pop("flash", [])
     ctx["impersonating"] = bool(request.session.get("imp_by"))
+    user = ctx["user"]
+    ctx["employee_view"] = bool(user and user.is_admin and not ctx["impersonating"]
+                                and request.session.get("view_as") == "employee")
     return templates.TemplateResponse(request, name, ctx, status_code=status_code)
 
 

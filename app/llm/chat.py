@@ -49,6 +49,7 @@ def answer(
     thread: str,
     question: str,
     dept: Department | None,
+    as_employee: bool = False,
 ) -> ChatMessage:
     history = list(
         db.scalars(
@@ -72,7 +73,7 @@ def answer(
     context_depts = [dept] if dept else list_departments(db)
     context = build_context(db, context_depts)
 
-    if user.role == "employee":
+    if user.role == "employee" or as_employee:
         dept_name = dept.name if dept else "вашего отдела"
         sys_prompt = f"{EMPLOYEE_SYSTEM}\n\nСотрудник работает в отделе: {dept_name}."
     else:

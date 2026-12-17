@@ -24,7 +24,7 @@ from app.services.months import current_month, find_month, month_list, review_st
 from app.services.rules_edit import diff_rules, format_errors, parse_edits
 from app.services.task_calendar import task_calendar
 from app.services.visuals import attention, metric_cards, overview
-from app.web import flash, form_dict, form_int, read_task_form, render, run_action, run_with_attachment
+from app.web import flash, form_dict, form_int, read_task_form, remember_admin_view, render, run_action, run_with_attachment
 
 router = APIRouter()
 
@@ -34,6 +34,7 @@ def department_month(request: Request, slug: str, month: str | None = None, stat
                      block: int | None = None, day: str | None = None,
                      user: User = Depends(current_user), db: Session = Depends(get_db)):
     ensure(can_view_overview(user))
+    remember_admin_view(request, user, "founder")
     dept = get_department(db, slug)
     cur = current_month()
     month = month_param(month, cur)
