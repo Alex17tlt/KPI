@@ -1200,8 +1200,13 @@ details.assign-top { margin: 0 0 18px; }
 .dept-work-h { font-size: 13px; font-weight: 600; display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
 .dept-work-list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 6px; }
 .dept-work-item { display: grid; grid-template-columns: minmax(0, 1fr) 96px; align-items: center; gap: 10px; padding: 7px 10px; border: 1px solid var(--line); border-radius: 10px; background: var(--card); font-size: 13px; }
-.dept-work-title { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 600; }
+.dept-work-name { display: flex; align-items: center; gap: 6px; min-width: 0; }
+.dept-work-title { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 600; }
 .dept-work-due { text-align: right; white-space: nowrap; color: var(--muted); font-size: 12.5px; }
+.info-mark { position: relative; flex: none; display: inline-flex; width: 16px; height: 16px; color: var(--muted); cursor: help; }
+.info-mark svg { width: 16px; height: 16px; display: block; }
+.info-mark .info-tip { display: none; position: absolute; z-index: 30; left: 0; bottom: calc(100% + 6px); width: max-content; max-width: 280px; max-height: 180px; overflow: auto; padding: 8px 10px; border-radius: 8px; background: var(--text); color: var(--bg); font-size: 12.5px; font-weight: 400; line-height: 1.45; white-space: pre-wrap; text-align: left; box-shadow: var(--shadow); }
+.info-mark:hover .info-tip, .info-mark:focus .info-tip, .info-mark:focus-visible .info-tip { display: block; }
 
 /* employee "Сейчас" / "На проверке": fold when empty so they don't take space */
 .vcol-fold > summary { list-style: none; cursor: pointer; margin-bottom: 12px; }

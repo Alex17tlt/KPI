@@ -596,8 +596,8 @@ def test_founder_assigns_work_with_deadline_and_dashboard_shows_in_progress(clie
                department_id=dept_id, full_name="Разработчик"))
     s.commit()
 
-    client.post("/d/razrabotka/work", data={"title": "Новая А", "detail": "d", "deadline": "2030-01-05"})
-    client.post("/d/razrabotka/work", data={"title": "Идёт Б", "detail": "d"})
+    client.post("/d/razrabotka/work", data={"title": "Новая А", "detail": "ещё не начата", "deadline": "2030-01-05"})
+    client.post("/d/razrabotka/work", data={"title": "Идёт Б", "detail": "Описание задачи Б"})
     client.post("/d/razrabotka/work", data={"title": "Готово В", "detail": "d"})
     s.expire_all()
     items = {i.title: i for i in s.scalars(select(WorkItem))}
@@ -605,8 +605,25 @@ def test_founder_assigns_work_with_deadline_and_dashboard_shows_in_progress(clie
     client.post(f"/d/razrabotka/work/{items['Идёт Б'].id}/status", data={"status": "in_progress"})
     client.post(f"/d/razrabotka/work/{items['Готово В'].id}/status", data={"status": "done"})
 
-    dash = client.get("/dashboard").text
-    assert "Новые" in dash and "Новая А" in dash and "Идёт Б" in dash and "Готово В" not in dash
+    def card():
+        text = client.get("/dashboard").text
+        return text.split(">Разработка<", 1)[1].split("Открыть отдел", 1)[0]
+
+    open_card = card()
+    assert "Новые" not in open_card and "Новая А" not in open_card and "Просрочено" not in open_card
+    assert "В работе" in open_card and "Идёт Б" in open_card and "Готово В" not in open_card
+    assert 'class="info-mark"' in open_card and "Описание задачи Б" in open_card
+
+    s.expire_all()
+    late = s.scalar(select(WorkItem).where(WorkItem.title == "Новая А"))
+    late.deadline = "2000-01-01"
+    s.commit()
+    late_card = card()
+    assert "Просрочено" in late_card and "Новая А" in late_card and "Новые" not in late_card
+    assert late_card.index("Просрочено") < late_card.index("В работе")
+    assert late_card.index("Новая А") < late_card.index("Идёт Б")
+    late.deadline = "2030-01-05"
+    s.commit()
 
     client.cookies.clear()
     _login(client, "d@x.io")

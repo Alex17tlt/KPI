@@ -10,7 +10,7 @@ from app.models import CustomTask, MonthRecord, User
 from app.permissions import can_view_overview, ensure
 from app.security import current_user
 from app.services.actions import ensure_current_month
-from app.services.assignments import list_work_items, logs_own_work, work_board
+from app.services.assignments import list_work_items, logs_own_work
 from app.services.daily import today_view
 from app.services.departments import list_departments
 from app.services.months import current_month, rules_of, safe_calc
@@ -27,6 +27,7 @@ def dashboard(request: Request, user: User = Depends(current_user), db: Session 
     month = current_month()
     rows = []
     now = utcnow()
+    today_iso = local_date(now, "Europe/Moscow").isoformat()
     for dept in list_departments(db):
         if user.is_founder:
             ensure_current_month(db, dept, month)
@@ -51,21 +52,28 @@ def dashboard(request: Request, user: User = Depends(current_user), db: Session 
                         unclosed, include_overdue=False)
         work = None
         if logs_own_work(dept):
-            board = work_board(list_work_items(db, dept))
-            fresh = [SimpleNamespace(title=t.title, deadline=t.deadline) for t in board["todo"]]
-            fresh += [SimpleNamespace(title=t.title, deadline=t.due_date) for t in db.scalars(
-                select(CustomTask).where(CustomTask.department_id == dept.id, CustomTask.status.in_(("todo", "declined")))
-                .order_by(CustomTask.due_date, CustomTask.due_time))]
-            active = [SimpleNamespace(title=t.title, deadline=t.deadline) for t in board["in_progress"]]
-            active += [SimpleNamespace(title=t.title, deadline=t.due_date) for t in db.scalars(
-                select(CustomTask).where(CustomTask.department_id == dept.id, CustomTask.status.in_(("in_progress", "submitted")))
-                .order_by(CustomTask.due_date, CustomTask.due_time))]
-            work = {"new": fresh, "active": active,
-                    "counts": {k: len(v) for k, v in board.items()}}
+            overdue, active = [], []
+
+            def place(title, deadline, detail, *, working):
+                row = SimpleNamespace(title=title, deadline=deadline or None, detail=(detail or "").strip())
+                if deadline and deadline < today_iso:
+                    overdue.append(row)
+                elif working:
+                    active.append(row)
+
+            for t in list_work_items(db, dept):
+                if t.status != "done":
+                    place(t.title, t.deadline, t.detail, working=t.status == "in_progress")
+            for t in db.scalars(select(CustomTask).where(
+                    CustomTask.department_id == dept.id,
+                    CustomTask.status.in_(("todo", "declined", "in_progress", "submitted")))
+                    .order_by(CustomTask.due_date, CustomTask.due_time)):
+                place(t.title, t.due_date, t.detail, working=t.status in ("in_progress", "submitted"))
+            work = {"overdue": overdue, "active": active}
         rows.append({"dept": dept, "trend": trend, "current": current, "attention": att, "work": work})
     def sort_key(r):  # worst score first; departments without a score % (variable/fixed pay) go last
         c = r["current"]
         return c["score"] if c and "score" in c and c["calc"].needs_tasks else 1000
 
     rows.sort(key=sort_key)
-    return render(request, "dashboard.html", rows=rows, month=month, today_iso=local_date(utcnow(), "Europe/Moscow").isoformat())
+    return render(request, "dashboard.html", rows=rows, month=month, today_iso=today_iso)
