@@ -8,9 +8,10 @@ from app.audit import log_action
 from app.config import settings
 from app.db import get_db
 from app.emails import send_email
-from app.models import ROLES, STATUSES, Department, User
+from app.models import ROLES, STATUSES, CustomTask, Department, User
 from app.security import hash_password, login_session, require_admin, temp_password
 from app.services.actions import clear_task_data
+from app.services.assignments import delete_custom_task
 from app.services.departments import list_departments
 from app.web import flash, render
 
@@ -45,8 +46,15 @@ def _temp_page(request: Request, u: User, password: str, created: bool):
 @router.get("/users")
 def users_page(request: Request, admin: User = Depends(require_admin), db: Session = Depends(get_db)):
     users = db.scalars(select(User).order_by(case((User.status == "pending", 0), else_=1), User.email)).all()
+    rows = db.execute(select(CustomTask, Department).join(Department, CustomTask.department_id == Department.id)
+                      .order_by(Department.name, CustomTask.due_date, CustomTask.title)).all()
+    custom_groups = []
+    for task, dept in rows:
+        if not custom_groups or custom_groups[-1]["dept"].id != dept.id:
+            custom_groups.append({"dept": dept, "tasks": []})
+        custom_groups[-1]["tasks"].append(task)
     return render(request, "admin/users.html", users=users, departments=list_departments(db, only_active=False),
-                  pending=sum(1 for u in users if u.status == "pending"))
+                  pending=sum(1 for u in users if u.status == "pending"), custom_groups=custom_groups)
 
 
 @router.post("/users")
@@ -172,6 +180,19 @@ def delete_user(request: Request, uid: int, admin: User = Depends(require_admin)
     db.delete(u)
     db.commit()
     flash(request, f"Пользователь {email} удалён.")
+    return RedirectResponse("/admin/users", status_code=303)
+
+
+@router.post("/custom-tasks/{task_id}/delete")
+def delete_assigned_task(request: Request, task_id: str, admin: User = Depends(require_admin),
+                         db: Session = Depends(get_db)):
+    task = db.get(CustomTask, task_id)
+    if task is None:
+        flash(request, "Задача не найдена.", "error")
+        return RedirectResponse("/admin/users", status_code=303)
+    dept = db.get(Department, task.department_id)
+    delete_custom_task(db, dept, admin, task_id)
+    flash(request, "Задача удалена.")
     return RedirectResponse("/admin/users", status_code=303)
 
 

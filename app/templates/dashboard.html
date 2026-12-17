@@ -75,12 +75,12 @@
   {% endif %}
 
   {% if row.work %}
-  {% macro work_rows(items, slug, today_iso) -%}
+  {% macro work_rows(items, slug, anchor, today_iso) -%}
   <ul class="dept-work-list">
     {% for t in items[:8] %}
     <li class="dept-work-item">
       <span class="dept-work-name">
-        <a class="dept-work-title" href="/d/{{ slug }}#work" title="{{ t.title }}">{{ t.title }}</a>
+        <a class="dept-work-title" href="/d/{{ slug }}#{{ anchor }}" title="{{ t.title }}">{{ t.title }}</a>
         {% if t.detail %}
         <span class="info-mark" tabindex="0" aria-label="Описание задачи">
           <svg viewBox="0 0 16 16" aria-hidden="true"><circle cx="8" cy="8" r="6.25" fill="none" stroke="currentColor" stroke-width="1.4"/><path d="M8 7.15V11.1" stroke="currentColor" stroke-width="1.4" stroke-linecap="round"/><circle cx="8" cy="5" r=".85" fill="currentColor"/></svg>
@@ -96,14 +96,16 @@
   <div class="dept-work">
     {% if row.work.overdue %}
     <div class="dept-work-h">Просрочено <span class="muted">{{ row.work.overdue|length }}</span></div>
-    {{ work_rows(row.work.overdue, slug, today_iso) }}
-    {% if row.work.overdue|length > 8 %}<a class="muted small" href="/d/{{ slug }}#work">+{{ row.work.overdue|length - 8 }} ещё</a>{% endif %}
+    {{ work_rows(row.work.overdue, slug, row.work.anchor, today_iso) }}
+    {% if row.work.overdue|length > 8 %}<a class="muted small" href="/d/{{ slug }}#{{ row.work.anchor }}">+{{ row.work.overdue|length - 8 }} ещё</a>{% endif %}
     {% endif %}
+    {% if row.work.active or row.work.show_empty %}
     <div class="dept-work-h">В работе <span class="muted">{{ row.work.active|length }}</span></div>
     {% if row.work.active %}
-    {{ work_rows(row.work.active, slug, today_iso) }}
-    {% if row.work.active|length > 8 %}<a class="muted small" href="/d/{{ slug }}#work">+{{ row.work.active|length - 8 }} ещё</a>{% endif %}
+    {{ work_rows(row.work.active, slug, row.work.anchor, today_iso) }}
+    {% if row.work.active|length > 8 %}<a class="muted small" href="/d/{{ slug }}#{{ row.work.anchor }}">+{{ row.work.active|length - 8 }} ещё</a>{% endif %}
     {% else %}<span class="muted small">Нет задач в работе</span>{% endif %}
+    {% endif %}
   </div>
   {% endif %}
 

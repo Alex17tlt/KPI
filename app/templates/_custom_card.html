@@ -81,4 +81,12 @@
     </form>
   </details>
   {% endif %}
+  {% if user.is_admin and not (fnd and t.status not in ('submitted', 'accepted')) %}
+  <div class="vrow-actions">
+    <form method="post" action="/d/{{ dept.slug }}/custom-tasks/{{ t.id }}/delete" onsubmit="return confirm({{ ('Удалить задачу «' ~ t.title ~ '»? Это нельзя отменить.')|tojson }})">
+      <input type="hidden" name="from" value="{{ card_from|default('assigned') }}">
+      <button class="vbtn-sm vbtn-quiet">Удалить</button>
+    </form>
+  </div>
+  {% endif %}
 </article>

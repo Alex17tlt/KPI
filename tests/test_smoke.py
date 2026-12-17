@@ -752,6 +752,39 @@ def test_admin_clears_submitted_and_assigned_tasks(client, db):
         saved.unlink(missing_ok=True)
 
 
+def test_admin_deletes_custom_tasks_of_any_status(client, db):
+    s, dept, rec, maker = db
+    other = Department(slug="sales", name="Продажи", rules_json=load_template("finance_notion5").model_dump(mode="json"))
+    s.add(other)
+    s.flush()
+    s.add(User(email="a@x.io", password_hash=hash_password("pass-word-1"), role="admin", status="active"))
+    fresh = CustomTask(department_id=other.id, title="Новая тест", due_date=f"{rec.month}-02", status="todo")
+    active = CustomTask(department_id=dept.id, title="В работе тест", due_date=f"{rec.month}-03", status="in_progress")
+    done = CustomTask(department_id=dept.id, title="Сделанная тест", due_date=f"{rec.month}-04", status="accepted")
+    s.add_all([fresh, active, done])
+    s.commit()
+    fresh_id, active_id, done_id = fresh.id, active.id, done.id
+
+    _login(client, "f@x.io")
+    assert client.post(f"/admin/custom-tasks/{done_id}/delete", follow_redirects=False).status_code == 403
+
+    _login(client, "a@x.io")
+    page = client.get("/admin/users").text
+    assert "Новая тест" in page and "В работе тест" in page and "Сделанная тест" in page
+    assert "Финансы" in page and "Продажи" in page
+    assert f'action="/admin/custom-tasks/{done_id}/delete"' in page
+    assert f"/d/finance/custom-tasks/{done_id}/delete" in client.get("/d/finance").text
+
+    deleted = client.post(f"/admin/custom-tasks/{done_id}/delete", follow_redirects=True)
+    assert deleted.status_code == 200 and "Задача удалена" in deleted.text and "Сделанная тест" not in deleted.text
+    s.expire_all()
+    assert s.get(CustomTask, done_id) is None
+    client.post(f"/admin/custom-tasks/{fresh_id}/delete", follow_redirects=True)
+    client.post(f"/admin/custom-tasks/{active_id}/delete", follow_redirects=True)
+    s.expire_all()
+    assert s.scalar(select(CustomTask)) is None
+
+
 def test_admin_users_page_renders_cards(client, db):
     s = db[0]
     s.add(User(email="a@x.io", password_hash=hash_password("pass-word-1"), role="admin", status="active"))

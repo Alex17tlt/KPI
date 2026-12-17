@@ -50,12 +50,15 @@ def dashboard(request: Request, user: User = Depends(current_user), db: Session 
         unclosed = [r.month for r in recs if r.month < month and not r.closure_json]
         att = attention(current.get("calc") if current else None, current.get("rules") if current else None,
                         unclosed, include_overdue=False)
+        def task_row(title, deadline, detail):
+            return SimpleNamespace(title=title, deadline=deadline or None, detail=(detail or "").strip())
+
         work = None
         if logs_own_work(dept):
             overdue, active = [], []
 
             def place(title, deadline, detail, *, working):
-                row = SimpleNamespace(title=title, deadline=deadline or None, detail=(detail or "").strip())
+                row = task_row(title, deadline, detail)
                 if deadline and deadline < today_iso:
                     overdue.append(row)
                 elif working:
@@ -69,7 +72,16 @@ def dashboard(request: Request, user: User = Depends(current_user), db: Session 
                     CustomTask.status.in_(("todo", "declined", "in_progress", "submitted")))
                     .order_by(CustomTask.due_date, CustomTask.due_time)):
                 place(t.title, t.due_date, t.detail, working=t.status in ("in_progress", "submitted"))
-            work = {"overdue": overdue, "active": active}
+            work = {"overdue": overdue, "active": active, "anchor": "work", "show_empty": True}
+        else:
+            overdue, active = [], []
+            for t in db.scalars(select(CustomTask).where(
+                    CustomTask.department_id == dept.id, CustomTask.status == "in_progress")
+                    .order_by(CustomTask.due_date, CustomTask.due_time)):
+                row = task_row(t.title, t.due_date, t.detail)
+                (overdue if t.due_date < today_iso else active).append(row)
+            if overdue or active:
+                work = {"overdue": overdue, "active": active, "anchor": "custom", "show_empty": False}
         rows.append({"dept": dept, "trend": trend, "current": current, "attention": att, "work": work})
     def sort_key(r):  # worst score first; departments without a score % (variable/fixed pay) go last
         c = r["current"]

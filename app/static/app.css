@@ -1096,6 +1096,11 @@ textarea.vauto { width: 100%; min-height: 38px; resize: none; overflow: hidden; 
 .ucard-form .wide { grid-column: 1 / -1; }
 .ucard-actions { display: flex; flex-wrap: wrap; gap: 8px; }
 .ucard-actions form { margin: 0; }
+.admin-task-dept { margin: 16px 0 6px; font-size: 15px; }
+.admin-task-list { list-style: none; margin: 0; padding: 0; }
+.admin-task { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 8px 0; border-top: 1px solid var(--line); }
+.admin-task form { margin: 0; flex: none; }
+.admin-task-main { min-width: 0; display: flex; flex-direction: column; }
 .vx .vgrid:has(.ucard) { grid-template-columns: repeat(auto-fill, minmax(min(100%, 340px), 1fr)); }
 
 /* Founder section navigation */

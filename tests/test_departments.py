@@ -633,6 +633,25 @@ def test_founder_assigns_work_with_deadline_and_dashboard_shows_in_progress(clie
                        follow_redirects=False).status_code == 403
 
 
+def test_scheduled_dept_dashboard_lists_in_progress_founder_tasks(client, db):
+    s = db[0]
+    month = current_month()
+    _login(client, "f@x.io")
+    for title, detail in (("Ждёт старта", "ещё не в работе"), ("Идёт сверка", "Описание сверки")):
+        assert client.post("/d/finance/custom-tasks", data={
+            "title": title, "detail": detail, "due_date": f"{month}-28", "due_time": "18:00",
+        }, follow_redirects=False).status_code == 303
+    s.expire_all()
+    task = s.scalar(select(CustomTask).where(CustomTask.title == "Идёт сверка"))
+    task.status = "in_progress"
+    s.commit()
+
+    card = client.get("/dashboard").text.split(">Финансы<", 1)[1].split("Открыть отдел", 1)[0]
+    assert "В работе" in card and "Идёт сверка" in card and "Описание сверки" in card
+    assert 'class="info-mark"' in card and 'href="/d/finance#custom"' in card
+    assert "Ждёт старта" not in card and "Нет задач в работе" not in card
+
+
 def test_founder_can_correct_month_start_date(client, db, admin):
     from app.models import MonthRecord
     s = db[0]
