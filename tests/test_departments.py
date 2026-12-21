@@ -278,6 +278,7 @@ def test_accounting_department_end_to_end(client, db, admin, monkeypatch):
     assert page.status_code == 200
     assert "Ввод показателей" not in page.text and 'name="metric_spend"' not in page.text
     assert "Бонус и показатели" in page.text and "Подтверждённый коммерческий спенд" in page.text
+    assert "Выполнение заявок баинга" in page.text
     assert "300 000" in page.text and "750" in page.text and "80 000" in page.text
     dept_id = s.scalar(select(Department.id).where(Department.slug == "akkaunting"))
     s.expire_all()
@@ -299,9 +300,11 @@ def test_accounting_department_end_to_end(client, db, admin, monkeypatch):
     _login(client, "o@x.io")
     ws = client.get("/w/akkaunting")
     assert ws.status_code == 200 and "750" in ws.text and "Ввод показателей" not in ws.text
+    assert "Выполнение заявок баинга" in ws.text
     client.cookies.clear()
     _login(client, "a@x.io")
-    assert "750" in client.get("/dashboard").text
+    dash = client.get("/dashboard").text
+    assert "750" in dash and "Выполнение заявок баинга" in dash
 
 
 def test_accounting_spend_sync_from_sheet_updates_bonus(client, db, admin, monkeypatch):
@@ -379,6 +382,29 @@ def test_existing_accounting_month_drops_retired_inputs(db):
     assert {m["key"] for m in month.rules_json["metrics"]} == {"spend", "fulfilment_percent"}
     warnings = " ".join(month.rules_json["warnings"])
     assert "Расходы направления" not in warnings and "Выполнение заявок" in warnings
+
+
+def test_bootstrap_restores_fulfilment_metric_when_missing(db):
+    s = db[0]
+    rules = load_template("accounting_olesya").model_dump(mode="json")
+    rules["metrics"] = [m for m in rules["metrics"] if m["key"] != "fulfilment_percent"]
+    rules["warnings"] = [w for w in rules["warnings"] if "Выполнение заявок" not in w]
+    Rules.model_validate(rules)
+    dept = Department(slug="akkaunting", name="Аккаунтинг", rules_json=rules)
+    s.add(dept)
+    s.flush()
+    s.add(MonthRecord(department_id=dept.id, month="2026-12", start_date="2026-12-01", rules_json=rules))
+    s.commit()
+
+    bootstrap(s)
+    bootstrap(s)
+    s.expire_all()
+    stored = s.scalar(select(Department).where(Department.slug == "akkaunting"))
+    month = s.scalar(select(MonthRecord).where(MonthRecord.department_id == dept.id))
+    assert [m["key"] for m in stored.rules_json["metrics"]] == ["spend", "fulfilment_percent"]
+    assert [m["key"] for m in month.rules_json["metrics"]] == ["spend", "fulfilment_percent"]
+    assert sum("Выполнение заявок" in w for w in stored.rules_json["warnings"]) == 1
+    assert sum("Выполнение заявок" in w for w in month.rules_json["warnings"]) == 1
 
 
 def test_fixed_salary_department_pages_render(client, db, admin):

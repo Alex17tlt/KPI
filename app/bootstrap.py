@@ -16,17 +16,31 @@ _OLD_ACCOUNTING_NOTE = "Расходы направления и выполне�
 _NEW_ACCOUNTING_NOTE = "Выполнение заявок только отслеживается и на бонус не влияет."
 
 
+def _accounting_fulfilment_metric() -> dict:
+    tpl = load_template("accounting_olesya").model_dump(mode="json")
+    return next(m for m in tpl["metrics"] if m.get("key") == "fulfilment_percent")
+
+
 def _without_accounting_inputs(raw: dict) -> dict | None:
-    """Drop the retired accounting cost inputs from a stored rules snapshot."""
+    """Drop retired accounting cost inputs and ensure fulfilment_percent is present."""
     if raw.get("version") != "accounting1":
         return None
-    metrics = raw.get("metrics") or []
+    metrics = list(raw.get("metrics") or [])
     kept = [m for m in metrics if not isinstance(m, dict) or m.get("key") not in _ACCOUNTING_INPUTS]
+    changed = len(kept) != len(metrics)
+    if not any(isinstance(m, dict) and m.get("key") == "fulfilment_percent" for m in kept):
+        kept.append(_accounting_fulfilment_metric())
+        changed = True
+    orig_warnings = list(raw.get("warnings") or [])
     warnings = [
         _NEW_ACCOUNTING_NOTE if w == _OLD_ACCOUNTING_NOTE else w
-        for w in (raw.get("warnings") or [])
+        for w in orig_warnings
     ]
-    if len(kept) == len(metrics) and warnings == list(raw.get("warnings") or []):
+    if _NEW_ACCOUNTING_NOTE not in warnings:
+        warnings.insert(0, _NEW_ACCOUNTING_NOTE)
+    if warnings != orig_warnings:
+        changed = True
+    if not changed:
         return None
     updated = dict(raw)
     updated["metrics"] = kept
@@ -110,7 +124,7 @@ def bootstrap(db: Session) -> None:
                 changed = True
         if changed:
             db.commit()
-            log.info("Из учёта убраны расходы направления и кост направления")
+            log.info("Обновлены показатели аккаунтинга (убраны расходы/кост, сохранено выполнение заявок)")
     except Exception as e:
         log.warning("Миграция показателей аккаунтинга: %s", e)
         db.rollback()
