@@ -360,12 +360,10 @@ def test_existing_accounting_month_drops_retired_inputs(db):
          "min_value": 0, "max_value": 100000000, "require_evidence": False, "evidence_label": "Состав расходов"},
         {"key": "cost_percent", "label": "Кост направления", "unit": "%", "min_value": 0, "max_value": 100,
          "direction": "lower", "ratio": {"numerator": "expenses", "denominator": "spend", "multiplier": 100}},
-        {"key": "fulfilment_percent", "label": "Выполнение заявок баинга", "unit": "%",
-         "min_value": 0, "max_value": 100, "require_evidence": False, "target": 100},
     ]
     rules["warnings"] = [
         "Расходы направления и выполнение заявок только отслеживаются и на бонус не влияют.",
-        *rules["warnings"],
+        *rules["warnings"][2:],
     ]
     Rules.model_validate(rules)
     dept = Department(slug="akkaunting", name="Аккаунтинг", rules_json=rules)
@@ -377,11 +375,10 @@ def test_existing_accounting_month_drops_retired_inputs(db):
     s.expire_all()
     stored = s.scalar(select(Department).where(Department.slug == "akkaunting"))
     month = s.scalar(select(MonthRecord).where(MonthRecord.department_id == dept.id))
-    assert {m["key"] for m in stored.rules_json["metrics"]} == {"spend"}
-    assert {m["key"] for m in month.rules_json["metrics"]} == {"spend"}
+    assert {m["key"] for m in stored.rules_json["metrics"]} == {"spend", "fulfilment_percent"}
+    assert {m["key"] for m in month.rules_json["metrics"]} == {"spend", "fulfilment_percent"}
     warnings = " ".join(month.rules_json["warnings"])
-    assert "Расходы направления" not in warnings and "Выполнение заявок" not in warnings
-    assert "Оклад в рублях" in warnings
+    assert "Расходы направления" not in warnings and "Выполнение заявок" in warnings
 
 
 def test_fixed_salary_department_pages_render(client, db, admin):

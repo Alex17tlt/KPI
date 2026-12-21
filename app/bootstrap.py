@@ -11,7 +11,7 @@ from app.security import hash_password
 
 log = logging.getLogger("kpi.bootstrap")
 
-_ACCOUNTING_INPUTS = {"expenses", "cost_percent", "fulfilment_percent"}
+_ACCOUNTING_INPUTS = {"expenses", "cost_percent"}
 _OLD_ACCOUNTING_NOTE = "Расходы направления и выполнение заявок только отслеживаются и на бонус не влияют."
 _NEW_ACCOUNTING_NOTE = "Выполнение заявок только отслеживается и на бонус не влияет."
 
@@ -23,8 +23,8 @@ def _without_accounting_inputs(raw: dict) -> dict | None:
     metrics = raw.get("metrics") or []
     kept = [m for m in metrics if not isinstance(m, dict) or m.get("key") not in _ACCOUNTING_INPUTS]
     warnings = [
-        w for w in (raw.get("warnings") or [])
-        if w not in (_OLD_ACCOUNTING_NOTE, _NEW_ACCOUNTING_NOTE)
+        _NEW_ACCOUNTING_NOTE if w == _OLD_ACCOUNTING_NOTE else w
+        for w in (raw.get("warnings") or [])
     ]
     if len(kept) == len(metrics) and warnings == list(raw.get("warnings") or []):
         return None
