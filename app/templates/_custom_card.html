@@ -7,6 +7,7 @@
   <div class="vcard-top">
     <span class="vdot vdot-{{ 'done' if t.status == 'accepted' else ('awaiting' if t.status == 'submitted' else ('overdue' if t.status == 'declined' or late else 'pending')) }}" aria-hidden="true"></span>
     <b class="vcard-title">{{ t.title }}</b>
+    <span class="vstate vstate-warn">От фаундера</span>
     {% if late %}<span class="vstate vstate-bad">{{ icons.i('alert') }} Просрочено</span>{% endif %}
     {% if t.status == 'declined' %}<span class="vstate vstate-bad">Возвращена</span>
     {% elif t.status == 'submitted' %}<span class="vstate vstate-warn">На проверке</span>
@@ -15,7 +16,6 @@
   <div class="vcard-meta">
     <span class="vmeta{{ ' vmeta-bad' if late or (t.status != 'accepted' and t.due_date < work_today|default('')) }}">Дедлайн: {{ t.due_date }} {{ t.due_time }}</span>
     {% if t.kpi_impact %}<span class="vmeta">KPI: +{{ t.bonus_amount|num }}{% if t.penalty_amount %} / −{{ t.penalty_amount|num }}{% endif %}</span>{% endif %}
-    <span class="vmeta">От фаундера</span>
   </div>
   {% if t.detail %}<div class="pre">{{ t.detail }}</div>{% endif %}
   {% include "_attachment_pill.html" %}

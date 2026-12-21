@@ -1,0 +1,92 @@
+{% set cols = [('todo', 'Новые'), ('in_progress', 'В работе'), ('done', 'Сделано')] %}
+{% set board = {'todo': [], 'in_progress': [], 'done': []} %}
+{% for t in work_items %}{% if t.status in board %}{% set _ = board[t.status].append(t) %}{% endif %}{% endfor %}
+{% set cust_map = {
+  'todo': custom_tasks|default([])|selectattr('status', 'equalto', 'todo')|list,
+  'in_progress': custom_tasks|default([])|selectattr('status', 'in', ['in_progress', 'declined', 'submitted'])|list,
+  'done': custom_tasks|default([])|selectattr('status', 'equalto', 'accepted')|list
+} %}
+
+{% if show_add|default(false) %}
+<details class="sub-fold task-create work-task-create" open>
+  <summary><span class="task-create-plus" aria-hidden="true">+</span> Добавить задачу</summary>
+  <form method="post" action="{{ work_base }}/work" class="grid-form" enctype="multipart/form-data">
+    <label>Название<input name="title" maxlength="300" required></label>
+    <label>Дедлайн (необязательно)<input type="date" name="deadline"></label>
+    <label class="wide">Описание<textarea name="detail" rows="2" maxlength="4000" required></textarea></label>
+    <details class="wide attachment-fold">
+      <summary>Вложение</summary>
+      <div class="attachment-box">
+        <label class="field-item">
+          <span class="small muted">Ссылка на документ</span>
+          <input type="url" name="attachment_url" placeholder="https://docs.google.com/spreadsheets/d/...">
+        </label>
+        <label class="field-item">
+          <span class="small muted">Или файл с компьютера</span>
+          <input type="file" name="attachment_file">
+        </label>
+      </div>
+    </details>
+    <div><button class="primary">Добавить задачу</button></div>
+  </form>
+</details>
+{% endif %}
+
+<div class="work-board" id="self-work">
+{% for key, label in cols %}
+  <div class="work-col" data-col="{{ key }}">
+    <h3 class="work-col-h">{{ label }} <span class="muted">{{ cust_map[key]|length + board[key]|length }}</span></h3>
+    <div class="work-col-body">
+    {% for t in cust_map[key] %}{% set card_from = 'work' %}{% include "_custom_card.html" %}{% endfor %}
+    {% for t in board[key] %}
+    {% set may_change = can_manage_work and (work_base.startswith('/d/') or (not t.assigned and t.created_by_id == user.id)) %}
+    <article class="vcard vitem" data-status="{{ t.status }}">
+      <div class="vcard-top">
+        <span class="vdot vdot-{{ 'done' if t.status == 'done' else ('pending' if t.status == 'todo' else 'awaiting') }}" aria-hidden="true"></span>
+        <b class="vcard-title">{{ t.title }}</b>
+        <span class="vstate{{ ' vstate-warn' if t.assigned else '' }}">{{ 'От фаундера' if t.assigned else 'Своя' }}</span>
+      </div>
+      <div class="vcard-meta">
+        {% if t.deadline %}<span class="vmeta{{ ' vmeta-bad' if t.status != 'done' and t.deadline < work_today }}">Дедлайн: {{ t.deadline }}</span>{% endif %}
+        <span class="vmeta">{{ t.author_name }} · {{ t.updated_at|msk }}</span>
+      </div>
+      <div class="pre">{{ t.detail }}</div>
+      {% include "_attachment_pill.html" %}
+      {% if may_change %}
+      <div class="vrow-actions">
+        {% if t.status == 'todo' %}
+        <form method="post" action="{{ work_base }}/work/{{ t.id }}/status">
+          <input type="hidden" name="status" value="in_progress"><button class="vbtn-sm primary">Начать</button>
+        </form>
+        {% elif t.status == 'in_progress' %}
+        <form method="post" action="{{ work_base }}/work/{{ t.id }}/status">
+          <input type="hidden" name="status" value="done"><button class="vbtn-sm primary">Сделано</button>
+        </form>
+        <form method="post" action="{{ work_base }}/work/{{ t.id }}/status">
+          <input type="hidden" name="status" value="todo"><button class="vbtn-sm">В «Новые»</button>
+        </form>
+        {% else %}
+        <form method="post" action="{{ work_base }}/work/{{ t.id }}/status">
+          <input type="hidden" name="status" value="in_progress"><button class="vbtn-sm">Снова в работе</button>
+        </form>
+        {% endif %}
+        <form method="post" action="{{ work_base }}/work/{{ t.id }}/delete">
+          <button class="vbtn-sm vbtn-quiet">Удалить</button>
+        </form>
+      </div>
+      <details class="vmore-det"><summary>Изменить</summary>
+        <form method="post" action="{{ work_base }}/work/{{ t.id }}/edit" class="stack">
+          <label>Название<input name="title" value="{{ t.title }}" maxlength="300" required></label>
+          <label>Дедлайн<input type="date" name="deadline" value="{{ t.deadline or '' }}"></label>
+          <label>Описание<textarea class="vauto" name="detail" rows="3" maxlength="4000" required>{{ t.detail }}</textarea></label>
+          <div class="row"><button>Сохранить</button></div>
+        </form>
+      </details>
+      {% endif %}
+    </article>
+    {% endfor %}
+    {% if not cust_map[key] and not board[key] %}<p class="vempty">Пусто</p>{% endif %}
+    </div>
+  </div>
+{% endfor %}
+</div>

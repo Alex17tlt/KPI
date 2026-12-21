@@ -335,7 +335,7 @@ def test_fixed_salary_department_pages_render(client, db, admin):
     for url in ("/d/razrabotka", "/d/razrabotka/rules", "/w/razrabotka", "/dashboard"):
         r = client.get(url)
         assert r.status_code == 200, url
-    board = client.get("/d/razrabotka").text.split('id="assigned"', 1)[1]
+    board = client.get("/d/razrabotka").text.split('id="self-work"', 1)[1]
     assert 'data-col="todo"' in board and 'data-col="in_progress"' in board and 'data-col="done"' in board
     assert "150 000" in client.get("/dashboard").text
 
@@ -397,7 +397,7 @@ def test_fixed_salary_employee_describes_current_work_without_changing_pay(clien
     client.cookies.clear()
     _login(client, "d@x.io")
     page = client.get("/w/razrabotka")
-    assert page.status_code == 200 and "Моя работа" in page.text
+    assert page.status_code == 200 and "Задачи" in page.text
     assert 'action="/w/razrabotka/work"' in page.text
     assert "Добавить задачу" in page.text and "Поставить задачу" not in page.text
     assert "kpi_impact" not in page.text and 'name="due_time"' not in page.text
@@ -448,16 +448,25 @@ def test_fixed_salary_employee_describes_current_work_without_changing_pay(clien
     client.cookies.clear()
     _login(client, "e@x.io")
     finance = client.get("/w/finance")
-    assert "Поставить задачу" not in finance.text and "Добавить задачу" not in finance.text
-    assert 'action="/w/finance/work"' not in finance.text and 'action="/d/finance/work"' not in finance.text
-    blocked = client.post("/w/finance/work", data={"title": "Чужая", "detail": "У финансов есть расписание"},
-                          follow_redirects=True)
-    assert "без расписания" in blocked.text
+    assert "Поставить задачу" not in finance.text and "Добавить задачу" in finance.text
+    assert 'action="/w/finance/work"' in finance.text and 'action="/d/finance/work"' not in finance.text
+    assert finance.text.index('id="today"') < finance.text.index('id="work"')
+    created = client.post("/w/finance/work", data={
+        "title": "Своя задача", "detail": "Работаю над своим направлением",
+    }, follow_redirects=True)
+    assert "Своя задача" in created.text
     s.expire_all()
-    assert s.scalar(select(WorkItem).where(WorkItem.title == "Чужая")) is None
+    own = s.scalar(select(WorkItem).where(WorkItem.title == "Своя задача"))
+    assert own is not None and not own.assigned and own.author_name
+    kpi = client.post("/w/finance/work", data={
+        "title": "Себе KPI", "detail": "Нельзя", "kpi_impact": "on",
+    }, follow_redirects=True)
+    assert "только фаундер" in kpi.text
+    s.expire_all()
+    assert s.scalar(select(WorkItem).where(WorkItem.title == "Себе KPI")) is None
 
 
-def test_accounting_employee_cannot_add_or_assign_tasks(client, db, admin):
+def test_accounting_employee_can_self_assign_without_kpi(client, db, admin):
     s = db[0]
     cur = current_month()
     _login(client, "a@x.io")
@@ -469,26 +478,96 @@ def test_accounting_employee_cannot_add_or_assign_tasks(client, db, admin):
     s.commit()
 
     client.cookies.clear()
-    _login(client, "a@x.io")
-    admin_view = client.get("/w/akkaunting").text
-    assert "Добавить задачу" not in admin_view and "Поставить задачу" not in admin_view
-    assert 'action="/w/akkaunting/work"' not in admin_view and 'action="/d/akkaunting/work"' not in admin_view
-
-    client.cookies.clear()
     _login(client, "o@x.io")
     page = client.get("/w/akkaunting").text
-    assert "Добавить задачу" not in page and "Поставить задачу" not in page
-    assert 'action="/w/akkaunting/work"' not in page and 'action="/d/akkaunting/work"' not in page
+    assert "Добавить задачу" in page and "Поставить задачу" not in page
+    assert 'action="/w/akkaunting/work"' in page and 'action="/d/akkaunting/work"' not in page
     assert client.post("/d/akkaunting/work", data={
         "title": "Себе", "detail": "Назначаю себе", "deadline": "2030-01-05",
     }, follow_redirects=False).status_code == 403
-    refused = client.post("/w/akkaunting/work", data={
+    created = client.post("/w/akkaunting/work", data={
         "title": "Сверка заявок", "detail": "Разбираю реестр баинга.",
+    }, follow_redirects=True)
+    assert "Сверка заявок" in created.text
+    s.expire_all()
+    item = s.scalar(select(WorkItem).where(WorkItem.title == "Сверка заявок"))
+    assert item is not None and not item.assigned and item.author_name == "Олеся"
+    refused = client.post("/w/akkaunting/work", data={
+        "title": "Себе KPI", "detail": "Нельзя", "kpi_impact": "on",
     }, follow_redirects=True)
     assert "только фаундер" in refused.text
     s.expire_all()
-    assert s.scalar(select(WorkItem).where(WorkItem.title == "Сверка заявок")) is None
-    assert s.scalar(select(CustomTask).where(CustomTask.title == "Себе")) is None
+    assert s.scalar(select(WorkItem).where(WorkItem.title == "Себе KPI")) is None
+    assert s.scalar(select(CustomTask).where(CustomTask.title == "Себе KPI")) is None
+
+
+def test_overview_board_combines_self_and_founder_tasks_with_labels(client, db, admin):
+    cur = current_month()
+    client.cookies.clear()
+    _login(client, "f@x.io")
+    created = client.post("/d/finance/work", data={
+        "title": "Задача фаундера", "detail": "Сделать отчёт", "deadline": f"{cur}-05",
+    }, follow_redirects=False)
+    assert created.status_code == 303
+
+    client.cookies.clear()
+    _login(client, "e@x.io")
+    own = client.post("/w/finance/work", data={
+        "title": "Своя задача", "detail": "Проверить реестр",
+    }, follow_redirects=False)
+    assert own.status_code == 303
+
+    page = client.get("/w/finance").text
+    board = page.split('id="self-work"', 1)[1].split('</section>', 1)[0]
+    assert "Задача фаундера" in board and "Своя задача" in board
+    assert "От фаундера" in board and "Своя" in board
+    assert 'data-pane="custom"' not in page
+
+    client.cookies.clear()
+    _login(client, "f@x.io")
+    founder_board = client.get("/d/finance").text.split('id="self-work"', 1)[1].split('</section>', 1)[0]
+    assert "Задача фаундера" in founder_board and "Своя задача" in founder_board
+    assert "От фаундера" in founder_board and "Своя" in founder_board
+    assert 'data-pane="custom"' not in client.get("/d/finance").text
+
+
+def test_employee_can_only_change_own_self_created_task(client, db, admin):
+    from app.models import WorkItem
+    s = db[0]
+    client.cookies.clear()
+    _login(client, "e@x.io")
+    created = client.post("/w/finance/work", data={
+        "title": "Своя проверка", "detail": "Смотрю реестр",
+    }, follow_redirects=False)
+    assert created.status_code == 303
+    s.expire_all()
+    item = s.scalar(select(WorkItem).where(WorkItem.title == "Своя проверка"))
+    assert item is not None and not item.assigned
+
+    author_page = client.get("/w/finance").text
+    assert f"/w/finance/work/{item.id}/status" in author_page
+    assert f"/w/finance/work/{item.id}/edit" in author_page
+    client.post(f"/w/finance/work/{item.id}/status", data={"status": "in_progress"}, follow_redirects=False)
+    s.expire_all()
+    assert s.get(WorkItem, item.id).status == "in_progress"
+
+    dept_id = s.scalar(select(Department.id).where(Department.slug == "finance"))
+    s.add(User(email="colleague@x.io", password_hash=hash_password("pass-word-1"), role="employee",
+               status="active", department_id=dept_id, full_name="Коллега"))
+    s.commit()
+    client.cookies.clear()
+    _login(client, "colleague@x.io")
+    page = client.get("/w/finance").text
+    assert "Своя проверка" in page
+    assert f"/w/finance/work/{item.id}/status" not in page
+    assert f"/w/finance/work/{item.id}/edit" not in page
+    assert f"/w/finance/work/{item.id}/delete" not in page
+    client.post(f"/w/finance/work/{item.id}/status", data={"status": "done"}, follow_redirects=False)
+    client.post(f"/w/finance/work/{item.id}/edit", data={"title": "Чужая", "detail": "x"}, follow_redirects=False)
+    client.post(f"/w/finance/work/{item.id}/delete", follow_redirects=False)
+    s.expire_all()
+    kept = s.get(WorkItem, item.id)
+    assert kept is not None and kept.title == "Своя проверка" and kept.status == "in_progress"
 
 
 def test_accounting_founder_assignment_is_listed_as_new(client, db, admin):
@@ -504,8 +583,8 @@ def test_accounting_founder_assignment_is_listed_as_new(client, db, admin):
     }, follow_redirects=False)
     assert created.status_code == 303
     page = client.get("/d/akkaunting").text
-    assert 'id="assigned"' in page
-    overview = page.split('id="assigned"', 1)[1].split('id="work"', 1)[0]
+    assert 'id="self-work"' in page
+    overview = page.split('id="self-work"', 1)[1].split('data-pane="strategic"', 1)[0]
     assert 'data-col="todo"' in overview and 'data-col="in_progress"' in overview and 'data-col="done"' in overview
     todo = overview.split('data-col="todo"', 1)[1].split('data-col="in_progress"', 1)[0]
     assert "Выдать аккаунты" in todo
@@ -736,12 +815,19 @@ def test_employee_cannot_edit_or_delete_founder_assigned_work_item(client, db, a
         page = client.get("/w/razrabotka").text
         assert f"/w/razrabotka/work/{item.id}/delete" not in page
         assert f"/w/razrabotka/work/{item.id}/edit" not in page
+        assert f"/w/razrabotka/work/{item.id}/status" not in page
         client.post(f"/w/razrabotka/work/{item.id}/delete", follow_redirects=False)
         client.post(f"/w/razrabotka/work/{item.id}/edit", data={"title": "x", "detail": "y"}, follow_redirects=False)
+        client.post(f"/w/razrabotka/work/{item.id}/status", data={"status": "in_progress"}, follow_redirects=False)
         s.expire_all()
         assert s.get(WorkItem, item.id).title == "От фаундера"
-    assert f"/w/razrabotka/work/{item.id}/status" in page  # moving it across the board is still allowed
+        assert s.get(WorkItem, item.id).status == "todo"
 
     client.cookies.clear()
     _login(client, "a@x.io")
-    assert f"/d/razrabotka/work/{item.id}/delete" in client.get("/d/razrabotka").text
+    founder_page = client.get("/d/razrabotka").text
+    assert f"/d/razrabotka/work/{item.id}/delete" in founder_page
+    assert f"/d/razrabotka/work/{item.id}/status" in founder_page
+    client.post(f"/d/razrabotka/work/{item.id}/status", data={"status": "in_progress"}, follow_redirects=False)
+    s.expire_all()
+    assert s.get(WorkItem, item.id).status == "in_progress"

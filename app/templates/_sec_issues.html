@@ -7,7 +7,7 @@
     <tr class="{{ 'voided' if i.voided }}">
       <td>{{ i.date }}</td>
       <td>{{ rules.penalties.kind_labels.get(i.kind, i.kind) }}<br><span class="muted">{{ rules.penalties.severity_labels.get(i.severity, i.severity) }}</span></td>
-      <td><b>{{ i.category }}</b> — {{ i.description }}<br>
+      <td>{{ i.description }}<br>
         <span class="muted">Обнаружил: {{ i.found_by }}{% if i.found_by_owner %} (сам сотрудник){% endif %}{% if i.corrected_before_sending %} · исправлено до отправки{% endif %}{% if i.repeat %} · повтор{% endif %}</span>
         {% if i.voided %}<br><span class="bad">Отменено: {{ i.void_reason }}</span>{% endif %}</td>
       <td>{% if i.analysis %}<div class="pre">{{ i.analysis }}</div><span class="muted">{{ i.analysis_at|msk }}</span>
@@ -42,8 +42,6 @@
       <label>Дата<input type="date" name="date" value="{{ today_max }}" min="{{ rec.start_date }}" max="{{ today_max }}" required></label>
       <label>Тип<select name="kind">{% for kk, v in rules.penalties.kind_labels.items() %}<option value="{{ kk }}">{{ v }}</option>{% endfor %}</select></label>
       <label>Уровень<select name="severity">{% for kk, v in rules.penalties.severity_labels.items() %}<option value="{{ kk }}">{{ v }} — {{ rules.penalties.severity_amounts.get(kk, 0)|num }} {{ rules.currency }}</option>{% endfor %}</select></label>
-      <label>Категория<input name="category" maxlength="120" required list="categories" placeholder="например: спенды"></label>
-      <datalist id="categories">{% for c in categories %}<option value="{{ c }}">{% endfor %}</datalist>
       <label class="wide">Описание<textarea name="description" rows="2" maxlength="4000" required></textarea></label>
       <label class="checkbox"><input type="checkbox" name="found_by_owner"> Нашёл сам сотрудник ({{ dept.kpi_holder or 'держатель KPI' }}) — без штрафа</label>
       <label class="checkbox"><input type="checkbox" name="corrected_before_sending"> Исправлено до отправки</label>

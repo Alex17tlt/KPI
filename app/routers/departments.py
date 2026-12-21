@@ -7,7 +7,7 @@ from sqlalchemy.orm import Session
 from app.db import get_db
 from app.engine import local_date, utcnow
 from app.engine.calendar import last_date
-from app.models import AuditLog, CustomTask, Department, IssueRecord, MonthRecord, StrategicTask, User
+from app.models import AuditLog, CustomTask, Department, MonthRecord, StrategicTask, User
 from app.permissions import can_view_overview, ensure, get_department, month_param
 from app.security import current_user, require_founder
 from app.services.actions import (add_issue, build_preview, close_month, confirm_rules, ensure_current_month,
@@ -15,7 +15,8 @@ from app.services.actions import (add_issue, build_preview, close_month, confirm
                                   set_repeat, void_issue)
 from app.services.assignments import (add_strategic_comment, create_custom_task, create_strategic_task,
                                       create_work_item, delete_custom_task, delete_strategic_task,
-                                      delete_work_item, list_work_items, logs_own_work, review_custom_task,
+                                      delete_work_item, has_scheduled_tasks, list_work_items, logs_own_work,
+                                      review_custom_task,
                                       set_strategic_status, set_work_status, update_custom_task,
                                       update_strategic_task, update_work_item)
 from app.services.daily import overdue_custom_tasks, today_view
@@ -40,9 +41,11 @@ def department_month(request: Request, slug: str, month: str | None = None, stat
     rec = ensure_current_month(db, dept, month) if user.is_founder else find_month(db, dept.id, month)
     months = month_list(db, dept.id)
     own_work = logs_own_work(dept)
+    has_schedule = has_scheduled_tasks(dept)
     ctx = {"dept": dept, "month": month, "rec": rec, "months": months, "block": block,
-           "own_work": own_work, "work_items": list_work_items(db, dept) if own_work else [],
-           "can_edit_work": False, "can_manage_work": user.is_founder and own_work,
+           "own_work": own_work, "has_schedule": has_schedule,
+           "work_items": list_work_items(db, dept),
+           "can_edit_work": False, "can_manage_work": user.is_founder,
            "work_base": f"/d/{dept.slug}"}
     now = utcnow()
     today = local_date(now, department_rules(dept).timezone)
@@ -67,12 +70,10 @@ def department_month(request: Request, slug: str, month: str | None = None, stat
                                              awaiting_ids, block, status, months)
         ctx["overview"] = overview(rules, calc, rec.month, rec.start_date, today)
         ctx["metric_cards"] = metric_cards(rules, calc)
-        ctx["default_pane"] = "work" if own_work else "forecast" if calc.variable_bonus else "tasks"
+        ctx["default_pane"] = "forecast" if calc.variable_bonus else "tasks"
         earlier = db.scalars(select(MonthRecord).where(MonthRecord.department_id == dept.id, MonthRecord.month < cur))
         ctx["attention"] = attention(calc, rules, [r.month for r in earlier if not r.closure_json])
     ctx["today_max"] = min(today, last_date(month)).isoformat()
-    ctx["categories"] = sorted({c for c in db.scalars(select(IssueRecord.category)
-                                                      .where(IssueRecord.department_id == dept.id)) if c})
     ctx["audit"] = list(db.scalars(select(AuditLog).where(AuditLog.department_id == dept.id, AuditLog.month == month)
                                    .order_by(AuditLog.at.desc()).limit(50)))
     ctx["custom_tasks"] = list(db.scalars(select(CustomTask).where(CustomTask.department_id == dept.id)
@@ -223,7 +224,7 @@ async def work_create(request: Request, slug: str, user: User = Depends(require_
 
     run_with_attachment(request, db, dept.slug, filename, contents, fields.get("attachment_url", ""),
                         create, "Задача поставлена.")
-    return _redirect(slug, "work" if logs_own_work(dept) else "assigned")
+    return _redirect(slug, "work")
 
 
 @router.post("/d/{slug}/work/{item_id}/edit")

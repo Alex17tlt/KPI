@@ -204,7 +204,7 @@ class StrategicComment(Base):
 
 
 class WorkItem(Base):
-    """Work the employee of a department without a schedule records for the founders."""
+    """Work an employee records for the department (self-assigned or founder-assigned)."""
     __tablename__ = "work_items"
     id: Mapped[str] = mapped_column(String(36), primary_key=True, default=new_id)
     department_id: Mapped[int] = mapped_column(ForeignKey("departments.id", ondelete="CASCADE"), index=True)

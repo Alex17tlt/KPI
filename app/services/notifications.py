@@ -100,10 +100,12 @@ def _dispatch(db, action, actor, department_id, month, reason, d):
     elif action == "start_date":
         emp("month", f"Начало учёта за {month} изменено", f"Учёт с {d.get('after', '')} (было {d.get('before', '')})")
     elif action == "issue_add":
-        emp("issue", f"Новое замечание: {d.get('category', '')}",
+        text = (d.get("description") or "").strip().replace("\n", " ")
+        title = f"Новое замечание: {text[:80]}" if text else "Новое замечание"
+        emp("issue", title,
             _join(d.get("description", ""), "Добавьте разбор: причина и меры, чтобы не повторилось."), work + "#issues")
     elif action == "issue_void":
-        emp("issue", f"Замечание отменено: {d.get('category', '')}", why, work + "#issues")
+        emp("issue", "Замечание отменено", why, work + "#issues")
     elif action == "issue_repeat":
         emp("issue", "Замечание отмечено как повтор (штраф удвоен)" if d.get("repeat") else "Отметка повтора снята",
             "", work + "#issues")
@@ -132,23 +134,23 @@ def _dispatch(db, action, actor, department_id, month, reason, d):
         fnd("analysis", f"{dept.name}: сдан разбор замечания", "", over + "#issues")
     elif action == "custom_task_add":
         emp("task", f"Новая задача от фаундера: {d.get('title', '')}",
-            _join(f"Срок: {d.get('due', '')}", "Сдайте её до срока."), work + "#custom")
+            _join(f"Срок: {d.get('due', '')}", "Сдайте её до срока."), work + "#work")
     elif action == "custom_task_edit":
         emp("task", f"Задача изменена: {d.get('title', '')}",
-            _join(f"Срок: {d.get('due', '')}" if d.get("due") else ""), work + "#custom")
+            _join(f"Срок: {d.get('due', '')}" if d.get("due") else ""), work + "#work")
     elif action == "custom_task_submit":
         fnd("submit", f"{dept.name}: сдана задача фаундера — требуется приёмка — {d.get('title', '')}",
             _join(f"Комментарий: {d['comment']}" if d.get("comment") else "Примите или отклоните задачу.",
-                  f"Срок: {d.get('due', '')}"), over + "#custom")
+                  f"Срок: {d.get('due', '')}"), over + "#work")
     elif action == "custom_task_accept":
         emp("review", f"Задача фаундера принята: {d.get('title', '')}",
-            _join(f"Комментарий: {d['comment']}" if d.get("comment") else ""), work + "#custom")
+            _join(f"Комментарий: {d['comment']}" if d.get("comment") else ""), work + "#work")
     elif action == "custom_task_decline":
         emp("review", f"Задача фаундера возвращена: {d.get('title', '')}",
             _join(f"Комментарий: {d['comment']}" if d.get("comment") else "Сдайте задачу снова.",
-                  "Задача снова в работе."), work + "#custom")
+                  "Задача снова в работе."), work + "#work")
     elif action == "custom_task_delete":
-        emp("task", f"Задача фаундера удалена: {d.get('title', '')}", "", work + "#custom")
+        emp("task", f"Задача фаундера удалена: {d.get('title', '')}", "", work + "#work")
     elif action == "strategic_add":
         emp("strategic", f"Новая стратегическая задача: {d.get('title', '')}",
             _join(f"Дедлайн: {d['deadline']}" if d.get("deadline") else ""), work + "#strategic")

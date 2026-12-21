@@ -16,7 +16,7 @@
 
 {% if not rec %}
 <div class="card"><p class="muted">Месяц {{ month }} ещё не открыт фаундером.</p></div>
-{% if own_work %}{% include "_sec_work.html" %}{% endif %}
+{% include "_sec_work.html" %}
 {% else %}
 
 {% if closed %}<div class="flash warn">Месяц закрыт — сдача и правки недоступны.</div>{% endif %}
@@ -29,14 +29,10 @@
 {% set stg_labels = {'todo': 'Не начата', 'in_progress': 'В работе', 'done': 'Выполнена'} %}
 <div class="vx">
   <nav class="vtiles" role="tablist" aria-label="Разделы">
-    {% if own_work %}
-    <a href="#work" data-tab="work" role="tab" class="vtile{{ ' vtile-main' if default_pane == 'work' else '' }}">
-      <span class="vtile-ico">{{ icons.i('tasks') }}</span><span class="vtile-label">Моя работа</span><span class="vtile-num">{{ work_items|length + custom_tasks|default([])|length }}</span></a>
-    {% endif %}
-    <a href="#tab-tasks" data-tab="tasks" role="tab" class="vtile{{ '' if own_work and default_pane == 'work' else ' vtile-main' }}">
+    <a href="#tab-tasks" data-tab="tasks" role="tab" class="vtile vtile-main">
       <span class="vtile-ico">{{ icons.i('tasks') }}</span>
-      <span class="vtile-label">{{ 'Задачи' if own_work else 'Обзор' }}</span>
-      <span class="vtile-num">{{ n_today + n_over }}</span>
+      <span class="vtile-label">Обзор</span>
+      <span class="vtile-num">{{ n_today + n_over + custom_tasks|length + work_items|length }}</span>
       <span class="vtile-sub">
         <span>{{ n_today }} сейчас</span> ·
         <span class="{{ 'is-bad' if n_over }}">{{ n_over }} просрочено</span> ·
@@ -45,8 +41,6 @@
     </a>
     <a href="#upcoming" data-tab="upcoming" role="tab" class="vtile">
       <span class="vtile-ico">{{ icons.i('clock') }}</span><span class="vtile-label">Ближайшие 7 дней</span><span class="vtile-num">{{ upcoming|length }}</span></a>
-    <a href="#custom" data-tab="custom" role="tab" class="vtile">
-      <span class="vtile-ico">{{ icons.i('founder') }}</span><span class="vtile-label">От фаундера</span><span class="vtile-num">{{ custom_tasks|length }}</span></a>
     <a href="#strategic" data-tab="strategic" role="tab" class="vtile">
       <span class="vtile-ico">{{ icons.i('strategic') }}</span><span class="vtile-label">Стратегические</span><span class="vtile-num">{{ strategic_tasks|length }}</span></a>
     <a href="#issues" data-tab="issues" role="tab" class="vtile">
@@ -60,14 +54,9 @@
       {% endif %}</a>
   </nav>
 
-  {% if own_work %}
-  <section class="tab-pane{{ ' on' if default_pane == 'work' else '' }}" data-pane="work">
-    {% include "_sec_work.html" %}
-  </section>
-  {% endif %}
-
-  {# ── Задачи: просрочено (свёрнуто) + сейчас | на проверке ── #}
-  <section class="tab-pane" data-pane="tasks" id="tab-tasks">
+  {# ── Обзор: регулярные задачи и свои задачи сотрудников ── #}
+  <section class="tab-pane{{ ' on' if (default_pane or 'tasks') == 'tasks' }}" data-pane="tasks" id="tab-tasks">
+    {% if has_schedule %}
     {% if n_over %}
     <details class="valert" id="overdue">
       <summary>{{ icons.i('alert') }}<b>Просроченные задачи</b><span class="count-pill count-bad">{{ n_over }}</span><span class="valert-hint"></span></summary>
@@ -77,7 +66,7 @@
       </div></div>
     </details>
     {% endif %}
-    {% if not own_work %}<h2 class="work-board-title">Регулярные задачи</h2>{% endif %}
+    <h2 class="work-board-title">Регулярные задачи</h2>
     <div class="vprog">
       <span>Месяц: сдано <b>{{ calc.completed_count }}</b> из {{ calc.total_tasks }}</span>
       <span class="vbar"><i style="width: {{ (100 * calc.completed_count / calc.total_tasks)|round|int if calc.total_tasks else 0 }}%"></i></span>
@@ -124,10 +113,14 @@
         </div>
       </details>
     </div>
-    {% if not own_work %}
-    {% set board_id = 'assigned' %}
-    {% with work_items=[] %}{% include "_assigned_board.html" %}{% endwith %}
     {% endif %}
+
+    <details class="card vsec" id="work" open>
+      <summary class="h2">Задачи <span class="muted">({{ work_items|length + custom_tasks|default([])|length }})</span></summary>
+      <p class="muted small">Свои задачи и задачи от фаундера в одном месте. Свои задачи не меняют KPI, бонусы и штрафы.</p>
+      {% set show_add = can_edit_work and not closed %}
+      {% include "_self_work_board.html" %}
+    </details>
   </section>
 
   {# ── Ближайшие 7 дней ── #}
@@ -139,15 +132,6 @@
       {% for r in upcoming %}{% set mode = 'upcoming' %}{% include "_emp_task_card.html" %}{% endfor %}
       {{ list_end() }}
       {% if not upcoming %}<p class="vempty">Задач нет.</p>{% endif %}
-    </details>
-  </section>
-
-  {# ── Задачи от фаундера ── #}
-  <section class="tab-pane" data-pane="custom">
-    <details class="card vsec" id="custom" open>
-      <summary class="h2">Задачи от фаундера <span class="muted">({{ custom_tasks|length }})</span></summary>
-      {% set board_id = 'assigned-custom' %}
-      {% with work_items=[] %}{% include "_assigned_board.html" %}{% endwith %}
     </details>
   </section>
 
@@ -212,13 +196,13 @@
       <summary class="h2">Замечания <span class="muted">({{ issues|length }})</span></summary>
       {{ list_start() }}
       {% for it in issues %}{% set i = it.r %}{% set p = it.pen %}
-      <article class="vcard vitem" data-text="{{ (i.category ~ ' ' ~ i.description)|lower }}">
+      <article class="vcard vitem" data-text="{{ i.description|lower }}">
         <div class="vcard-top">
           <span class="vdot vdot-{{ 'done' if i.analysis else 'overdue' }}" aria-hidden="true"></span>
-          <b class="vcard-title">{{ i.category }}</b>
+          <b class="vcard-title">{{ rules.penalties.kind_labels.get(i.kind, i.kind) }}</b>
           <span class="vchip">{{ i.date }}</span>
         </div>
-        <div class="vcard-meta"><span class="vmeta">{{ rules.penalties.kind_labels.get(i.kind, i.kind) }} · {{ rules.penalties.severity_labels.get(i.severity, i.severity) }}</span></div>
+        <div class="vcard-meta"><span class="vmeta">{{ rules.penalties.severity_labels.get(i.severity, i.severity) }}</span></div>
         <p class="vdetail" style="-webkit-line-clamp: 5">{{ i.description }}</p>
         {% if p %}<div class="vsub">Штраф: {{ p.total|num }} {{ rules.currency }} — {{ p.reason }}</div>{% endif %}
         {% if i.analysis %}

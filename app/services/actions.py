@@ -225,7 +225,7 @@ def add_issue(db: Session, rec: MonthRecord, user: User, form: dict, expected: i
         raise ActionError("Укажите уровень ошибки.")
     item = IssueRecord(
         id=new_id(), month_id=rec.id, department_id=rec.department_id, date=d.isoformat(), kind=kind,
-        severity=severity, category=_text(form.get("category"), "Категория", 120),
+        severity=severity, category="",
         description=_text(form.get("description"), "Описание", 4000),
         found_by=(user.display_name or "")[:200],
         found_by_owner=form.get("found_by_owner") == "on",

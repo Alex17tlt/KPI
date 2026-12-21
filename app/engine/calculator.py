@@ -6,7 +6,7 @@ import re
 from dataclasses import dataclass, field
 from datetime import date, datetime, timedelta
 
-from .calendar import (MONTHS_GEN, at_local, calendar_months_before, check_month, end_of_local_date,
+from .calendar import (MONTHS_GEN, at_local, check_month, end_of_local_date,
                        first_date, iso, last_date, local_date, month_of, nominal_date, parse_date,
                        parse_ts, shift_month, utcnow)
 from .schema import (AlsoCounts, Check, MetricScoring, MetricTier, PercentOfMetricScoring, Rules,
@@ -401,20 +401,13 @@ def calculate_month(state: MonthState, now=None, history: list[Issue] | tuple = 
             reason = zeroed.get(b.id) or f"Нарушений: {count}; ожидается задач: {len(pending[b.id])}"
             blocks.append(BlockResult(b.id, b.name, b.amount, count, c, earned, potential, len(pending[b.id]), reason))
 
-    hist = list({i.id: i for i in [*history, *unique]}.values())
     rows: list[PenaltyRow] = []
     for i in issues:
         exempt = i.kind in pen.exempt_kinds or (pen.self_found_exempt and i.found_by_owner)
         due = analysis_deadline(i, rules)
         valid_analysis = bool(i.analysis.strip()) and i.analysis_at is not None and i.analysis_at <= effective
         late = (not exempt) and ((i.analysis_at > due) if valid_analysis else (effective > due))
-        idate, cat = parse_date(i.date), i.category.strip()
-        lower = calendar_months_before(idate, pen.repeat_window_months)
-        repeat_suggested = i.kind not in pen.exempt_kinds and bool(cat) and any(
-            not p.voided and p.id != i.id and p.kind not in pen.exempt_kinds and not p.found_by_owner
-            and p.category.strip() == cat and parse_date(p.date) >= lower
-            and (parse_date(p.date) < idate or (p.date == i.date and p.created_at < i.created_at))
-            for p in hist)
+        repeat_suggested = False
         base = 0 if exempt else pen.severity_amounts.get(i.severity, 0)
         mult = 1 if exempt else (pen.repeat_multiplier if i.repeat else 1)
         fee = pen.late_analysis_fee if late else 0

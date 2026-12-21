@@ -5,7 +5,6 @@
   {% set sections = [
     ('tasks', 'tab-tasks', 'tasks', 'Обзор', total),
     ('strategic', 'strategic', 'strategic', 'Стратегические задачи', strategic_tasks|length),
-    ('custom', 'custom', 'founder', 'Задачи от фаундера', custom_tasks|length),
     ('all', 'tasks', 'all', 'Все задачи', ov.done ~ '/' ~ ov.total),
     ('analytics', 'issues', 'analytics', 'Замечания', issues|length),
     ('forecast', 'forecast', 'forecast', 'Итог' if ov.final else 'Прогноз', (ov.score|num) ~ '%' if ov.money.max > 0 else '—'),
@@ -17,21 +16,16 @@
       ('metrics', 'metrics', 'analytics', 'Ввод показателей', rules.metrics|length),
       ('tasks', 'tab-tasks', 'tasks', 'Обзор', total),
       ('strategic', 'strategic', 'strategic', 'Стратегические задачи', strategic_tasks|length),
-      ('custom', 'custom', 'founder', 'Задачи от фаундера', custom_tasks|length),
-      ('analytics', 'issues', 'analytics', 'Замечания', issues|length),
+        ('analytics', 'issues', 'analytics', 'Замечания', issues|length),
       ('admin', 'closure', 'admin', 'Месяц', month),
     ] %}
   {% elif not calc.has_kpi %}
     {% set sections = [
       ('tasks', 'tab-tasks', 'tasks', 'Обзор', total),
       ('strategic', 'strategic', 'strategic', 'Стратегические задачи', strategic_tasks|length),
-      ('custom', 'custom', 'founder', 'Задачи от фаундера', custom_tasks|length),
-      ('forecast', 'forecast', 'forecast', 'Оклад и бонус', (ov.money.bonus|num) ~ ' ' ~ ov.currency),
+        ('forecast', 'forecast', 'forecast', 'Оклад и бонус', (ov.money.bonus|num) ~ ' ' ~ ov.currency),
       ('admin', 'closure', 'admin', 'Месяц', month),
     ] %}
-  {% endif %}
-  {% if own_work %}
-    {% set sections = [('work', 'work', 'tasks', 'Обзор', work_items|length + custom_tasks|default([])|length)] + sections %}
   {% endif %}
   <nav class="founder-sidebar" aria-label="Разделы отдела">
     <p class="sidebar-heading">Разделы</p>
@@ -45,11 +39,11 @@
   </nav>
 
   <div class="founder-content">
-  {% set assign_on_top = true %}
-  {% if user.is_founder and not closed %}
-  {% include "_task_assign_form.html" %}
-  {% endif %}
   <section class="tab-pane{{ ' on' if (default_pane or 'tasks') == 'tasks' }}" data-pane="tasks" id="tab-tasks">
+    {% if user.is_founder and not closed %}
+    {% include "_task_assign_form.html" %}
+    {% endif %}
+    {% if has_schedule %}
     <div class="vprog">
       <span>Месяц: сдано <b>{{ ov.done }}</b> из {{ ov.total }}</span>
       <span class="vbar"><i style="width: {{ (100 * ov.done / ov.total)|round|int if ov.total else 0 }}%"></i></span>
@@ -74,14 +68,15 @@
       </div>
       {% else %}<p class="vempty">Нет задач, требующих внимания.</p>{% endif %}
     </section>
-    {% include "_assigned_board.html" %}
+    {% endif %}
+    <details class="card vsec" id="work" open>
+      <summary class="h2">Задачи <span class="muted">({{ work_items|length + custom_tasks|default([])|length }})</span></summary>
+      <p class="muted small">Свои задачи и задачи от фаундера в одном месте. Свои задачи не меняют KPI, бонусы и штрафы.</p>
+      {% set show_add = false %}
+      {% include "_self_work_board.html" %}
+    </details>
   </section>
-
-  {% if own_work %}
-  <section class="tab-pane{{ ' on' if default_pane == 'work' else '' }}" data-pane="work">{% include "_sec_work.html" %}</section>
-  {% endif %}
   <section class="tab-pane" data-pane="strategic">{% include "_sec_strategic.html" %}</section>
-  <section class="tab-pane" data-pane="custom">{% include "_sec_custom.html" %}</section>
   {% if calc.needs_tasks %}<section class="tab-pane" data-pane="all">{% include "_sec_tasks.html" %}</section>{% endif %}
   {% if calc.variable_bonus %}
   <section class="tab-pane" data-pane="metrics">{% include "_sec_metrics.html" %}</section>

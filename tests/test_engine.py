@@ -255,18 +255,15 @@ def test_analysis_deadline_two_working_days_exact_boundary():
     assert calc(st).penalties_raw == 100
 
 
-def test_repeat_suggestion_window_requires_confirmation():
+def test_repeat_suggestion_is_disabled_without_category():
     st = successful()
     st.issues = [issue(date="2026-11-16", repeat=False)]
     history = [issue(id="old", date="2026-08-16", created_at="2026-08-16T10:00:00Z")]
     r = calc(st, history=history)
-    assert r.penalty_rows[0].repeat_suggested is True
+    assert r.penalty_rows[0].repeat_suggested is False
     assert r.penalty_rows[0].multiplier == 1
-    history[0].date = "2026-08-15"
-    assert calc(st, history=history).penalty_rows[0].repeat_suggested is False
-    history[0].date = "2026-08-16"
-    history[0].voided = True
-    assert calc(st, history=history).penalty_rows[0].repeat_suggested is False
+    st.issues[0].repeat = True
+    assert calc(st, history=history).penalty_rows[0].multiplier == 2
 
 
 def test_closure_freezes_calculation():

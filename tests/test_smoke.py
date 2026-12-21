@@ -85,8 +85,8 @@ def test_founder_flow(client, db):
     r = client.get(f"/d/finance?month={month}")
     assert r.status_code == 200
     assert 'id="today"' in r.text and "Регулярные задачи сегодня" in r.text
-    assert 'id="assigned"' in r.text
-    assert 'id="custom"' in r.text and 'id="strategic"' in r.text
+    assert 'id="self-work"' in r.text
+    assert 'id="strategic"' in r.text and 'id="custom"' not in r.text
     assert "Рабочее место" not in r.text
     assert 'id="theme-toggle"' in r.text
     assert 'class="founder-sidebar"' in r.text and 'class="vtiles"' not in r.text
@@ -94,7 +94,6 @@ def test_founder_flow(client, db):
     assert 'href="#tab-tasks" data-tab="tasks" class="on" aria-current="location"' in r.text
     assert '<span class="sidebar-label">Стратегические задачи</span>' in r.text
     assert '<span class="sidebar-label">Обзор</span>' in r.text
-    assert '<span class="sidebar-label">Задачи от фаундера</span>' in r.text
 
     # founder cannot reach the workspace anymore
     assert client.get("/w/finance", follow_redirects=False).status_code in (303, 403)
@@ -118,13 +117,18 @@ def test_founder_flow(client, db):
     plus = '<span class="task-create-plus" aria-hidden="true">+</span>'
     assert f"<summary>{plus} Поставить задачу</summary>" in page
     assert page.index("Поставить задачу") < page.index('id="today"')
+    tasks_pane = page.split('data-pane="tasks"', 1)[1].split('data-pane="strategic"', 1)[0]
+    assert "Поставить задачу" in tasks_pane and 'class="card assign-top' in tasks_pane
+    for pane in page.split('<section class="tab-pane" data-pane="')[1:]:
+        assert "Поставить задачу" not in pane.split("</section>", 1)[0]
+    assert page.count("assign-top") == 1
     assert f"<summary>{plus} Добавить стратегическую задачу</summary>" in page
     assert 'action="/d/finance/custom-tasks"' not in page
-    assert "assign.hidden = name === 'strategic'" in page
+    assert "assign.hidden = name === 'strategic'" not in page
     assigned = client.post("/d/finance/work", data={
         "title": "Разовая проверка", "detail": "Без KPI", "deadline": f"{month}-06", "due_time": "18:00",
     }, follow_redirects=False)
-    assert assigned.status_code == 303 and assigned.headers["location"].endswith("#assigned")
+    assert assigned.status_code == 303 and assigned.headers["location"].endswith("#work")
     s.expire_all()
     plain = s.scalar(select(CustomTask).where(CustomTask.title == "Разовая проверка"))
     assert plain is not None and plain.kpi_impact is False
@@ -182,7 +186,7 @@ def test_founder_sees_overdue_under_today(client, db, monkeypatch):
     assert "Отправленный на проверку" not in queue  # only overdue custom tasks join the regular queue
     assert "Утренний реестр" in queue and "Вчерашний реестр" in queue
     assert "Принятый реестр" not in queue and "Ожидается завтра" not in queue and "Сегодняшний реестр" not in queue
-    board = page.text.split('id="assigned"', 1)[1].split('data-pane="strategic"', 1)[0]
+    board = page.text.split('id="self-work"', 1)[1].split('data-pane="strategic"', 1)[0]
     new = board.split('data-col="todo"', 1)[1].split('data-col="in_progress"', 1)[0]
     active = board.split('data-col="in_progress"', 1)[1].split('data-col="done"', 1)[0]
     done = board.split('data-col="done"', 1)[1]
@@ -252,20 +256,20 @@ def test_issue_author_is_the_user_who_files_it(client, db):
     page = client.get(f"/d/finance?month={month}")
     assert "Кто обнаружил" not in page.text
     assert 'name="found_by"' not in page.text
+    assert 'name="category"' not in page.text and "Категория" not in page.text
 
     r = client.post(f"/d/finance/{month}/issue", data={
         "revision": str(_rev(db)),
         "date": f"{month}-01",
         "kind": next(iter(rules.penalties.kind_labels)),
         "severity": next(iter(rules.penalties.severity_amounts)),
-        "category": "спенды",
         "description": "Расхождение",
         "found_by": "Чужое имя",
     }, follow_redirects=False)
     assert r.status_code == 303
     s.expire_all()
     item = s.scalar(select(IssueRecord))
-    assert item.found_by == "f@x.io"
+    assert item.found_by == "f@x.io" and item.category == ""
     assert "Обнаружил: f@x.io" in client.get(f"/d/finance?month={month}").text
 
 
@@ -280,9 +284,9 @@ def test_employee_submit_and_founder_accept(client, db):
     _login(client, "e@x.io")
     page = client.get("/w")
     assert page.status_code == 200
-    assert 'id="custom"' in page.text and 'id="strategic"' in page.text and 'id="issues"' in page.text
+    assert 'id="self-work"' in page.text and 'id="strategic"' in page.text and 'id="issues"' in page.text
     assert 'class="vx"' in page.text and 'class="vtile' in page.text
-    assert "Задачи от фаундера" in page.text
+    assert 'data-pane="custom"' not in page.text
 
     # submit two of today's tasks
     for t in (t1, t2):

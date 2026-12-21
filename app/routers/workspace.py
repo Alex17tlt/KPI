@@ -13,9 +13,9 @@ from app.permissions import can_submit_work, can_view_workspace, ensure, get_dep
 from app.security import current_user
 from app.services.actions import add_analysis, ensure_current_month, submit_task
 from app.services.assignments import (add_strategic_comment, create_work_item, delete_work_item,
-                                      employee_can_log_work, list_work_items, logs_own_work,
-                                      set_strategic_status, set_work_status, start_custom_task,
-                                      submit_custom_task, update_work_item)
+                                      has_scheduled_tasks, list_work_items, set_strategic_status,
+                                      set_work_status, start_custom_task, submit_custom_task,
+                                      update_work_item)
 from app.services.attachments import AttachmentHistory, attachment_upload, is_document_url
 from app.services.daily import open_custom_tasks, overdue_custom_tasks
 from app.services.departments import department_rules, list_departments
@@ -64,8 +64,7 @@ def workspace(
     month = month_param(month, current_month())
     rec = ensure_current_month(db, dept, month)
     can_submit = can_submit_work(user, dept)
-    own_work = logs_own_work(dept)
-    can_log = employee_can_log_work(dept)
+    has_schedule = has_scheduled_tasks(dept)
     custom_tasks = open_custom_tasks(db, dept)
     overdue_custom = overdue_custom_tasks(dept, custom_tasks)
     ctx = {
@@ -81,10 +80,11 @@ def workspace(
                                            .order_by(StrategicTask.status.desc(), StrategicTask.created_at))),
         "rv": None,
         "attachment_choices": {},
-        "own_work": own_work,
-        "work_items": list_work_items(db, dept) if own_work else [],
-        "can_edit_work": can_submit and can_log,
-        "can_manage_work": can_submit and can_log,
+        "own_work": not has_schedule,
+        "has_schedule": has_schedule,
+        "work_items": list_work_items(db, dept),
+        "can_edit_work": can_submit,
+        "can_manage_work": can_submit,
         "work_base": f"/w/{dept.slug}",
         "work_today": local_date(utcnow(), department_rules(dept).timezone).isoformat(),
     }
@@ -122,8 +122,7 @@ def workspace(
         ]
         ctx["today"] = today
         ctx["metric_cards"] = metric_cards(rules, calc)
-        ctx["default_pane"] = ("work" if ctx["own_work"] and not calc.variable_bonus
-                               else "forecast" if calc.variable_bonus else "tasks")
+        ctx["default_pane"] = "forecast" if calc.variable_bonus else "tasks"
         ctx["overdue_tasks"] = [r for r in ctx["now_tasks"] if r.status == "overdue"]
         ctx["today_tasks"] = [r for r in ctx["now_tasks"] if r.status != "overdue"]
         ctx["upcoming"] = [
@@ -251,7 +250,7 @@ def custom_submit(request: Request, slug: str, task_id: str, form: dict = Depend
         request.session["flash"] = request.session.get("flash", [])[:-1]
         flash(request, "Задача сдана и ждёт проверки фаундера." if result["status"] == "submitted"
               else "Задача выполнена.")
-    return RedirectResponse(f"/w/{slug}#custom", status_code=303)
+    return RedirectResponse(f"/w/{slug}#work", status_code=303)
 
 
 @router.post("/w/{slug}/custom/{task_id}/start")
@@ -260,7 +259,7 @@ def custom_start(request: Request, slug: str, task_id: str,
     dept = get_department(db, slug)
     ensure(can_submit_work(user, dept))
     run_action(request, db, lambda: start_custom_task(db, dept, user, task_id), "Задача взята в работу.")
-    return RedirectResponse(f"/w/{slug}#custom", status_code=303)
+    return RedirectResponse(f"/w/{slug}#work", status_code=303)
 
 
 @router.post("/w/{slug}/strategic/{task_id}/status")
@@ -314,8 +313,8 @@ def work_status(request: Request, slug: str, item_id: str, form: dict = Depends(
                 user: User = Depends(current_user), db: Session = Depends(get_db)):
     dept = get_department(db, slug)
     ensure(can_submit_work(user, dept))
-    run_action(request, db, lambda: set_work_status(db, dept, user, item_id, form.get("status", "")),
-               "Статус обновлён.")
+    run_action(request, db, lambda: set_work_status(db, dept, user, item_id, form.get("status", ""),
+                                                    as_employee=True), "Статус обновлён.")
     return _work_redirect(slug)
 
 

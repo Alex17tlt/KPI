@@ -8,7 +8,6 @@ from sqlalchemy.orm import Session
 
 from app.audit import log_action
 from app.engine.calendar import parse_date
-from app.engine.schema import PercentOfMetricScoring
 from app.models import CustomTask, Department, StrategicComment, StrategicTask, User, WorkItem, new_id, now_iso
 from app.services.actions import ActionError
 from app.services.departments import department_rules
@@ -242,18 +241,14 @@ def set_strategic_status(db: Session, dept: Department, user: User, task_id: str
     db.commit()
 
 
-# ── employee work log (departments without a schedule) ───────────────────────
+# ── employee work log ────────────────────────────────────────────────────────
 def logs_own_work(dept: Department) -> bool:
+    """True when the department has no scheduled tasks (founder tasks become WorkItems)."""
     return not department_rules(dept).tasks
 
 
-def employee_can_log_work(dept: Department) -> bool:
-    """Employees may record their own tasks only when the department has no schedule and no bonus.
-    Accounting is paid from a metric, so only a founder gives that department tasks."""
-    rules = department_rules(dept)
-    if rules.tasks or any(isinstance(b.scoring, PercentOfMetricScoring) for b in rules.blocks):
-        return False
-    return True
+def has_scheduled_tasks(dept: Department) -> bool:
+    return bool(department_rules(dept).tasks)
 
 
 def list_work_items(db: Session, dept: Department) -> list[WorkItem]:
@@ -271,27 +266,18 @@ def work_board(items: list[WorkItem]) -> dict[str, list[WorkItem]]:
 
 
 def _work_item(db: Session, dept: Department, item_id: str) -> WorkItem:
-    _ensure_own_work(dept)
     item = db.get(WorkItem, item_id)
     if item is None or item.department_id != dept.id:
         raise ActionError("Задача не найдена.")
     return item
 
 
-def _ensure_own_work(dept: Department) -> None:
-    if not logs_own_work(dept):
-        raise ActionError("Свои задачи доступны только отделу без расписания.")
-
-
 def create_work_item(db: Session, dept: Department, user: User, form: dict, assign: bool = False, *,
                      attachment_url: str | None = None, attachment_name: str | None = None) -> None:
     """`assign=True` when a founder sets the task for the department's employees.
-    Employees only record their own work in a department with no schedule and no bonus."""
+    Employees may add non-KPI work items for themselves in every department."""
     if form.get("kpi_impact") or (assign and not user.is_founder):
         raise ActionError("Поставить задачу может только фаундер.")
-    _ensure_own_work(dept)
-    if not assign and not employee_can_log_work(dept):
-        raise ActionError("Задачи этому отделу ставит только фаундер.")
     item = WorkItem(
         id=new_id(), department_id=dept.id,
         title=_text(form.get("title"), "Название", 300),
@@ -306,15 +292,19 @@ def create_work_item(db: Session, dept: Department, user: User, form: dict, assi
     db.commit()
 
 
-def _ensure_employee_may_change(item: WorkItem, as_employee: bool) -> None:
-    if as_employee and item.assigned:
+def _ensure_employee_may_change(item: WorkItem, user: User, as_employee: bool) -> None:
+    if not as_employee:
+        return
+    if item.assigned:
         raise ActionError("Задачу поставил фаундер — сотрудник не может её изменить или удалить.")
+    if item.created_by_id != user.id:
+        raise ActionError("Сотрудник может изменить только свою задачу.")
 
 
 def update_work_item(db: Session, dept: Department, user: User, item_id: str, form: dict, *,
                      as_employee: bool = False) -> None:
     item = _work_item(db, dept, item_id)
-    _ensure_employee_may_change(item, as_employee)
+    _ensure_employee_may_change(item, user, as_employee)
     before = {"title": item.title, "detail": item.detail}
     item.title = _text(form.get("title"), "Название", 300)
     item.detail = _text(form.get("detail"), "Описание", 4000)
@@ -325,8 +315,10 @@ def update_work_item(db: Session, dept: Department, user: User, item_id: str, fo
     db.commit()
 
 
-def set_work_status(db: Session, dept: Department, user: User, item_id: str, status: str) -> None:
+def set_work_status(db: Session, dept: Department, user: User, item_id: str, status: str, *,
+                    as_employee: bool = False) -> None:
     item = _work_item(db, dept, item_id)
+    _ensure_employee_may_change(item, user, as_employee)
     if status not in ("todo", "in_progress", "done"):
         raise ActionError("Неизвестный статус.")
     before = item.status
@@ -340,7 +332,7 @@ def set_work_status(db: Session, dept: Department, user: User, item_id: str, sta
 def delete_work_item(db: Session, dept: Department, user: User, item_id: str, *,
                      as_employee: bool = False) -> None:
     item = _work_item(db, dept, item_id)
-    _ensure_employee_may_change(item, as_employee)
+    _ensure_employee_may_change(item, user, as_employee)
     log_action(db, "work_item_delete", user, department_id=dept.id, details={
         "task_id": item.id, "title": item.title})
     db.delete(item)
