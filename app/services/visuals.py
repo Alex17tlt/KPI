@@ -140,7 +140,8 @@ def day_strip(calc: MonthCalculation, month: str, start_date: str, today: date) 
     return out
 
 
-def attention(calc: MonthCalculation | None, rules: Rules | None, unclosed: list[str]) -> list[str]:
+def attention(calc: MonthCalculation | None, rules: Rules | None, unclosed: list[str],
+              include_overdue: bool = True) -> list[str]:
     out = []
     if unclosed:
         out.append("Не закрыты месяцы: " + ", ".join(unclosed))
@@ -148,7 +149,7 @@ def attention(calc: MonthCalculation | None, rules: Rules | None, unclosed: list
         return out
     if rules.draft:
         out.append("Правила месяца — черновик")
-    if calc.overdue_count:
+    if include_overdue and calc.overdue_count:
         out.append(f"Просрочено и не сдано задач: {calc.overdue_count}")
     violations = sum(1 for t in calc.task_results if t.status == "violation")
     if violations:

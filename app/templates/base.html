@@ -74,8 +74,8 @@
       {% endif %}
       {% if user.is_admin and not impersonating %}
         <span class="view-switch">
-          <a href="/dashboard" class="{{ 'on' if not request.url.path.startswith('/w') }}">Фаундер</a>
-          <a href="/w" class="{{ 'on' if request.url.path.startswith('/w') }}">Сотрудник</a>
+          <a href="/dashboard" class="{{ 'on' if not employee_view else '' }}">Фаундер</a>
+          <a href="/w" class="{{ 'on' if employee_view else '' }}">Сотрудник</a>
         </span>
       {% endif %}
     </nav>
@@ -134,8 +134,38 @@
         });
       }
     }
+    // Workspace tiles share ids with their sections, so a plain #tab-tasks click
+    // scrolls the tasks block up under the header. Keep those switches at the top.
+    function workspaceTabLink(hash) {
+      if (!hash) return null;
+      var links = document.querySelectorAll('.vtiles [data-tab]');
+      for (var i = 0; i < links.length; i++) {
+        if (links[i].getAttribute('href') === hash) return links[i];
+      }
+      return null;
+    }
+    function pinWorkspaceTab() {
+      if (!workspaceTabLink(location.hash)) return;
+      window.scrollTo(0, 0);
+    }
+    document.querySelectorAll('.vtiles [data-tab]').forEach(function (tab) {
+      tab.addEventListener('click', function (e) {
+        var href = tab.getAttribute('href') || '';
+        if (href.charAt(0) !== '#') return;
+        e.preventDefault();
+        if (location.hash !== href) history.pushState(null, '', href);
+        openTarget();
+        pinWorkspaceTab();
+      });
+    });
     openTarget();
-    window.addEventListener('hashchange', openTarget);
+    pinWorkspaceTab();
+    requestAnimationFrame(pinWorkspaceTab);
+    window.addEventListener('load', pinWorkspaceTab);
+    window.addEventListener('hashchange', function () {
+      openTarget();
+      pinWorkspaceTab();
+    });
   })();
 </script>
 <script src="/static/vx.js?v=20261216-1" defer></script>

@@ -198,6 +198,12 @@ def test_founder_sees_overdue_under_today(client, db, monkeypatch):
     dash_html = client.get("/dashboard").text
     assert 'id="today"' not in dash_html
     assert 'href="/d/finance#overdue"' in dash_html
+    assert "Просрочено:" in dash_html
+    assert "Динамика KPI" not in dash_html
+    assert "потеряно на блоках" not in dash_html
+    assert "Просрочено и не сдано задач" not in dash_html
+    assert "блоков" not in dash_html
+    assert "1 блок" not in dash_html
 
 
 def test_calendar_shows_only_selected_day(client, db, monkeypatch):
@@ -748,6 +754,146 @@ def test_admin_clears_submitted_and_assigned_tasks(client, db):
         assert not saved.exists()
     finally:
         saved.unlink(missing_ok=True)
+
+
+def test_admin_deletes_custom_tasks_of_any_status(client, db):
+    s, dept, rec, maker = db
+    other = Department(slug="sales", name="Продажи", rules_json=load_template("finance_notion5").model_dump(mode="json"))
+    s.add(other)
+    s.flush()
+    s.add(User(email="a@x.io", password_hash=hash_password("pass-word-1"), role="admin", status="active"))
+    fresh = CustomTask(department_id=other.id, title="Новая тест", due_date=f"{rec.month}-02", status="todo")
+    active = CustomTask(department_id=dept.id, title="В работе тест", due_date=f"{rec.month}-03", status="in_progress")
+    done = CustomTask(department_id=dept.id, title="Сделанная тест", due_date=f"{rec.month}-04", status="accepted")
+    s.add_all([fresh, active, done])
+    s.commit()
+    fresh_id, active_id, done_id = fresh.id, active.id, done.id
+
+    _login(client, "f@x.io")
+    assert client.post(f"/admin/custom-tasks/{done_id}/delete", follow_redirects=False).status_code == 403
+
+    _login(client, "a@x.io")
+    page = client.get("/admin/users").text
+    assert "Новая тест" in page and "В работе тест" in page and "Сделанная тест" in page
+    assert "Финансы" in page and "Продажи" in page
+    assert f'action="/admin/custom-tasks/{done_id}/delete"' in page
+    assert f"/d/finance/custom-tasks/{done_id}/delete" in client.get("/d/finance").text
+
+    deleted = client.post(f"/admin/custom-tasks/{done_id}/delete", follow_redirects=True)
+    assert deleted.status_code == 200 and "Задача удалена" in deleted.text and "Сделанная тест" not in deleted.text
+    s.expire_all()
+    assert s.get(CustomTask, done_id) is None
+    client.post(f"/admin/custom-tasks/{fresh_id}/delete", follow_redirects=True)
+    client.post(f"/admin/custom-tasks/{active_id}/delete", follow_redirects=True)
+    s.expire_all()
+    assert s.scalar(select(CustomTask)) is None
+
+
+def test_admin_employee_view_keeps_assistant(client, db):
+    s = db[0]
+    s.add(User(email="a@x.io", password_hash=hash_password("pass-word-1"), role="admin", status="active"))
+    s.commit()
+    _login(client, "a@x.io")
+
+    assert client.get("/w/finance").status_code == 200
+    chat = client.get("/chat?dept=finance")
+    assert chat.status_code == 200
+    assert "Что мне нужно сдать на этой неделе?" in chat.text
+    assert "Все отделы компании" not in chat.text
+    assert "Лимит: 20 в час" in chat.text
+    assert 'href="/w" class="on"' in chat.text
+    assert 'href="/dashboard" class="on"' not in chat.text
+
+    assert client.get("/dashboard").status_code == 200
+    founder = client.get("/chat?dept=finance")
+    assert "Все отделы компании" in founder.text
+    assert "Кто отстаёт и почему?" in founder.text
+    assert "Лимит: 20 в час" in founder.text
+
+    client.cookies.clear()
+    _login(client, "e@x.io")
+    employee = client.get("/chat")
+    assert employee.status_code == 200
+    assert "Лимит: 10 в час" in employee.text
+    assert "Лимит: 20 в час" not in employee.text
+    assert 'href="/dashboard" class="on"' in founder.text
+    assert 'href="/w" class="on"' not in founder.text
+
+
+def test_chat_ajax_json_response(client, db, monkeypatch):
+    from app.llm import chat as chat_module
+    _login(client, "f@x.io")
+    monkeypatch.setattr(chat_module, "call", lambda msgs, **kw: "Ответ ассистента: **всё в порядке**")
+
+    # JSON POST
+    res = client.post(
+        "/chat",
+        data={"question": "Как дела?", "dept": "finance"},
+        headers={"Accept": "application/json"},
+    )
+    assert res.status_code == 200
+    data = res.json()
+    assert data["ok"] is True
+    assert data["content"] == "Ответ ассистента: **всё в порядке**"
+    assert data["html"] == "Ответ ассистента: <b>всё в порядке</b>"
+    assert data["error"] is False
+
+    # Empty question rejected
+    bad = client.post(
+        "/chat",
+        data={"question": "   ", "dept": "finance"},
+        headers={"Accept": "application/json"},
+    )
+    assert bad.status_code == 400
+    assert bad.json()["ok"] is False
+
+
+def test_chat_context_includes_custom_tasks(db):
+    from app.llm.context import build_context
+    s, dept, rec, maker = db
+    ct = CustomTask(department_id=dept.id, title="Срочная сверка от фаундера", due_date=f"{rec.month}-15", status="todo")
+    s.add(ct)
+    s.commit()
+
+    ctx_str = build_context(s, [dept])
+    assert "Срочная сверка от фаундера" in ctx_str
+    assert "custom_tasks" in ctx_str
+
+
+def test_chat_conversation_history_new_and_delete(client, db, monkeypatch):
+    from app.llm import chat as chat_module
+    s, dept, rec, maker = db
+    _login(client, "f@x.io")
+    monkeypatch.setattr(chat_module, "call", lambda msgs, **kw: "Тестовый ответ")
+
+    # Ask in first thread
+    r1 = client.post("/chat", data={"question": "Первый вопрос фаундера", "dept": "finance"}, headers={"Accept": "application/json"})
+    assert r1.status_code == 200
+    t1 = r1.json()["thread"]
+
+    # Start new thread
+    r_new = client.post("/chat/new", data={"dept": "finance"}, follow_redirects=False)
+    assert r_new.status_code == 303
+    t2 = r_new.headers["location"].split("thread=")[1]
+    assert t2 != t1
+
+    # Ask in second thread
+    r2 = client.post("/chat", data={"question": "Второй вопрос фаундера", "dept": "finance", "thread": t2}, headers={"Accept": "application/json"})
+    assert r2.status_code == 200
+
+    # Page should show both in sidebar
+    page = client.get("/chat").text
+    assert "Первый вопрос фаундера" in page
+    assert "Второй вопрос фаундера" in page
+
+    # Delete first thread
+    del_res = client.post("/chat/delete", data={"thread": t1, "dept": "finance"}, follow_redirects=False)
+    assert del_res.status_code == 303
+
+    # First thread should be gone
+    page2 = client.get("/chat").text
+    assert "Первый вопрос фаундера" not in page2
+    assert "Второй вопрос фаундера" in page2
 
 
 def test_admin_users_page_renders_cards(client, db):

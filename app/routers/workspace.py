@@ -21,7 +21,8 @@ from app.services.daily import open_custom_tasks, overdue_custom_tasks
 from app.services.departments import department_rules, list_departments
 from app.services.months import current_month, find_month, month_list, review_state, rules_of, safe_calc
 from app.services.visuals import metric_cards
-from app.web import flash, form_dict, form_int, read_task_form, render, run_action, run_with_attachment
+from app.web import (flash, form_dict, form_int, read_task_form, remember_admin_view, render,
+                     run_action, run_with_attachment)
 
 router = APIRouter()
 
@@ -45,6 +46,7 @@ def workspace_index(request: Request, user: User = Depends(current_user), db: Se
             )
         return RedirectResponse(f"/w/{user.department.slug}", status_code=303)
     ensure(user.is_admin)
+    remember_admin_view(request, user, "employee")
     depts = list_departments(db)
     if len(depts) == 1:
         return RedirectResponse(f"/w/{depts[0].slug}", status_code=303)
@@ -61,6 +63,7 @@ def workspace(
 ):
     dept = get_department(db, slug)
     ensure(can_view_workspace(user, dept))
+    remember_admin_view(request, user, "employee", slug)
     month = month_param(month, current_month())
     rec = ensure_current_month(db, dept, month)
     can_submit = can_submit_work(user, dept)

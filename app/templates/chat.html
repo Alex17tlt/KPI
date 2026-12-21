@@ -4,7 +4,7 @@
 <div class="page-head">
   <div>
     <h1>AI Ассистент по KPI</h1>
-    <p class="muted subtitle">Отвечает по актуальным данным системы.</p>
+    <p class="muted subtitle">Отвечает по актуальным показателям, дедлайнам и задачам компании.</p>
   </div>
 </div>
 
@@ -12,89 +12,434 @@
 <div class="flash error">OPENROUTER_API_KEY не задан — ассистент временно недоступен.</div>
 {% endif %}
 
-{% if msgs %}
-<form method="post" action="/chat/new" class="chat-reset">
-  <input type="hidden" name="dept" value="{{ dept }}">
-  <button type="submit" class="btn small-btn" aria-describedby="chat-reset-note">Очистить диалог</button>
-  <small id="chat-reset-note" class="muted">Предыдущие вопросы удалятся из памяти ассистента.</small>
-</form>
-
-<section class="card chat-transcript" aria-label="История диалога">
-  {% for msg in msgs %}
-    {% if msg.role == "user" %}
-      <div class="chat-bubble chat-bubble-user">
-        <div class="chat-bubble-author">Вы</div>
-        <div class="chat-bubble-content">{{ msg.content }}</div>
-      </div>
-    {% else %}
-      <div class="chat-bubble chat-bubble-assistant {% if (msg.meta or {}).get('error') %}chat-bubble-error{% endif %}">
-        <div class="chat-bubble-author">Ассистент Seven Group</div>
-        <div class="chat-bubble-content">{{ msg.content | md }}</div>
-      </div>
-    {% endif %}
-  {% endfor %}
-  <span id="end"></span>
-</section>
-{% else %}
-<p class="chat-empty-state"><span class="chat-empty-icon" aria-hidden="true">?</span> Задайте вопрос по показателям или воспользуйтесь подсказками ниже.</p>
-{% endif %}
-
-<form method="post" action="/chat" class="card chat-input-card stack" onsubmit="busy(this)">
-  {% if is_employee %}
-    <input type="hidden" name="dept" value="{{ dept }}">
-    <div class="chat-scope-label">
-      <span class="muted small">Отдел:</span> <b>{{ depts[0].name if depts else dept }}</b>
+<div class="chat-layout">
+  <!-- Conversation History Sidebar -->
+  <aside class="card chat-sidebar" aria-label="История диалогов">
+    <div class="chat-sidebar-head">
+      <form method="post" action="/chat/new">
+        <input type="hidden" name="dept" value="{{ dept }}">
+        <button type="submit" class="btn primary full-btn">+ Новый диалог</button>
+      </form>
     </div>
-  {% else %}
-    <label>Область данных:
-      <select name="dept">
-        <option value="">Все отделы компании</option>
-        {% for d in depts %}
-          <option value="{{ d.slug }}" {{ 'selected' if d.slug == dept }}>{{ d.name }}</option>
+
+    <div class="chat-sidebar-title muted small">
+      <span>История диалогов</span>
+      <span class="chat-thread-badge" id="threadCountBadge">{{ threads|length }}</span>
+    </div>
+
+    {% if not threads %}
+      <p class="muted small chat-no-threads" id="noThreadsNotice">Нет сохранённых диалогов</p>
+      <ul class="chat-thread-list" id="threadList"></ul>
+    {% else %}
+      <ul class="chat-thread-list" id="threadList">
+        {% for t in threads %}
+          <li class="chat-thread-item {% if t.thread == active_thread %}is-active{% endif %}" id="thread-item-{{ t.thread }}">
+            <a href="/chat?dept={{ dept }}&thread={{ t.thread }}" class="chat-thread-link" title="{{ t.title }}">
+              <span class="chat-thread-title">{{ t.title }}</span>
+              <span class="chat-thread-date muted small">{{ t.updated_at|msk if t.updated_at else '' }}</span>
+            </a>
+            <form method="post" action="/chat/delete" class="chat-thread-del-form" onsubmit="return confirm('Удалить этот диалог?')">
+              <input type="hidden" name="thread" value="{{ t.thread }}">
+              <input type="hidden" name="dept" value="{{ dept }}">
+              <button type="submit" class="chat-thread-del-btn" title="Удалить диалог" aria-label="Удалить диалог">✕</button>
+            </form>
+          </li>
         {% endfor %}
-      </select>
-    </label>
-  {% endif %}
+      </ul>
+    {% endif %}
+  </aside>
 
-  <div class="textarea-wrapper">
-    <textarea id="questionInput" name="question" rows="3" maxlength="{{ max_chars }}" required placeholder="Например: какой прогноз KPI на этот месяц и какие задачи нужно сдать в первую очередь?" oninput="updateCounter(this)"></textarea>
-    <div class="char-counter"><span id="charCount">0</span> / {{ max_chars }} символов</div>
-  </div>
+  <!-- United Chat Window: Dialogue + Fixed Query Window -->
+  <section class="card chat-window" aria-label="Чат с ассистентом">
+    <!-- Dialogue Top Header -->
+    <header class="chat-window-head">
+      <div class="chat-head-title">
+        <span>Диалог с ассистентом</span>
+        {% if is_employee and depts %}
+          <span class="muted">· {{ depts[0].name }}</span>
+        {% endif %}
+      </div>
+<!--      <form method="post" action="/chat/new">-->
+<!--        <input type="hidden" name="dept" value="{{ dept }}">-->
+<!--        <button type="submit" class="btn small-btn btn-quiet">+ Очистить / Новый</button>-->
+<!--      </form>-->
+    </header>
 
-  <div class="chat-form-bottom">
-    <button class="primary" type="submit">Спросить ассистента</button>
-    <span class="muted small rate-limit-hint">Лимит: {{ rate_limit_per_hour }} запросов в час</span>
-  </div>
-</form>
+    <!-- Scrollable Dialogue Transcript Area -->
+    <div class="chat-transcript" id="chatTranscript" aria-live="polite">
+      {% if msgs %}
+        {% for msg in msgs %}
+          {% if msg.role == "user" %}
+            <div class="chat-bubble chat-bubble-user">
+              <div class="chat-bubble-author">Вы</div>
+              <div class="chat-bubble-content">{{ msg.content }}</div>
+            </div>
+          {% else %}
+            <div class="chat-bubble chat-bubble-assistant {% if (msg.meta or {}).get('error') %}chat-bubble-error{% endif %}">
+              <div class="chat-bubble-author">Ассистент Seven Group</div>
+              <div class="chat-bubble-content">{{ msg.content | md }}</div>
+            </div>
+          {% endif %}
+        {% endfor %}
+      {% else %}
+        <div class="chat-empty-center" id="emptyNotice">
+          <span class="chat-empty-icon" aria-hidden="true">💡</span>
+          <p class="muted">Задайте вопрос о KPI, дедлайнах или текущих задачах, либо выберите быструю подсказку ниже.</p>
+        </div>
+      {% endif %}
+      <span id="end"></span>
+    </div>
 
-<div class="suggest-section">
-  <span class="suggest-title muted small">Быстрые вопросы:</span>
-  <div class="suggest">
-    {% for s in suggestions %}
-    <form method="post" action="/chat" onsubmit="busy(this)">
-      <input type="hidden" name="dept" value="{{ dept }}">
-      <input type="hidden" name="question" value="{{ s }}">
-      <button type="submit" class="suggest-btn">{{ s }}</button>
-    </form>
-    {% endfor %}
-  </div>
+    <!-- Fixed Query Window Pinned at the Bottom -->
+    <footer class="chat-window-foot">
+      <!-- Quick Suggestion Pills -->
+      <div class="chat-suggest-bar" aria-label="Быстрые вопросы">
+        {% for s in suggestions %}
+        <form method="post" action="/chat" class="suggest-form">
+          <input type="hidden" name="thread" value="{{ active_thread }}">
+          <input type="hidden" name="dept" value="{{ dept }}">
+          <input type="hidden" name="question" value="{{ s }}">
+          <button type="submit" class="suggest-btn">{{ s }}</button>
+        </form>
+        {% endfor %}
+      </div>
+
+      <!-- Main Input Query Form -->
+      <form id="chatForm" method="post" action="/chat" class="chat-input-form">
+        <input type="hidden" name="thread" id="threadInput" value="{{ active_thread }}">
+
+        <div class="chat-scope-bar">
+          {% if is_employee %}
+            <input type="hidden" name="dept" id="deptInput" value="{{ dept }}">
+            <span class="chat-scope-badge">
+              <svg class="chat-dept-trigger-icon" viewBox="0 0 16 16" fill="currentColor" aria-hidden="true"><path d="M1 2.5A1.5 1.5 0 0 1 2.5 1h11A1.5 1.5 0 0 1 15 2.5v11a1.5 1.5 0 0 1-1.5 1.5h-11A1.5 1.5 0 0 1 1 13.5v-11zm2 .5v10h10V3H3zm2 2h2v2H5V5zm4 0h2v2H9V5zm-4 4h2v2H5V9zm4 0h2v2H9V9z"/></svg>
+              <span>Отдел: <b>{{ depts[0].name if depts else dept }}</b></span>
+            </span>
+          {% else %}
+            {% set active_dept_name = 'Все отделы компании' %}
+            {% for d in depts if d.slug == dept %}
+              {% set active_dept_name = d.name %}
+            {% endfor %}
+            <input type="hidden" name="dept" id="deptInput" value="{{ dept }}">
+
+            <details class="chat-dept-dropdown" id="deptDropdown">
+              <summary class="chat-dept-trigger" aria-label="Выбрать отдел">
+                <svg class="chat-dept-trigger-icon" viewBox="0 0 16 16" fill="currentColor" aria-hidden="true"><path d="M1 2.5A1.5 1.5 0 0 1 2.5 1h11A1.5 1.5 0 0 1 15 2.5v11a1.5 1.5 0 0 1-1.5 1.5h-11A1.5 1.5 0 0 1 1 13.5v-11zm2 .5v10h10V3H3zm2 2h2v2H5V5zm4 0h2v2H9V5zm-4 4h2v2H5V9zm4 0h2v2H9V9z"/></svg>
+                <span class="chat-dept-trigger-label">Область:</span>
+                <span class="chat-dept-trigger-text" id="deptTriggerText">{{ active_dept_name }}</span>
+                <svg class="chat-dept-trigger-chevron" viewBox="0 0 12 12" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m2 4 4 4 4-4"/></svg>
+              </summary>
+
+              <div class="chat-dept-menu">
+                <div class="chat-dept-menu-header">Область аналитики</div>
+                <button type="button" class="chat-dept-option {% if not dept %}is-selected{% endif %}" data-slug="" data-name="Все отделы компании">
+                  <span class="chat-dept-opt-icon">🏢</span>
+                  <span class="chat-dept-opt-name">Все отделы компании</span>
+                  <span class="chat-dept-opt-check">✓</span>
+                </button>
+                {% for d in depts %}
+                  <button type="button" class="chat-dept-option {% if d.slug == dept %}is-selected{% endif %}" data-slug="{{ d.slug }}" data-name="{{ d.name }}">
+                    <span class="chat-dept-opt-icon">📁</span>
+                    <span class="chat-dept-opt-name">{{ d.name }}</span>
+                    <span class="chat-dept-opt-check">✓</span>
+                  </button>
+                {% endfor %}
+              </div>
+            </details>
+          {% endif %}
+          <span class="muted small rate-limit-hint">Лимит: {{ rate_limit_per_hour }} в час</span>
+        </div>
+
+        <div class="chat-query-box">
+          <textarea id="questionInput" name="question" rows="2" maxlength="{{ max_chars }}" required
+                    placeholder="Спросите ассистента о KPI, дедлайнах или задачах... (Enter — перенос, Ctrl+Enter — отправить)"
+                    oninput="handleInput(this)"></textarea>
+
+          <div class="chat-query-foot">
+            <div class="chat-query-meta">
+              <span id="charCount">0</span> / {{ max_chars }}
+            </div>
+            <button id="chatSubmitBtn" class="primary chat-submit-btn" type="submit">Спросить ассистента</button>
+          </div>
+        </div>
+      </form>
+    </footer>
+  </section>
 </div>
 
 <script>
-function busy(f) {
-  const b = f.querySelector('button[type="submit"]');
-  if (b) {
-    setTimeout(() => {
-      b.disabled = true;
-      b.textContent = 'Думаю… (до минуты)';
-    }, 0);
+function handleInput(ta) {
+  const cnt = document.getElementById('charCount');
+  if (cnt && ta) cnt.textContent = ta.value.length;
+  if (ta) {
+    ta.style.height = 'auto';
+    ta.style.height = Math.min(Math.max(ta.scrollHeight, 48), 140) + 'px';
   }
 }
 
-function updateCounter(ta) {
-  const cnt = document.getElementById('charCount');
-  if (cnt) cnt.textContent = ta.value.length;
+function escapeHtml(str) {
+  const div = document.createElement('div');
+  div.textContent = str || '';
+  return div.innerHTML;
 }
-updateCounter(document.getElementById('questionInput'));
+
+function getCurrentDept() {
+  const input = document.getElementById('deptInput');
+  return input ? input.value : '';
+}
+
+function getCurrentThread() {
+  const input = document.getElementById('threadInput');
+  return input ? input.value : '';
+}
+
+let isBusy = false;
+
+function setBusy(busy) {
+  isBusy = busy;
+  const submitBtn = document.getElementById('chatSubmitBtn');
+  const ta = document.getElementById('questionInput');
+  const suggestBtns = document.querySelectorAll('.suggest-btn');
+
+  if (submitBtn) {
+    submitBtn.disabled = busy;
+    submitBtn.textContent = busy ? 'Думаю…' : 'Спросить ассистента';
+  }
+  if (ta) {
+    ta.disabled = busy;
+    if (!busy) ta.focus();
+  }
+  suggestBtns.forEach(b => { b.disabled = busy; });
+}
+
+function ensureTranscript() {
+  const emptyNotice = document.getElementById('emptyNotice');
+  if (emptyNotice) {
+    emptyNotice.remove();
+  }
+  return document.getElementById('chatTranscript');
+}
+
+function scrollToBottom() {
+  const transcript = document.getElementById('chatTranscript');
+  if (transcript) {
+    transcript.scrollTop = transcript.scrollHeight;
+  }
+  const endSpan = document.getElementById('end');
+  if (endSpan) {
+    endSpan.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+  }
+}
+
+function addUserBubble(text) {
+  const transcript = ensureTranscript();
+  const endSpan = document.getElementById('end');
+  const bubble = document.createElement('div');
+  bubble.className = 'chat-bubble chat-bubble-user';
+  bubble.innerHTML = `
+    <div class="chat-bubble-author">Вы</div>
+    <div class="chat-bubble-content">${escapeHtml(text)}</div>
+  `;
+  transcript.insertBefore(bubble, endSpan);
+  scrollToBottom();
+}
+
+function addThinkingBubble() {
+  const transcript = ensureTranscript();
+  const endSpan = document.getElementById('end');
+  const bubble = document.createElement('div');
+  bubble.id = 'thinkingBubble';
+  bubble.className = 'chat-bubble chat-bubble-assistant chat-bubble-thinking';
+  bubble.innerHTML = `
+    <div class="chat-bubble-author">Ассистент Seven Group</div>
+    <div class="chat-bubble-content">
+      <span class="thinking-dots" aria-hidden="true"><span></span><span></span><span></span></span>
+      <span>Думаю…</span>
+    </div>
+  `;
+  transcript.insertBefore(bubble, endSpan);
+  scrollToBottom();
+}
+
+function removeThinkingBubble() {
+  const bubble = document.getElementById('thinkingBubble');
+  if (bubble) bubble.remove();
+}
+
+function addAssistantBubble(htmlContent, isError) {
+  const transcript = ensureTranscript();
+  const endSpan = document.getElementById('end');
+  const bubble = document.createElement('div');
+  bubble.className = 'chat-bubble chat-bubble-assistant' + (isError ? ' chat-bubble-error' : '');
+  bubble.innerHTML = `
+    <div class="chat-bubble-author">Ассистент Seven Group</div>
+    <div class="chat-bubble-content">${htmlContent}</div>
+  `;
+  transcript.insertBefore(bubble, endSpan);
+  scrollToBottom();
+}
+
+function updateSidebarThread(threadId, question) {
+  const threadList = document.getElementById('threadList');
+  if (!threadList) return;
+
+  const noThreads = document.getElementById('noThreadsNotice');
+  if (noThreads) noThreads.remove();
+
+  let item = document.getElementById('thread-item-' + threadId);
+  const titleText = question.length > 42 ? question.substring(0, 40) + '…' : question;
+  const dept = getCurrentDept();
+
+  if (!item) {
+    item = document.createElement('li');
+    item.className = 'chat-thread-item is-active';
+    item.id = 'thread-item-' + threadId;
+    item.innerHTML = `
+      <a href="/chat?dept=${encodeURIComponent(dept)}&thread=${encodeURIComponent(threadId)}" class="chat-thread-link" title="${escapeHtml(question)}">
+        <span class="chat-thread-title">${escapeHtml(titleText)}</span>
+        <span class="chat-thread-date muted small">только что</span>
+      </a>
+      <form method="post" action="/chat/delete" class="chat-thread-del-form" onsubmit="return confirm('Удалить этот диалог?')">
+        <input type="hidden" name="thread" value="${escapeHtml(threadId)}">
+        <input type="hidden" name="dept" value="${escapeHtml(dept)}">
+        <button type="submit" class="chat-thread-del-btn" title="Удалить диалог" aria-label="Удалить диалог">✕</button>
+      </form>
+    `;
+    threadList.insertBefore(item, threadList.firstChild);
+
+    const badge = document.getElementById('threadCountBadge');
+    if (badge) {
+      const cur = parseInt(badge.textContent, 10) || 0;
+      badge.textContent = cur + 1;
+    }
+  } else {
+    item.classList.add('is-active');
+  }
+
+  // Deselect other items
+  document.querySelectorAll('.chat-thread-item').forEach(el => {
+    if (el !== item) el.classList.remove('is-active');
+  });
+
+  // Update browser URL silently without reloading
+  try {
+    const url = new URL(window.location.href);
+    url.searchParams.set('thread', threadId);
+    if (dept) url.searchParams.set('dept', dept);
+    window.history.replaceState(null, '', url.toString());
+  } catch (_) {}
+}
+
+async function sendQuestion(question, dept) {
+  if (!question || isBusy) return;
+  setBusy(true);
+
+  addUserBubble(question);
+  addThinkingBubble();
+
+  const activeThread = getCurrentThread();
+  const fd = new FormData();
+  fd.append('question', question);
+  fd.append('dept', dept !== undefined ? dept : getCurrentDept());
+  fd.append('thread', activeThread);
+
+  try {
+    const res = await fetch('/chat', {
+      method: 'POST',
+      body: fd,
+      headers: { 'Accept': 'application/json' }
+    });
+
+    const data = await res.json().catch(() => null);
+    removeThinkingBubble();
+
+    if (!res.ok) {
+      const errMsg = (data && data.error) ? data.error : ('Ошибка сервера (' + res.status + ')');
+      addAssistantBubble(escapeHtml(errMsg), true);
+    } else if (data && data.ok) {
+      addAssistantBubble(data.html || escapeHtml(data.content || ''), false);
+      const ta = document.getElementById('questionInput');
+      if (ta) {
+        ta.value = '';
+        handleInput(ta);
+      }
+      if (data.thread) {
+        updateSidebarThread(data.thread, question);
+      }
+    } else {
+      const errMsg = (data && (data.error || data.content)) ? (data.error || data.content) : 'Не удалось получить ответ.';
+      addAssistantBubble(escapeHtml(errMsg), true);
+    }
+  } catch (err) {
+    removeThinkingBubble();
+    addAssistantBubble(escapeHtml('Ошибка соединения: ' + (err.message || 'не удалось связаться с сервером.')), true);
+  } finally {
+    setBusy(false);
+  }
+}
+
+document.addEventListener('DOMContentLoaded', () => {
+  const chatForm = document.getElementById('chatForm');
+  if (chatForm) {
+    chatForm.addEventListener('submit', (e) => {
+      e.preventDefault();
+      const ta = document.getElementById('questionInput');
+      const question = ta ? ta.value.trim() : '';
+      if (!question) return;
+      sendQuestion(question, getCurrentDept());
+    });
+  }
+
+  document.querySelectorAll('.suggest-form').forEach(f => {
+    f.addEventListener('submit', (e) => {
+      e.preventDefault();
+      const qInput = f.querySelector('input[name="question"]');
+      const question = qInput ? qInput.value.trim() : '';
+      if (!question) return;
+      sendQuestion(question, getCurrentDept());
+    });
+  });
+
+  const ta = document.getElementById('questionInput');
+  if (ta) {
+    handleInput(ta);
+    ta.addEventListener('keydown', (e) => {
+      if ((e.ctrlKey || e.metaKey) && e.key === 'Enter') {
+        e.preventDefault();
+        chatForm?.requestSubmit();
+      }
+    });
+  }
+
+  // Handle modern department custom dropdown
+  const deptDropdown = document.getElementById('deptDropdown');
+  if (deptDropdown) {
+    deptDropdown.querySelectorAll('.chat-dept-option').forEach(btn => {
+      btn.addEventListener('click', () => {
+        const slug = btn.getAttribute('data-slug') || '';
+        const name = btn.getAttribute('data-name') || '';
+
+        const deptInput = document.getElementById('deptInput');
+        if (deptInput) deptInput.value = slug;
+
+        const triggerText = document.getElementById('deptTriggerText');
+        if (triggerText) triggerText.textContent = name;
+
+        deptDropdown.querySelectorAll('.chat-dept-option').forEach(b => b.classList.remove('is-selected'));
+        btn.classList.add('is-selected');
+
+        deptDropdown.open = false;
+      });
+    });
+
+    document.addEventListener('click', (e) => {
+      if (deptDropdown.open && !deptDropdown.contains(e.target)) {
+        deptDropdown.open = false;
+      }
+    });
+  }
+
+  scrollToBottom();
+});
 </script>
 {% endblock %}

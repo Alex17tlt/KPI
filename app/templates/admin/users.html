@@ -55,7 +55,7 @@
   {{ list_end() }}
 </div>
 
-<section class="card" style="margin-top: var(--sp-6)">
+<section class="card" style="margin-top: var(--sp-8)">
   <h2>Создать пользователя</h2>
   <form method="post" action="/admin/users" class="grid-form">
     <label>Почта<input type="email" name="email" placeholder="name@company.com" required></label>
@@ -66,7 +66,32 @@
   </form>
 </section>
 
-<section class="card" style="margin-top: var(--sp-6)">
+<section class="card" style="margin-top: var(--sp-8)">
+  <h2>Назначенные задачи</h2>
+  <p class="muted">Задачи, поставленные отделам. Можно удалить новую, задачу в работе и уже сделанную — в любом отделе.</p>
+  {% set cust_labels = {'todo': 'Новая', 'in_progress': 'В работе', 'submitted': 'На проверке', 'accepted': 'Сделано', 'declined': 'Возвращена'} %}
+  {% if not custom_groups %}
+  <p class="muted">Назначенных задач нет.</p>
+  {% endif %}
+  {% for group in custom_groups %}
+  <h3 class="admin-task-dept"><a href="/d/{{ group.dept.slug }}#custom">{{ group.dept.name }}</a></h3>
+  <ul class="admin-task-list">
+    {% for t in group.tasks %}
+    <li class="admin-task">
+      <span class="admin-task-main">
+        <b>{{ t.title }}</b>
+        <span class="muted small">{{ cust_labels.get(t.status, t.status) }} · до {{ t.due_date }}</span>
+      </span>
+      <form method="post" action="/admin/custom-tasks/{{ t.id }}/delete" onsubmit="return confirm({{ ('Удалить задачу «' ~ t.title ~ '»? Это нельзя отменить.')|tojson }})">
+        <button class="danger small-btn">Удалить</button>
+      </form>
+    </li>
+    {% endfor %}
+  </ul>
+  {% endfor %}
+</section>
+
+<section class="card" style="margin-top: var(--sp-8)">
   <h2>Очистить задачи</h2>
   <p class="muted">Удаляются сданные и назначенные задачи. Пользователи, отделы и правила остаются.</p>
   <form method="post" action="/admin/tasks/clear" onsubmit="return confirm('Удалить все сданные и назначенные задачи? Пользователи, отделы и правила останутся. Это нельзя отменить.')">

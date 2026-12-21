@@ -1,4 +1,8 @@
+<<<<<<< HEAD
 <details class="card assign-top task-create work-task-create" open>
+=======
+<details class="{% if assign_on_top %}card assign-top{% else %}sub-fold{% endif %} task-create work-task-create">
+>>>>>>> c065c61dfd2318c5ca4ad143c633c388d578aea6
   <summary><span class="task-create-plus" aria-hidden="true">+</span> Поставить задачу</summary>
   <form method="post" action="/d/{{ dept.slug }}/work" class="grid-form" enctype="multipart/form-data">
     <label>Название<input name="title" maxlength="300" required></label>

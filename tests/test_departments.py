@@ -675,8 +675,8 @@ def test_founder_assigns_work_with_deadline_and_dashboard_shows_in_progress(clie
                department_id=dept_id, full_name="Разработчик"))
     s.commit()
 
-    client.post("/d/razrabotka/work", data={"title": "Новая А", "detail": "d", "deadline": "2030-01-05"})
-    client.post("/d/razrabotka/work", data={"title": "Идёт Б", "detail": "d"})
+    client.post("/d/razrabotka/work", data={"title": "Новая А", "detail": "ещё не начата", "deadline": "2030-01-05"})
+    client.post("/d/razrabotka/work", data={"title": "Идёт Б", "detail": "Описание задачи Б"})
     client.post("/d/razrabotka/work", data={"title": "Готово В", "detail": "d"})
     s.expire_all()
     items = {i.title: i for i in s.scalars(select(WorkItem))}
@@ -684,8 +684,25 @@ def test_founder_assigns_work_with_deadline_and_dashboard_shows_in_progress(clie
     client.post(f"/d/razrabotka/work/{items['Идёт Б'].id}/status", data={"status": "in_progress"})
     client.post(f"/d/razrabotka/work/{items['Готово В'].id}/status", data={"status": "done"})
 
-    dash = client.get("/dashboard").text
-    assert "Новые" in dash and "Новая А" in dash and "Идёт Б" in dash and "Готово В" not in dash
+    def card():
+        text = client.get("/dashboard").text
+        return text.split(">Разработка<", 1)[1].split("Открыть отдел", 1)[0]
+
+    open_card = card()
+    assert "Новые" not in open_card and "Новая А" not in open_card and "Просрочено" not in open_card
+    assert "В работе" in open_card and "Идёт Б" in open_card and "Готово В" not in open_card
+    assert 'class="info-mark"' in open_card and "Описание задачи Б" in open_card
+
+    s.expire_all()
+    late = s.scalar(select(WorkItem).where(WorkItem.title == "Новая А"))
+    late.deadline = "2000-01-01"
+    s.commit()
+    late_card = card()
+    assert "Просрочено" in late_card and "Новая А" in late_card and "Новые" not in late_card
+    assert late_card.index("Просрочено") < late_card.index("В работе")
+    assert late_card.index("Новая А") < late_card.index("Идёт Б")
+    late.deadline = "2030-01-05"
+    s.commit()
 
     client.cookies.clear()
     _login(client, "d@x.io")
@@ -693,6 +710,25 @@ def test_founder_assigns_work_with_deadline_and_dashboard_shows_in_progress(clie
     assert "Новая А" in page and "Дедлайн: 2030-01-05" in page and 'data-col="todo"' in page
     assert client.post("/d/razrabotka/work", data={"title": "Z", "detail": "z"},
                        follow_redirects=False).status_code == 403
+
+
+def test_scheduled_dept_dashboard_lists_in_progress_founder_tasks(client, db):
+    s = db[0]
+    month = current_month()
+    _login(client, "f@x.io")
+    for title, detail in (("Ждёт старта", "ещё не в работе"), ("Идёт сверка", "Описание сверки")):
+        assert client.post("/d/finance/custom-tasks", data={
+            "title": title, "detail": detail, "due_date": f"{month}-28", "due_time": "18:00",
+        }, follow_redirects=False).status_code == 303
+    s.expire_all()
+    task = s.scalar(select(CustomTask).where(CustomTask.title == "Идёт сверка"))
+    task.status = "in_progress"
+    s.commit()
+
+    card = client.get("/dashboard").text.split(">Финансы<", 1)[1].split("Открыть отдел", 1)[0]
+    assert "В работе" in card and "Идёт сверка" in card and "Описание сверки" in card
+    assert 'class="info-mark"' in card and 'href="/d/finance#custom"' in card
+    assert "Ждёт старта" not in card and "Нет задач в работе" not in card
 
 
 def test_founder_can_correct_month_start_date(client, db, admin):
@@ -712,9 +748,71 @@ def test_founder_can_correct_month_start_date(client, db, admin):
     r = client.post(f"/d/razrabotka/{cur}/start-date",
                     data={"start_date": f"{cur}-15", "revision": str(rec().revision)}, follow_redirects=False)
     assert r.status_code == 303 and rec().start_date == f"{cur}-15"
+    audit = client.get("/d/razrabotka").text.split('id="audit"', 1)[1].split("</details>", 1)[0]
+    assert "Начало учёта изменено" in audit and f"{cur}-01 → {cur}-15" in audit and "start_date" not in audit
     bad = client.post(f"/d/razrabotka/{cur}/start-date",
                       data={"start_date": "2000-01-01", "revision": str(rec().revision)}, follow_redirects=True)
     assert "внутри месяца" in bad.text and rec().start_date == f"{cur}-15"
+
+
+def test_later_start_drops_submitted_tasks_out_of_kpi(client, db, admin, monkeypatch):
+    from app.engine import generate_tasks
+    from app.models import IssueRecord, MonthRecord, TaskSubmission
+    from app.services.months import calculate_record, rules_of
+    s = db[0]
+    month = "2026-11"
+    _login(client, "a@x.io")
+    _create(client, name="Аналитика", type="analytics_daily", salary="1500", salary_currency="$", kpi_holder="Андрей")
+    assert client.post("/d/analitika/months", data={"month": month, "start_date": f"{month}-01"},
+                       follow_redirects=False).status_code == 303
+    dept_id = s.scalar(select(Department.id).where(Department.slug == "analitika"))
+    s.add(User(email="an@x.io", password_hash=hash_password("pass-word-1"), role="employee", status="active",
+               department_id=dept_id, full_name="Андрей"))
+    s.commit()
+
+    def rec():
+        s.expire_all()
+        return s.scalar(select(MonthRecord).where(MonthRecord.department_id == dept_id, MonthRecord.month == month))
+
+    task = generate_tasks(month, rules_of(rec()), rec().start_date)[0]
+    assert task.date.isoformat() == f"{month}-01"
+    monkeypatch.setattr("app.services.actions.now_iso", lambda: "2026-11-01T10:00:00.000Z")
+    client.cookies.clear()
+    _login(client, "an@x.io")
+    assert client.post(f"/w/analitika/{month}/submit", data={
+        "task_id": task.id, "revision": str(rec().revision),
+        "attachment_url": "https://docs.google.com/spreadsheets/d/analytics-daily/edit",
+    }, follow_redirects=False).status_code == 303
+
+    client.cookies.clear()
+    _login(client, "a@x.io")
+    assert client.post(f"/d/analitika/{month}/review", follow_redirects=False, data={
+        "task_id": task.id, "decision": "accept", "revision": str(rec().revision),
+        "check_complete": "yes", "check_accurate": "no", "comment": "Дубли",
+    }).status_code == 303
+    scored_at = "2026-11-01T12:00:00.000Z"
+    before = calculate_record(s, rec(), scored_at)
+    assert any(r.task.id == task.id and r.status == "violation" for r in before.task_results)
+    assert before.potential_bonus == 1125
+
+    moved = client.post(f"/d/analitika/{month}/start-date", data={
+        "start_date": f"{month}-02", "revision": str(rec().revision),
+    }, follow_redirects=False)
+    assert moved.status_code == 303 and rec().start_date == f"{month}-02"
+    assert s.scalar(select(TaskSubmission).where(TaskSubmission.task_id == task.id)) is not None
+    after = calculate_record(s, rec(), scored_at)
+    assert task.id not in {r.task.id for r in after.task_results}
+    assert all(r.task.date.isoformat() >= f"{month}-02" for r in after.task_results)
+    assert after.potential_bonus == 1500
+
+    s.add(IssueRecord(month_id=rec().id, department_id=dept_id, date=f"{month}-01",
+                      kind="report", severity="minor", description="раннее"))
+    s.commit()
+    blocked = client.post(f"/d/analitika/{month}/start-date", data={
+        "start_date": f"{month}-10", "revision": str(rec().revision),
+    }, follow_redirects=True)
+    assert "есть замечания раньше" in blocked.text and "не влияют на KPI" in blocked.text
+    assert rec().start_date == f"{month}-02"
 
 
 # ── analytics: daily report, violation days -> share of bonus ────────────────

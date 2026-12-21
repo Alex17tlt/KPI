@@ -63,6 +63,12 @@
           <div class="row"><button>Сохранить</button></div>
         </form>
       </details>
+      {% elif user.is_admin %}
+      <div class="vrow-actions">
+        <form method="post" action="/d/{{ dept.slug }}/custom-tasks/{{ t.id }}/delete" onsubmit="return confirm({{ ('Удалить задачу «' ~ t.title ~ '»? Это нельзя отменить.')|tojson }})">
+          <button class="vbtn-sm vbtn-quiet">Удалить</button>
+        </form>
+      </div>
       {% endif %}
     {% endif %}
   </article>

@@ -8,12 +8,22 @@ from sqlalchemy.orm import Session
 
 from app.engine import local_date, utcnow
 from app.engine.schema import MetricScoring, PercentOfMetricScoring, Rules
-from app.models import AuditLog, Department, MonthRecord
+from app.models import AuditLog, CustomTask, Department, MonthRecord, StrategicTask, WorkItem
+from app.services.daily import today_view
 from app.services.departments import department_rules
 from app.services.months import rules_of, safe_calc
 from app.services.visuals import is_final, score
 
 STATUS_RU = {"pending": "ожидается", "overdue": "просрочено, не сдано", "done": "сдано", "violation": "нарушение"}
+CUSTOM_STATUS_RU = {
+    "todo": "к выполнению",
+    "in_progress": "в работе",
+    "submitted": "сдана (ожидает проверки фаундера)",
+    "accepted": "принята",
+    "declined": "возвращена на доработку",
+}
+STRATEGIC_STATUS_RU = {"todo": "к выполнению", "in_progress": "в работе", "done": "выполнена"}
+WORK_STATUS_RU = {"todo": "новая", "in_progress": "в работе", "done": "выполнена"}
 SCOPE_RU = {"rules_month": "правила месяца", "rules_template": "шаблон для новых месяцев",
             "rules_confirm": "подтверждение правил"}
 
@@ -119,11 +129,87 @@ def department_facts(db: Session, dept: Department, months: int = 6, detailed: i
     changes = db.scalars(select(AuditLog).where(AuditLog.department_id == dept.id,
                                                 AuditLog.action.in_(tuple(SCOPE_RU)))
                          .order_by(AuditLog.at.desc()).limit(10))
-    return {"department": dept.name, "kpi_holder": dept.kpi_holder, "rules": rules_summary(rules),
-            "months": [month_facts(db, r, i < detailed) for i, r in enumerate(recs)],
-            "rule_changes": [{"date": a.at[:10], "by": a.actor_name, "scope": SCOPE_RU[a.action],
-                              "month": a.month, "reason": _t(a.reason), "changes": (a.details or {}).get("changes", [])}
-                             for a in changes]}
+
+    # All active and recent custom tasks assigned by the founder
+    custom_tasks_raw = list(db.scalars(
+        select(CustomTask).where(CustomTask.department_id == dept.id)
+        .order_by(CustomTask.due_date.desc(), CustomTask.due_time.desc())
+    ))
+    custom_tasks = [{
+        "id": t.id,
+        "title": t.title,
+        "detail": _t(t.detail),
+        "due_date": t.due_date,
+        "due_time": t.due_time,
+        "status": CUSTOM_STATUS_RU.get(t.status, t.status),
+        "kpi_impact": t.kpi_impact,
+        "bonus_amount": t.bonus_amount if t.kpi_impact else 0,
+        "penalty_amount": t.penalty_amount if t.kpi_impact else 0,
+        "review_comment": _t(t.review_comment) if t.review_comment else None,
+        "employee_comment": _t(t.employee_comment) if t.employee_comment else None,
+    } for t in custom_tasks_raw]
+
+    # Strategic tasks
+    strategic_tasks_raw = list(db.scalars(
+        select(StrategicTask).where(StrategicTask.department_id == dept.id)
+        .order_by(StrategicTask.created_at.desc())
+    ))
+    strategic_tasks = [{
+        "title": s.title,
+        "detail": _t(s.detail),
+        "status": STRATEGIC_STATUS_RU.get(s.status, s.status),
+        "deadline": s.deadline,
+        "kpi_impact": s.kpi_impact,
+    } for s in strategic_tasks_raw]
+
+    # Self-logged work items
+    work_items_raw = list(db.scalars(
+        select(WorkItem).where(WorkItem.department_id == dept.id)
+        .order_by(WorkItem.created_at.desc())
+    ))
+    work_items = [{
+        "title": w.title,
+        "detail": _t(w.detail),
+        "status": WORK_STATUS_RU.get(w.status, w.status),
+        "deadline": w.deadline,
+        "assigned_by_founder": w.assigned,
+    } for w in work_items_raw]
+
+    # Tasks currently on review or due for today
+    today_tasks = []
+    if recs:
+        rec_now = recs[0]
+        calc, err = safe_calc(db, rec_now)
+        if not err and calc:
+            tv = today_view(db, dept, rec_now, calc, rules)
+            for item in tv.get("items", []):
+                today_tasks.append({
+                    "kind": "разовая задача фаундера" if item.get("kind") == "custom" else "регулярная задача",
+                    "title": item.get("title"),
+                    "status": {"awaiting": "сдана, на проверке", "overdue": "просрочена", "pending": "ожидается сдача", "done": "выполнена"}.get(item.get("status"), item.get("status")),
+                    "time": item.get("time"),
+                    "detail": _t(item.get("detail", "")),
+                    "deadline": str(item.get("deadline", "")),
+                })
+
+    return {
+        "department": dept.name,
+        "kpi_holder": dept.kpi_holder,
+        "rules": rules_summary(rules),
+        "today_tasks": today_tasks,
+        "custom_tasks": custom_tasks,
+        "strategic_tasks": strategic_tasks,
+        "work_items": work_items,
+        "months": [month_facts(db, r, i < detailed) for i, r in enumerate(recs)],
+        "rule_changes": [{
+            "date": a.at[:10],
+            "by": a.actor_name,
+            "scope": SCOPE_RU[a.action],
+            "month": a.month,
+            "reason": _t(a.reason),
+            "changes": (a.details or {}).get("changes", [])
+        } for a in changes],
+    }
 
 
 def build_context(db: Session, depts: list[Department]) -> str:
