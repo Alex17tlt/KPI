@@ -36,6 +36,12 @@ class Settings:
 
     TELEGRAM_BOT_TOKEN: str = os.getenv("TELEGRAM_BOT_TOKEN", "").strip()
 
+    SPREADSHEET_CREDS_FILE: str = os.getenv(
+        "SPREADSHEET_CREDS_FILE", str(BASE_DIR / "spreadsheet_creds.json"))
+    SPEND_SHEET_URL: str = os.getenv("SPEND_SHEET_URL", "").strip()
+    SPEND_SHEET_ID: str = os.getenv("SPEND_SHEET_ID", "").strip()
+    SPEND_SHEET_TAB: str = os.getenv("SPEND_SHEET_TAB", "").strip()
+
     TIMEZONE: str = "Europe/Moscow"
 
 

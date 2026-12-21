@@ -12,7 +12,7 @@ from app.permissions import can_view_overview, ensure, get_department, month_par
 from app.security import current_user, require_founder
 from app.services.actions import (add_issue, build_preview, close_month, confirm_rules, ensure_current_month,
                                   open_month, reopen_month, review_task, save_rule_edits, set_metrics, set_start_date,
-                                  set_repeat, void_issue)
+                                  set_repeat, sync_spend_from_sheet, void_issue)
 from app.services.assignments import (add_strategic_comment, create_custom_task, create_strategic_task,
                                       create_work_item, delete_custom_task, delete_strategic_task,
                                       delete_work_item, has_scheduled_tasks, list_work_items, logs_own_work,
@@ -23,6 +23,7 @@ from app.services.daily import overdue_custom_tasks, today_view
 from app.services.departments import department_rules
 from app.services.months import current_month, find_month, month_list, review_state, rules_of, safe_calc
 from app.services.rules_edit import diff_rules, format_errors, parse_edits
+from app.services import spend_sheet
 from app.services.task_calendar import task_calendar
 from app.services.visuals import attention, metric_cards, overview
 from app.web import flash, form_dict, form_int, read_task_form, remember_admin_view, render, run_action, run_with_attachment
@@ -47,7 +48,7 @@ def department_month(request: Request, slug: str, month: str | None = None, stat
            "own_work": own_work, "has_schedule": has_schedule,
            "work_items": list_work_items(db, dept),
            "can_edit_work": False, "can_manage_work": user.is_founder,
-           "work_base": f"/d/{dept.slug}"}
+           "work_base": f"/d/{dept.slug}", "spend_sheet_configured": spend_sheet.is_configured()}
     now = utcnow()
     today = local_date(now, department_rules(dept).timezone)
     ctx["work_today"] = today.isoformat()
@@ -112,6 +113,19 @@ ACTIONS = {
     "confirm-rules": (lambda db, rec, u, f: confirm_rules(db, rec, u, f.get("reason", ""), form_int(f)),
                       "Правила месяца подтверждены.", "closure"),
 }
+
+
+@router.post("/d/{slug}/{month}/sync-spend")
+def sync_spend(request: Request, slug: str, month: str, form: dict = Depends(form_dict),
+               user: User = Depends(require_founder), db: Session = Depends(get_db)):
+    dept = get_department(db, slug)
+    month = month_param(month, month)
+    rec = find_month(db, dept.id, month)
+    if rec is None:
+        raise HTTPException(404, "Месяц не открыт")
+    run_action(request, db, lambda: sync_spend_from_sheet(db, rec, user, form_int(form)),
+               "Спенд итого обновлён из Google Таблицы.")
+    return RedirectResponse(f"/d/{slug}?month={month}#metrics", status_code=303)
 
 
 @router.post("/d/{slug}/{month}/{action}")

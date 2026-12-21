@@ -10,11 +10,7 @@ from app.models import CustomTask, MonthRecord, User
 from app.permissions import can_view_overview, ensure
 from app.security import current_user
 from app.services.actions import ensure_current_month
-<<<<<<< HEAD
-from app.services.assignments import list_work_items, work_board
-=======
 from app.services.assignments import list_work_items, logs_own_work
->>>>>>> c065c61dfd2318c5ca4ad143c633c388d578aea6
 from app.services.daily import today_view
 from app.services.departments import list_departments
 from app.services.months import current_month, rules_of, safe_calc
@@ -53,20 +49,6 @@ def dashboard(request: Request, user: User = Depends(current_user), db: Session 
             current["today"] = today_view(db, dept, current["rec"], current["calc"],
                                           current["rules"], now=now)
         unclosed = [r.month for r in recs if r.month < month and not r.closure_json]
-<<<<<<< HEAD
-        att = attention(current.get("calc") if current else None, current.get("rules") if current else None, unclosed)
-        board = work_board(list_work_items(db, dept))
-        fresh = [SimpleNamespace(title=t.title, deadline=t.deadline) for t in board["todo"]]
-        fresh += [SimpleNamespace(title=t.title, deadline=t.due_date) for t in db.scalars(
-            select(CustomTask).where(CustomTask.department_id == dept.id, CustomTask.status.in_(("todo", "declined")))
-            .order_by(CustomTask.due_date, CustomTask.due_time))]
-        active = [SimpleNamespace(title=t.title, deadline=t.deadline) for t in board["in_progress"]]
-        active += [SimpleNamespace(title=t.title, deadline=t.due_date) for t in db.scalars(
-            select(CustomTask).where(CustomTask.department_id == dept.id, CustomTask.status.in_(("in_progress", "submitted")))
-            .order_by(CustomTask.due_date, CustomTask.due_time))]
-        work = {"new": fresh, "active": active,
-                "counts": {k: len(v) for k, v in board.items()}}
-=======
         att = attention(current.get("calc") if current else None, current.get("rules") if current else None,
                         unclosed, include_overdue=False)
         def task_row(title, deadline, detail):
@@ -101,7 +83,6 @@ def dashboard(request: Request, user: User = Depends(current_user), db: Session 
                 (overdue if t.due_date < today_iso else active).append(row)
             if overdue or active:
                 work = {"overdue": overdue, "active": active, "anchor": "custom", "show_empty": False}
->>>>>>> c065c61dfd2318c5ca4ad143c633c388d578aea6
         rows.append({"dept": dept, "trend": trend, "current": current, "attention": att, "work": work})
     def sort_key(r):  # worst score first; departments without a score % (variable/fixed pay) go last
         c = r["current"]

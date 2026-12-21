@@ -299,6 +299,54 @@ def test_accounting_department_end_to_end(client, db, admin):
     assert "750" in client.get("/dashboard").text
 
 
+def test_accounting_spend_sync_from_sheet_updates_bonus(client, db, admin, monkeypatch):
+    from app.services import spend_sheet
+    s = db[0]
+    cur = current_month()
+    _login(client, "a@x.io")
+    _create(client)
+    client.post("/d/akkaunting/months", data={"month": cur, "start_date": f"{cur}-01"})
+    page = client.get("/d/akkaunting").text
+    assert 'name="spend"' not in page  # button uses the dedicated action
+    assert "Подтянуть «Спенд итого» из Google Таблицы" in page
+    rec = s.scalar(select(MonthRecord).where(MonthRecord.department_id ==
+                                             s.scalar(select(Department.id).where(Department.slug == "akkaunting")),
+                                             MonthRecord.month == cur))
+    monkeypatch.setattr(spend_sheet, "fetch_spend_for_month",
+                        lambda month: spend_sheet.SheetSpend(300000.0, 5, "Спенд", "KPI"))
+    r = client.post(f"/d/akkaunting/{cur}/sync-spend", data={"revision": str(rec.revision)},
+                    follow_redirects=False)
+    assert r.status_code == 303 and r.headers["location"].endswith("#metrics")
+    s.expire_all()
+    rec = s.get(MonthRecord, rec.id)
+    assert rec.metrics_json["spend"]["value"] == 300000.0
+    assert "Google Таблица «KPI»" in rec.metrics_json["spend"]["evidence"]
+    page = client.get(f"/d/akkaunting?month={cur}").text
+    assert "750" in page and "80 000" in page
+    assert "Показатели сохранены" not in page
+    assert s.scalar(select(AuditLog).where(AuditLog.action == "metrics_sheet")) is not None
+
+
+def test_accounting_spend_sync_reports_sheet_error(client, db, admin, monkeypatch):
+    from app.services import spend_sheet
+    s = db[0]
+    cur = current_month()
+    _login(client, "a@x.io")
+    _create(client)
+    client.post("/d/akkaunting/months", data={"month": cur, "start_date": f"{cur}-01"})
+    rec = s.scalar(select(MonthRecord).where(MonthRecord.month == cur))
+
+    def fail(month):
+        raise spend_sheet.SheetError(f"В таблице нет строки за {month}.")
+
+    monkeypatch.setattr(spend_sheet, "fetch_spend_for_month", fail)
+    r = client.post(f"/d/akkaunting/{cur}/sync-spend", data={"revision": str(rec.revision)},
+                    follow_redirects=True)
+    assert f"В таблице нет строки за {cur}" in r.text
+    s.expire_all()
+    assert not (s.get(MonthRecord, rec.id).metrics_json or {}).get("spend")
+
+
 def test_existing_accounting_month_drops_retired_inputs(db):
     s = db[0]
     rules = load_template("accounting_olesya").model_dump(mode="json")

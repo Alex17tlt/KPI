@@ -19,6 +19,7 @@ from app.services.departments import department_rules, save_department_rules
 from app.services.months import (calculate_record, current_month, find_month, issue_history, latest_month,
                                  rules_of, state_from_record)
 from app.services.rules_edit import RuleEdits, apply_edits, diff_rules, format_errors
+from app.services import spend_sheet
 
 STALE = "Данные месяца уже изменены в другой вкладке или другим участником. Обновите страницу и повторите."
 
@@ -290,6 +291,34 @@ def set_metrics(db: Session, rec: MonthRecord, user: User, form: dict, expected:
     rec.metrics_json = new
     _log(db, rec, user, "metrics", rev, before=old, after=new)
     db.commit()
+
+
+def sync_spend_from_sheet(db: Session, rec: MonthRecord, user: User, expected: int | None) -> float:
+    """Pull «Спенд итого» for the month from the shared sheet into the spend metric."""
+    _ensure_open(rec)
+    rules = rules_of(rec)
+    metric = next((m for m in rules.metrics if m.key == "spend"), None)
+    if metric is None:
+        raise ActionError("У отдела нет показателя «Подтверждённый коммерческий спенд».")
+    try:
+        result = spend_sheet.fetch_spend_for_month(rec.month)
+    except spend_sheet.SheetError as e:
+        raise ActionError(str(e)) from None
+    if not math.isfinite(result.value) or not metric.min_value <= result.value <= metric.max_value:
+        raise ActionError(f"Спенд итого: значение {result.value:g} вне допустимого диапазона "
+                          f"({metric.min_value:g}–{metric.max_value:g}).")
+    old = dict(rec.metrics_json or {})
+    entry = {"value": result.value, "evidence": result.evidence()}
+    if old.get("spend") == entry:
+        return result.value
+    rev = _bump(db, rec, expected)
+    new = dict(old)
+    new["spend"] = entry
+    rec.metrics_json = new
+    _log(db, rec, user, "metrics_sheet", rev, metric="spend", value=result.value,
+         evidence=result.evidence())
+    db.commit()
+    return result.value
 
 
 def close_month(db: Session, rec: MonthRecord, user: User, note: str, expected: int | None) -> None:
