@@ -2,6 +2,8 @@
 from __future__ import annotations
 
 import math
+import threading
+import time
 
 from pydantic import ValidationError
 from sqlalchemy import delete, select, update
@@ -9,6 +11,7 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from app.audit import log_action
+from app.config import settings
 from app.engine import calculate_month, generate_tasks, local_date, month_of, parse_date, utcnow
 from app.engine.calendar import check_month
 from app.engine.schema import Rules
@@ -293,32 +296,56 @@ def set_metrics(db: Session, rec: MonthRecord, user: User, form: dict, expected:
     db.commit()
 
 
-def sync_spend_from_sheet(db: Session, rec: MonthRecord, user: User, expected: int | None) -> float:
-    """Pull «Спенд итого» for the month from the shared sheet into the spend metric."""
-    _ensure_open(rec)
+_spend_cache: dict[str, tuple[float, object]] = {}
+_spend_cache_lock = threading.Lock()
+
+
+def _fetch_spend_cached(month: str):
+    ttl = max(0, settings.SPEND_SHEET_CACHE_SECONDS)
+    now = time.monotonic()
+    if ttl:
+        with _spend_cache_lock:
+            cached = _spend_cache.get(month)
+            if cached and now - cached[0] < ttl:
+                return cached[1]
+    result = spend_sheet.fetch_spend_for_month(month)
+    if ttl:
+        with _spend_cache_lock:
+            _spend_cache[month] = (now, result)
+    return result
+
+
+def refresh_spend_from_sheet(db: Session, rec: MonthRecord, user: User | None = None) -> tuple[float | None, str | None]:
+    """Automatically refresh the spend metric from the sheet for an open month.
+    Returns (current value, error text). Network or sheet failures never break the page."""
     rules = rules_of(rec)
     metric = next((m for m in rules.metrics if m.key == "spend"), None)
-    if metric is None:
-        raise ActionError("У отдела нет показателя «Подтверждённый коммерческий спенд».")
+    current = ((rec.metrics_json or {}).get("spend") or {}).get("value")
+    if metric is None or rec.closure_json or not settings.SPEND_SHEET_AUTO:
+        return current, None
+    if not spend_sheet.is_configured():
+        return current, "Google Таблица не настроена: не найден файл spreadsheet_creds.json."
     try:
-        result = spend_sheet.fetch_spend_for_month(rec.month)
+        result = _fetch_spend_cached(rec.month)
     except spend_sheet.SheetError as e:
-        raise ActionError(str(e)) from None
+        return current, str(e)
+    except Exception:
+        return current, "Не удалось обновить спенд из Google Таблицы."
     if not math.isfinite(result.value) or not metric.min_value <= result.value <= metric.max_value:
-        raise ActionError(f"Спенд итого: значение {result.value:g} вне допустимого диапазона "
-                          f"({metric.min_value:g}–{metric.max_value:g}).")
+        return current, (f"Спенд итого: значение {result.value:g} вне допустимого диапазона "
+                         f"({metric.min_value:g}–{metric.max_value:g}).")
     old = dict(rec.metrics_json or {})
     entry = {"value": result.value, "evidence": result.evidence()}
     if old.get("spend") == entry:
-        return result.value
-    rev = _bump(db, rec, expected)
+        return result.value, None
+    rev = _bump(db, rec, rec.revision)
     new = dict(old)
     new["spend"] = entry
     rec.metrics_json = new
     _log(db, rec, user, "metrics_sheet", rev, metric="spend", value=result.value,
          evidence=result.evidence())
     db.commit()
-    return result.value
+    return result.value, None
 
 
 def close_month(db: Session, rec: MonthRecord, user: User, note: str, expected: int | None) -> None:

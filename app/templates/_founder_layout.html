@@ -13,12 +13,14 @@
   {% if calc.variable_bonus %}
     {% set sections = [
       ('forecast', 'forecast', 'forecast', 'Бонус и показатели', (ov.money.bonus|num) ~ ' ' ~ ov.currency),
-      ('metrics', 'metrics', 'analytics', 'Ввод показателей', rules.metrics|length),
       ('tasks', 'tab-tasks', 'tasks', 'Обзор', total),
       ('strategic', 'strategic', 'strategic', 'Стратегические задачи', strategic_tasks|length),
-        ('analytics', 'issues', 'analytics', 'Замечания', issues|length),
+      ('analytics', 'issues', 'analytics', 'Замечания', issues|length),
       ('admin', 'closure', 'admin', 'Месяц', month),
     ] %}
+    {% if not auto_metrics %}
+      {% set sections = sections[0:1] + [('metrics', 'metrics', 'analytics', 'Ввод показателей', rules.metrics|length)] + sections[1:] %}
+    {% endif %}
   {% elif not calc.has_kpi %}
     {% set sections = [
       ('tasks', 'tab-tasks', 'tasks', 'Обзор', total),
@@ -79,10 +81,10 @@
   <section class="tab-pane" data-pane="strategic">{% include "_sec_strategic.html" %}</section>
   {% if calc.needs_tasks %}<section class="tab-pane" data-pane="all">{% include "_sec_tasks.html" %}</section>{% endif %}
   {% if calc.variable_bonus %}
-  <section class="tab-pane" data-pane="metrics">{% include "_sec_metrics.html" %}</section>
+  {% if not auto_metrics %}<section class="tab-pane" data-pane="metrics">{% include "_sec_metrics.html" %}</section>{% endif %}
   <section class="tab-pane" data-pane="analytics">{% include "_sec_issues.html" %}</section>
   {% else %}
-  <section class="tab-pane" data-pane="analytics">{% include "_sec_issues.html" %}{% include "_sec_metrics.html" %}</section>
+  <section class="tab-pane" data-pane="analytics">{% include "_sec_issues.html" %}{% if not auto_metrics %}{% include "_sec_metrics.html" %}{% endif %}</section>
   {% endif %}
   <section class="tab-pane{{ ' on' if default_pane == 'forecast' }}" data-pane="forecast">
     <details class="card" id="forecast"><summary class="h2">{{ 'Бонус и показатели' if calc.variable_bonus else ('Оклад и бонус' if not calc.has_kpi else 'Прогноз и премия') }}</summary>{% include "_forecast.html" %}</details>

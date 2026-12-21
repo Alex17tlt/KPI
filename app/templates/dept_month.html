@@ -40,7 +40,7 @@
 {% include "_sec_custom.html" %}
 {% include "_sec_tasks.html" %}
 {% include "_sec_issues.html" %}
-{% include "_sec_metrics.html" %}
+{% if not auto_metrics %}{% include "_sec_metrics.html" %}{% endif %}
 {% include "_sec_closure.html" %}
 {% include "_sec_audit.html" %}
 {% include "_sec_month.html" %}

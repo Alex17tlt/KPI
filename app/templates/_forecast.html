@@ -10,6 +10,7 @@
   </div>
   {% if not ov.has_kpi %}<p class="muted">Фиксированный оклад. Бонус складывается только из задач фаундера с отметкой «Влияет на KPI».</p>{% endif %}
   {% if metric_cards %}{{ m.metric_grid(metric_cards) }}{% endif %}
+  {% if spend_sync_error %}<p class="muted small">{{ spend_sync_error }}</p>{% endif %}
   {% else %}
   <figure class="kpi-breakdown" aria-labelledby="kpi-breakdown-title">
     {% if money.max > 0 %}

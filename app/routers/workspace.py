@@ -11,7 +11,7 @@ from app.engine import local_date, utcnow
 from app.models import StrategicTask, User
 from app.permissions import can_submit_work, can_view_workspace, ensure, get_department, month_param
 from app.security import current_user
-from app.services.actions import add_analysis, ensure_current_month, submit_task
+from app.services.actions import add_analysis, ensure_current_month, refresh_spend_from_sheet, submit_task
 from app.services.assignments import (add_strategic_comment, create_work_item, delete_work_item,
                                       has_scheduled_tasks, list_work_items, set_strategic_status,
                                       set_work_status, start_custom_task, submit_custom_task,
@@ -66,6 +66,9 @@ def workspace(
     remember_admin_view(request, user, "employee", slug)
     month = month_param(month, current_month())
     rec = ensure_current_month(db, dept, month)
+    spend_sync_error = None
+    if rec is not None:
+        _, spend_sync_error = refresh_spend_from_sheet(db, rec)
     can_submit = can_submit_work(user, dept)
     has_schedule = has_scheduled_tasks(dept)
     custom_tasks = open_custom_tasks(db, dept)
@@ -90,6 +93,7 @@ def workspace(
         "can_manage_work": can_submit,
         "work_base": f"/w/{dept.slug}",
         "work_today": local_date(utcnow(), department_rules(dept).timezone).isoformat(),
+        "spend_sync_error": spend_sync_error,
     }
     if rec is None:
         return render(request, "workspace.html", **ctx)

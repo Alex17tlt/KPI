@@ -9,7 +9,7 @@ from app.engine import local_date, utcnow
 from app.models import CustomTask, MonthRecord, User
 from app.permissions import can_view_overview, ensure
 from app.security import current_user
-from app.services.actions import ensure_current_month
+from app.services.actions import ensure_current_month, refresh_spend_from_sheet
 from app.services.assignments import list_work_items, logs_own_work
 from app.services.daily import today_view
 from app.services.departments import list_departments
@@ -34,6 +34,8 @@ def dashboard(request: Request, user: User = Depends(current_user), db: Session 
             ensure_current_month(db, dept, month)
         recs = list(db.scalars(select(MonthRecord).where(MonthRecord.department_id == dept.id)
                                .order_by(MonthRecord.month.desc()).limit(TREND_MONTHS)))[::-1]
+        if recs:
+            refresh_spend_from_sheet(db, recs[-1])
         trend = []
         for r in recs:
             calc, error = safe_calc(db, r)

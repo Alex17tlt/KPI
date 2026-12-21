@@ -15,12 +15,5 @@
     {% endfor %}
     {% if user.is_founder and not closed %}<div><button class="primary">Сохранить показатели</button></div>{% endif %}
   </form>
-  {% if user.is_founder and not closed and spend_sheet_configured and rules.metrics|selectattr('key', 'equalto', 'spend')|list %}
-  <form method="post" action="/d/{{ dept.slug }}/{{ month }}/sync-spend" class="row">
-    <input type="hidden" name="revision" value="{{ rec.revision }}">
-    <button>Подтянуть «Спенд итого» из Google Таблицы</button>
-  </form>
-  <p class="muted small">Берёт столбец «Спенд итого» за {{ month }} и сразу пересчитывает бонус.</p>
-  {% endif %}
   {% else %}<p class="muted">У отдела нет вводимых вручную показателей.</p>{% endif %}
 </details>

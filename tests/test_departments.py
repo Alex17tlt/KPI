@@ -156,20 +156,20 @@ def _form(**over):
 
 def test_editor_sets_rate_norm_weight_and_keeps_cap_empty():
     rules = load_template("accounting_olesya")
-    e = parse_edits(_form(target_fulfilment_percent="90", weight_fulfilment_percent="2,5", rate_1="0.3"), rules)
+    e = parse_edits(_form(target_spend="350000", weight_spend="2,5", rate_1="0.3"), rules)
     new = apply_edits(rules, e)
     assert new.bonus_cap is None and new.blocks[0].scoring.rate == pytest.approx(0.003)
     metrics = {m.key: m for m in new.metrics}
-    assert metrics["fulfilment_percent"].target == 90 and metrics["fulfilment_percent"].weight == 2.5
+    assert metrics["spend"].target == 350000 and metrics["spend"].weight == 2.5
     text = "; ".join(diff_rules(rules, new))
     assert "ставка" in text and "норматив" in text and "вес" in text
-    cleared = apply_edits(new, parse_edits(_form(target_fulfilment_percent=""), new))
-    assert {m.key: m for m in cleared.metrics}["fulfilment_percent"].target is None
+    cleared = apply_edits(new, parse_edits(_form(target_spend=""), new))
+    assert {m.key: m for m in cleared.metrics}["spend"].target is None
 
 
 def test_editor_validation():
     rules = load_template("accounting_olesya")
-    for bad in ({"rate_1": "0"}, {"rate_1": "101"}, {"rate_1": "abc"}, {"target_fulfilment_percent": "-1"}):
+    for bad in ({"rate_1": "0"}, {"rate_1": "101"}, {"rate_1": "abc"}, {"target_spend": "-1"}):
         with pytest.raises(EditError):
             parse_edits(_form(**bad), rules)
     finance = load_template("finance_notion5")
@@ -262,29 +262,34 @@ def test_rename_keeps_slug(client, db, admin):
     assert d.name == "Финансы и учёт" and d.slug == "finance"
 
 
-def test_accounting_department_end_to_end(client, db, admin):
+def test_accounting_department_end_to_end(client, db, admin, monkeypatch):
+    from app.config import settings
+    from app.services import spend_sheet
     s = db[0]
     cur = current_month()
+    monkeypatch.setattr(settings, "SPEND_SHEET_AUTO", True)
+    monkeypatch.setattr(spend_sheet, "fetch_spend_for_month",
+                        lambda month: spend_sheet.SheetSpend(300000.0, 5, "Спенд", "KPI"))
     _login(client, "a@x.io")
     _create(client)
     assert client.post("/d/akkaunting/months", data={"month": cur, "start_date": f"{cur}-01"},
                        follow_redirects=False).status_code == 303
     page = client.get("/d/akkaunting")
-    assert page.status_code == 200 and "Ввод показателей" in page.text
-    assert "Учитываемые расходы направления" not in page.text and "Кост направления" not in page.text
-    r = client.post(f"/d/akkaunting/{cur}/metrics", follow_redirects=True, data={
-        "revision": "0", "metric_spend": "300000", "evidence_spend": "Отчёт трекера",
-        "metric_fulfilment_percent": "100", "evidence_fulfilment_percent": ""})
-    assert "Показатели сохранены" in r.text
-    page = client.get("/d/akkaunting").text
-    assert "750" in page and "80 000" in page                   # bonus $750 and salary ₽80 000 shown separately
-    assert "норматив" in page                                   # target for spend/fulfilment shown
-    # rules editor exposes the new fields
+    assert page.status_code == 200
+    assert "Ввод показателей" not in page.text and 'name="metric_spend"' not in page.text
+    assert "Бонус и показатели" in page.text and "Подтверждённый коммерческий спенд" in page.text
+    assert "300 000" in page.text and "750" in page.text and "80 000" in page.text
+    dept_id = s.scalar(select(Department.id).where(Department.slug == "akkaunting"))
+    s.expire_all()
+    rec = s.scalar(select(MonthRecord).where(MonthRecord.department_id == dept_id, MonthRecord.month == cur))
+    assert rec.metrics_json["spend"]["value"] == 300000.0
+    assert "Google Таблица «KPI»" in rec.metrics_json["spend"]["evidence"]
+    # rules editor exposes the rate and spend target
     editor = client.get("/d/akkaunting/rules").text
-    assert 'name="rate_1"' in editor and 'name="target_cost_percent"' not in editor and 'placeholder="без потолка"' in editor
+    assert 'name="rate_1"' in editor and 'name="target_spend"' in editor and 'placeholder="без потолка"' in editor
     r = client.post("/d/akkaunting/rules", follow_redirects=False, data={
         "month": cur, "scope": "both", "reason": "Норматив выполнения", "revision": "-1", "fixed": "80000",
-        "bonus_cap": "", "rate_1": "0.25", "target_fulfilment_percent": "90", "weight_fulfilment_percent": "1"})
+        "bonus_cap": "", "rate_1": "0.25"})
     assert r.status_code in (303, 400)
     # employee (Olesya) sees her numbers read-only on the workspace
     s.add(User(email="o@x.io", password_hash=hash_password("pass-word-1"), role="employee", status="active",
@@ -300,48 +305,48 @@ def test_accounting_department_end_to_end(client, db, admin):
 
 
 def test_accounting_spend_sync_from_sheet_updates_bonus(client, db, admin, monkeypatch):
+    from app.config import settings
     from app.services import spend_sheet
     s = db[0]
     cur = current_month()
+    monkeypatch.setattr(settings, "SPEND_SHEET_AUTO", True)
     _login(client, "a@x.io")
     _create(client)
-    client.post("/d/akkaunting/months", data={"month": cur, "start_date": f"{cur}-01"})
-    page = client.get("/d/akkaunting").text
-    assert 'name="spend"' not in page  # button uses the dedicated action
-    assert "Подтянуть «Спенд итого» из Google Таблицы" in page
-    rec = s.scalar(select(MonthRecord).where(MonthRecord.department_id ==
-                                             s.scalar(select(Department.id).where(Department.slug == "akkaunting")),
-                                             MonthRecord.month == cur))
+    client.post("/d/akkaunting/months", data={"month": cur, "start_date": f"{cur}-01"},
+                follow_redirects=False)
     monkeypatch.setattr(spend_sheet, "fetch_spend_for_month",
                         lambda month: spend_sheet.SheetSpend(300000.0, 5, "Спенд", "KPI"))
-    r = client.post(f"/d/akkaunting/{cur}/sync-spend", data={"revision": str(rec.revision)},
-                    follow_redirects=False)
-    assert r.status_code == 303 and r.headers["location"].endswith("#metrics")
+    page = client.get(f"/d/akkaunting?month={cur}").text
+    assert "Подтянуть «Спенд итого»" not in page  # no manual button
+    assert "Ввод показателей" not in page
+    assert "750" in page and "80 000" in page
     s.expire_all()
-    rec = s.get(MonthRecord, rec.id)
+    dept_id = s.scalar(select(Department.id).where(Department.slug == "akkaunting"))
+    rec = s.scalar(select(MonthRecord).where(MonthRecord.department_id == dept_id, MonthRecord.month == cur))
     assert rec.metrics_json["spend"]["value"] == 300000.0
     assert "Google Таблица «KPI»" in rec.metrics_json["spend"]["evidence"]
-    page = client.get(f"/d/akkaunting?month={cur}").text
-    assert "750" in page and "80 000" in page
-    assert "Показатели сохранены" not in page
     assert s.scalar(select(AuditLog).where(AuditLog.action == "metrics_sheet")) is not None
 
 
 def test_accounting_spend_sync_reports_sheet_error(client, db, admin, monkeypatch):
+    from app.config import settings
     from app.services import spend_sheet
     s = db[0]
     cur = current_month()
+    monkeypatch.setattr(settings, "SPEND_SHEET_AUTO", True)
     _login(client, "a@x.io")
     _create(client)
-    client.post("/d/akkaunting/months", data={"month": cur, "start_date": f"{cur}-01"})
-    rec = s.scalar(select(MonthRecord).where(MonthRecord.month == cur))
+    client.post("/d/akkaunting/months", data={"month": cur, "start_date": f"{cur}-01"},
+                follow_redirects=False)
+    dept_id = s.scalar(select(Department.id).where(Department.slug == "akkaunting"))
+    rec = s.scalar(select(MonthRecord).where(MonthRecord.department_id == dept_id, MonthRecord.month == cur))
 
     def fail(month):
         raise spend_sheet.SheetError(f"В таблице нет строки за {month}.")
 
     monkeypatch.setattr(spend_sheet, "fetch_spend_for_month", fail)
-    r = client.post(f"/d/akkaunting/{cur}/sync-spend", data={"revision": str(rec.revision)},
-                    follow_redirects=True)
+    r = client.get(f"/d/akkaunting?month={cur}")
+    assert r.status_code == 200
     assert f"В таблице нет строки за {cur}" in r.text
     s.expire_all()
     assert not (s.get(MonthRecord, rec.id).metrics_json or {}).get("spend")
@@ -355,10 +360,12 @@ def test_existing_accounting_month_drops_retired_inputs(db):
          "min_value": 0, "max_value": 100000000, "require_evidence": False, "evidence_label": "Состав расходов"},
         {"key": "cost_percent", "label": "Кост направления", "unit": "%", "min_value": 0, "max_value": 100,
          "direction": "lower", "ratio": {"numerator": "expenses", "denominator": "spend", "multiplier": 100}},
+        {"key": "fulfilment_percent", "label": "Выполнение заявок баинга", "unit": "%",
+         "min_value": 0, "max_value": 100, "require_evidence": False, "target": 100},
     ]
     rules["warnings"] = [
         "Расходы направления и выполнение заявок только отслеживаются и на бонус не влияют.",
-        *rules["warnings"][1:],
+        *rules["warnings"],
     ]
     Rules.model_validate(rules)
     dept = Department(slug="akkaunting", name="Аккаунтинг", rules_json=rules)
@@ -370,9 +377,11 @@ def test_existing_accounting_month_drops_retired_inputs(db):
     s.expire_all()
     stored = s.scalar(select(Department).where(Department.slug == "akkaunting"))
     month = s.scalar(select(MonthRecord).where(MonthRecord.department_id == dept.id))
-    assert {m["key"] for m in stored.rules_json["metrics"]} == {"spend", "fulfilment_percent"}
-    assert {m["key"] for m in month.rules_json["metrics"]} == {"spend", "fulfilment_percent"}
-    assert "Расходы направления" not in " ".join(month.rules_json["warnings"])
+    assert {m["key"] for m in stored.rules_json["metrics"]} == {"spend"}
+    assert {m["key"] for m in month.rules_json["metrics"]} == {"spend"}
+    warnings = " ".join(month.rules_json["warnings"])
+    assert "Расходы направления" not in warnings and "Выполнение заявок" not in warnings
+    assert "Оклад в рублях" in warnings
 
 
 def test_fixed_salary_department_pages_render(client, db, admin):

@@ -41,6 +41,8 @@ class Settings:
     SPEND_SHEET_URL: str = os.getenv("SPEND_SHEET_URL", "").strip()
     SPEND_SHEET_ID: str = os.getenv("SPEND_SHEET_ID", "").strip()
     SPEND_SHEET_TAB: str = os.getenv("SPEND_SHEET_TAB", "").strip()
+    SPEND_SHEET_AUTO: bool = _bool("SPEND_SHEET_AUTO", True)
+    SPEND_SHEET_CACHE_SECONDS: int = int(os.getenv("SPEND_SHEET_CACHE_SECONDS", "60"))
 
     TIMEZONE: str = "Europe/Moscow"
 

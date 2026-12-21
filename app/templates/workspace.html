@@ -274,6 +274,7 @@
       <summary class="h2">Прогноз и премия</summary>
       {{ m.summary(calc, rules) }}
       {% if metric_cards %}{{ m.metric_grid(metric_cards) }}{% endif %}
+      {% if spend_sync_error %}<p class="muted small">{{ spend_sync_error }}</p>{% endif %}
       {% if calc.task_adjustments %}
       <ul class="muted small adj-list">
         {% for a in calc.task_adjustments %}
