@@ -493,11 +493,12 @@ def handle_message(event: dict[str, Any], client: Any = None, db: Session | None
 def handle_reaction_added(event: dict[str, Any], client: Any = None, db: Session | None = None) -> str:
     """Resolve an open request when a worker adds a checkmark reaction (e.g. ✅)."""
     user_id = event.get("user")
-    if not user_id or user_id not in settings.SLACK_WORKER_IDS:
-        return "ignored"
-
     reaction = _normalize_reaction(event.get("reaction"))
     if reaction not in _resolution_reaction_set():
+        return "ignored"
+
+    if not user_id or user_id not in settings.SLACK_WORKER_IDS:
+        log.info("slack reaction ignored (not worker): user=%s reaction=%s", user_id, reaction)
         return "ignored"
 
     item = event.get("item") or {}
@@ -516,6 +517,10 @@ def handle_reaction_added(event: dict[str, Any], client: Any = None, db: Session
         if req is None:
             req = _backfill_parent(session, client, str(channel_id), str(ts))
             if req is None:
+                log.info(
+                    "slack reaction ignored (not a tracked request): channel=%s ts=%s user=%s",
+                    channel_id, ts, user_id,
+                )
                 return "ignored"
         if req.resolved_at is not None:
             return "ignored"
@@ -558,6 +563,9 @@ def _evaluate_thread_replies(
     Returns True if the request was newly marked resolved.
     """
     raw_thread = fetch_thread_replies(client, req.channel_id, req.ts)
+    if not raw_thread and parent_reactions is None:
+        log.warning("slack catch-up got empty thread for %s/%s", req.channel_id, req.ts)
+        return False
     parent_msg = next((m for m in raw_thread if m.get("ts") == req.ts), None)
     replies = _replies_without_parent(raw_thread, req.ts)
     worker_replies = [
@@ -769,12 +777,15 @@ def catch_up_open_requests(
                 .order_by(AccountRequest.created_at)
             )
         )
+        checked_count = 0
         resolved_count = 0
         for req in open_reqs:
             if (req.channel_id, req.ts) in skipped:
                 continue
+            checked_count += 1
             if _evaluate_thread_replies(session, client, req):
                 resolved_count += 1
+        log.info("slack catch-up checked=%d resolved=%d", checked_count, resolved_count)
         return resolved_count
 
     return _with_db(db, apply)
@@ -1550,24 +1561,21 @@ def _run_startup_tasks(client: Any) -> None:
     except Exception:
         log.exception("slack retention pruning failed")
 
-    checked_keys: set[tuple[str, str]] = set()
+    # Re-check already-open requests first so ✅ reactions close immediately on launch
+    # without waiting for the full multi-channel history backfill.
     try:
-        summary = backfill_recent_history(client)
-        checked_keys = summary["checked_keys"]
-        if summary["saved"] or summary["resolved"]:
-            log.info(
-                "slack backfill scanned %d channels: saved=%d resolved=%d",
-                summary["channels"], summary["saved"], summary["resolved"],
-            )
-    except Exception:
-        log.exception("slack history backfill failed")
-
-    try:
-        resolved = catch_up_open_requests(client, skip_keys=checked_keys)
-        if resolved:
-            log.info("slack catch-up resolved %d requests", resolved)
+        catch_up_open_requests(client)
     except Exception:
         log.exception("slack startup catch-up failed")
+
+    try:
+        summary = backfill_recent_history(client)
+        log.info(
+            "slack backfill scanned %d channels: saved=%d resolved=%d",
+            summary["channels"], summary["saved"], summary["resolved"],
+        )
+    except Exception:
+        log.exception("slack history backfill failed")
 
 
 def start_listening() -> None:
