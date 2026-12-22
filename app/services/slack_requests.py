@@ -1003,6 +1003,49 @@ def backfill_recent_history(
     return _with_db(db, apply)
 
 
+def resolve_open_requests_by_reaction(
+    client: Any,
+    db: Session | None = None,
+    *,
+    now: float | None = None,
+) -> int:
+    """Resolve in-window open requests that already have a worker check mark. No thread/LLM work."""
+    if client is None:
+        return 0
+    cutoff = _request_window_cutoff(now=now)
+
+    def apply(session: Session) -> int:
+        open_reqs = list(
+            session.scalars(
+                select(AccountRequest)
+                .where(
+                    AccountRequest.resolved_at.is_(None),
+                    AccountRequest.created_at >= cutoff,
+                )
+                .order_by(AccountRequest.created_at)
+            )
+        )
+        resolved_count = 0
+        for req in open_reqs:
+            reactor_id = _parent_resolution_reactor(client, req.channel_id, req.ts)
+            if reactor_id is None:
+                continue
+            _mark_resolved(req, reactor_id, req.created_at, "reaction")
+            session.commit()
+            resolved_count += 1
+            log.info(
+                "slack reaction catch-up resolved channel=%s ts=%s by=%s via=reaction",
+                req.channel_id, req.ts, reactor_id,
+            )
+        log.info(
+            "slack reaction catch-up checked=%d resolved=%d",
+            len(open_reqs), resolved_count,
+        )
+        return resolved_count
+
+    return _with_db(db, apply)
+
+
 def catch_up_open_requests(
     client: Any,
     db: Session | None = None,
@@ -1813,8 +1856,15 @@ def _run_startup_tasks(client: Any) -> None:
     except Exception:
         log.exception("slack retention pruning failed")
 
-    # Re-check already-open requests first so ✅ reactions close immediately on launch
-    # without waiting for the full multi-channel history backfill.
+    # Reaction checks are cheap and always run for in-window open requests.
+    try:
+        resolved = resolve_open_requests_by_reaction(client)
+        if resolved:
+            log.info("slack startup reaction check resolved %d open requests", resolved)
+    except Exception:
+        log.exception("slack startup reaction check failed")
+
+    # Full thread/LLM re-check of already-open requests stays optional.
     if settings.SLACK_RECHECK_OPEN_ON_STARTUP:
         try:
             catch_up_open_requests(client)

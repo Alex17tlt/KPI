@@ -790,6 +790,49 @@ def test_catch_up_and_backfill_resolve_reaction_only_requests(db, monkeypatch):
     assert old_row.resolved_at == pytest.approx(float(open_ts))
 
 
+def test_startup_reaction_check_resolves_in_window_requests_without_llm(db, monkeypatch):
+    _no_llm(monkeypatch)
+    now = 1_800_000_000.0
+    in_window_ts = f"{now - 2 * 86400:.6f}"
+    out_of_window_ts = f"{now - 40 * 86400:.6f}"
+    no_reaction_ts = f"{now - 1 * 86400:.6f}"
+
+    db.add_all([
+        AccountRequest(channel_id=CHAN_1, ts=in_window_ts, requester_id=BUYER_1, text="Нужен бан",
+                       created_at=float(in_window_ts)),
+        AccountRequest(channel_id=CHAN_1, ts=out_of_window_ts, requester_id=BUYER_1, text="Нужен прокси",
+                       created_at=float(out_of_window_ts)),
+        AccountRequest(channel_id=CHAN_1, ts=no_reaction_ts, requester_id=BUYER_1, text="Нужен swift",
+                       created_at=float(no_reaction_ts)),
+    ])
+    db.commit()
+
+    client = FakeSlackClient({
+        (CHAN_1, in_window_ts): [
+            {"user": BUYER_1, "ts": in_window_ts, "text": "Нужен бан",
+             "reactions": [{"name": "white_check_mark", "users": [WORKER_1]}]},
+            {"user": WORKER_1, "ts": f"{float(in_window_ts) + 30:.6f}", "text": "смотрю"},
+        ],
+        (CHAN_1, out_of_window_ts): [
+            {"user": BUYER_1, "ts": out_of_window_ts, "text": "Нужен прокси",
+             "reactions": [{"name": "white_check_mark", "users": [WORKER_2]}]},
+        ],
+        (CHAN_1, no_reaction_ts): [
+            {"user": BUYER_1, "ts": no_reaction_ts, "text": "Нужен swift"},
+            {"user": WORKER_2, "ts": f"{float(no_reaction_ts) + 20:.6f}", "text": "смотрю"},
+        ],
+    })
+
+    assert sr.resolve_open_requests_by_reaction(client, db=db, now=now) == 1
+    resolved = db.get(AccountRequest, (CHAN_1, in_window_ts))
+    assert resolved.resolved_by == "reaction"
+    assert resolved.handler_id == WORKER_1
+    assert db.get(AccountRequest, (CHAN_1, out_of_window_ts)).resolved_at is None
+    assert db.get(AccountRequest, (CHAN_1, no_reaction_ts)).resolved_at is None
+    # Parent lookup only; full thread fetch is skipped.
+    assert all(call["limit"] == 1 for call in client.calls)
+
+
 def test_slack_call_retries_on_429(monkeypatch):
     slept: list[float] = []
     monkeypatch.setattr(sr.time, "sleep", lambda s: slept.append(s))
@@ -818,7 +861,7 @@ def test_slack_call_retries_on_429(monkeypatch):
 
 
 def test_startup_catch_up_respects_recheck_flag(monkeypatch):
-    calls = {"catch_up": 0, "backfill": 0}
+    calls = {"reactions": 0, "catch_up": 0, "backfill": 0}
 
     class DummySession:
         def __enter__(self):
@@ -829,6 +872,10 @@ def test_startup_catch_up_respects_recheck_flag(monkeypatch):
 
     monkeypatch.setattr(sr, "SessionLocal", DummySession)
     monkeypatch.setattr(sr, "prune_old_requests", lambda *a, **kw: 0)
+    monkeypatch.setattr(
+        sr, "resolve_open_requests_by_reaction",
+        lambda *a, **kw: calls.__setitem__("reactions", calls["reactions"] + 1) or 0,
+    )
     monkeypatch.setattr(sr, "catch_up_open_requests", lambda *a, **kw: calls.__setitem__("catch_up", calls["catch_up"] + 1) or 0)
     monkeypatch.setattr(
         sr,
@@ -838,11 +885,11 @@ def test_startup_catch_up_respects_recheck_flag(monkeypatch):
 
     monkeypatch.setattr(settings, "SLACK_RECHECK_OPEN_ON_STARTUP", False)
     sr._run_startup_tasks(object())
-    assert calls == {"catch_up": 0, "backfill": 1}
+    assert calls == {"reactions": 1, "catch_up": 0, "backfill": 1}
 
     monkeypatch.setattr(settings, "SLACK_RECHECK_OPEN_ON_STARTUP", True)
     sr._run_startup_tasks(object())
-    assert calls == {"catch_up": 1, "backfill": 2}
+    assert calls == {"reactions": 2, "catch_up": 1, "backfill": 2}
 
 
 def test_slack_message_url_points_at_exact_message():
