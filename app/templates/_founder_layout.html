@@ -12,8 +12,7 @@
   ] %}
   {% if calc.variable_bonus %}
     {% set sections = [
-      ('forecast', 'forecast', 'forecast', 'Бонус и показатели', (ov.money.bonus|num) ~ ' ' ~ ov.currency),
-      ('tasks', 'tab-tasks', 'tasks', 'Обзор', total),
+      ('tasks', 'tab-tasks', 'tasks', 'Обзор', (ov.money.bonus|num) ~ ' ' ~ ov.currency),
       ('strategic', 'strategic', 'strategic', 'Стратегические задачи', strategic_tasks|length),
       ('analytics', 'issues', 'analytics', 'Замечания', issues|length),
       ('admin', 'closure', 'admin', 'Месяц', month),
@@ -42,6 +41,16 @@
 
   <div class="founder-content">
   <section class="tab-pane{{ ' on' if (default_pane or 'tasks') == 'tasks' }}" data-pane="tasks" id="tab-tasks">
+    {% if calc.variable_bonus %}
+      <section class="card" id="forecast" aria-label="Бонус и показатели">
+        {% include "_forecast.html" %}
+      </section>
+      {% if requests_view %}
+        {% set req_base = '/d/' ~ dept.slug %}
+        {% set req_month = month %}
+        {% include "_sec_requests.html" %}
+      {% endif %}
+    {% endif %}
     {% if user.is_founder and not closed %}
     {% include "_task_assign_form.html" %}
     {% endif %}
@@ -86,9 +95,11 @@
   {% else %}
   <section class="tab-pane" data-pane="analytics">{% include "_sec_issues.html" %}{% if not auto_metrics %}{% include "_sec_metrics.html" %}{% endif %}</section>
   {% endif %}
+  {% if not calc.variable_bonus %}
   <section class="tab-pane{{ ' on' if default_pane == 'forecast' }}" data-pane="forecast">
-    <details class="card" id="forecast"><summary class="h2">{{ 'Бонус и показатели' if calc.variable_bonus else ('Оклад и бонус' if not calc.has_kpi else 'Прогноз и премия') }}</summary>{% include "_forecast.html" %}</details>
+    <details class="card" id="forecast"><summary class="h2">{{ 'Оклад и бонус' if not calc.has_kpi else 'Прогноз и премия' }}</summary>{% include "_forecast.html" %}</details>
   </section>
+  {% endif %}
   <section class="tab-pane" data-pane="admin">{% include "_sec_closure.html" %}{% include "_sec_audit.html" %}{% include "_sec_month.html" %}</section>
   </div>
 </div>

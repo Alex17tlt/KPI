@@ -14,6 +14,7 @@ from app.services.assignments import list_work_items, logs_own_work
 from app.services.daily import today_view
 from app.services.departments import list_departments
 from app.services.months import current_month, rules_of, safe_calc
+from app.services.slack_requests import month_requests_summary
 from app.services.visuals import attention, block_views, is_final, metric_cards, money_split, score
 from app.web import remember_admin_view, render
 
@@ -47,9 +48,14 @@ def dashboard(request: Request, user: User = Depends(current_user), db: Session 
         if current and current.get("calc"):
             current["blocks"] = block_views(current["rules"], current["calc"])
             current["money"] = money_split(current["calc"])
-            current["metric_cards"] = metric_cards(current["rules"], current["calc"])
+            current["metric_cards"] = [
+                c for c in metric_cards(current["rules"], current["calc"])
+                if c["key"] != "fulfilment_percent"
+            ]
             current["today"] = today_view(db, dept, current["rec"], current["calc"],
                                           current["rules"], now=now)
+            if current["calc"].variable_bonus:
+                current["requests_summary"] = month_requests_summary(db, month)
         unclosed = [r.month for r in recs if r.month < month and not r.closure_json]
         att = attention(current.get("calc") if current else None, current.get("rules") if current else None,
                         unclosed, include_overdue=False)

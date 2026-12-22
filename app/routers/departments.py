@@ -23,6 +23,7 @@ from app.services.daily import overdue_custom_tasks, today_view
 from app.services.departments import department_rules
 from app.services.months import current_month, find_month, month_list, review_state, rules_of, safe_calc
 from app.services.rules_edit import diff_rules, format_errors, parse_edits
+from app.services.slack_requests import build_requests_view
 from app.services.task_calendar import task_calendar
 from app.services.visuals import attention, metric_cards, overview
 from app.web import flash, form_dict, form_int, read_task_form, remember_admin_view, render, run_action, run_with_attachment
@@ -33,6 +34,8 @@ router = APIRouter()
 @router.get("/d/{slug}")
 def department_month(request: Request, slug: str, month: str | None = None, status: str = "",
                      block: int | None = None, day: str | None = None,
+                     req_period: str = "month", req_date: str | None = None,
+                     req_channel: str = "", req_handler: str = "",
                      user: User = Depends(current_user), db: Session = Depends(get_db)):
     ensure(can_view_overview(user))
     remember_admin_view(request, user, "founder")
@@ -75,8 +78,13 @@ def department_month(request: Request, slug: str, month: str | None = None, stat
         ctx["task_calendar"] = task_calendar(month, ctx["today"]["date"], day, calc.task_results,
                                              awaiting_ids, block, status, months)
         ctx["overview"] = overview(rules, calc, rec.month, rec.start_date, today)
-        ctx["metric_cards"] = metric_cards(rules, calc)
-        ctx["default_pane"] = "forecast" if calc.variable_bonus else "tasks"
+        ctx["metric_cards"] = [c for c in metric_cards(rules, calc) if c["key"] != "fulfilment_percent"]
+        ctx["default_pane"] = "tasks"
+        if calc.variable_bonus:
+            ctx["requests_view"] = build_requests_view(
+                db, period=req_period, ref_date=req_date,
+                channel_id=req_channel, handler_id=req_handler, month_hint=month,
+            )
         earlier = db.scalars(select(MonthRecord).where(MonthRecord.department_id == dept.id, MonthRecord.month < cur))
         ctx["attention"] = attention(calc, rules, [r.month for r in earlier if not r.closure_json])
     ctx["today_max"] = min(today, last_date(month)).isoformat()

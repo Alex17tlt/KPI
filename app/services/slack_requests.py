@@ -8,13 +8,14 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import math
 import re
 import statistics
 import threading
 import time
 from collections import defaultdict
-from datetime import datetime, timedelta
-from typing import Any, Literal
+from datetime import date, datetime, timedelta
+from typing import Any, Iterable, Literal
 
 from sqlalchemy import delete, select
 from sqlalchemy.exc import IntegrityError
@@ -22,7 +23,7 @@ from sqlalchemy.orm import Session
 
 from app.config import settings
 from app.db import SessionLocal
-from app.engine.calendar import local_date, tz, utcnow
+from app.engine.calendar import first_date, last_date, local_date, month_name, shift_month, tz, utcnow
 from app.llm.client import LLMError, ask
 from app.models import AccountRequest, SlackChannelSync
 
@@ -801,6 +802,599 @@ def stats_for_period(
         end_ts=current.timestamp(),
         channel_id=channel_id,
     )
+
+
+# ── Cached Slack display names & UI view-model ───────────────────────────────
+
+_NAMES_TTL = 3600.0
+_names_lock = threading.Lock()
+_channel_names_cache: dict[str, str] = {}
+_channel_names_expires = 0.0
+_user_names_cache: dict[str, str] = {}
+_user_names_expires: dict[str, float] = {}
+_users_scope_blocked_until = 0.0
+_web_client: Any = None
+
+_WEEKDAYS_SHORT = ("Пн", "Вт", "Ср", "Чт", "Пт", "Сб", "Вс")
+
+
+def _default_web_client() -> Any:
+    global _web_client
+    if not settings.SLACK_BOT_TOKEN:
+        return None
+    if _web_client is None:
+        from slack_sdk import WebClient
+        _web_client = WebClient(token=settings.SLACK_BOT_TOKEN)
+    return _web_client
+
+
+def _is_missing_scope(exc: Exception) -> bool:
+    resp = getattr(exc, "response", None)
+    if resp is None:
+        return False
+    getter = getattr(resp, "get", None)
+    return callable(getter) and getter("error") == "missing_scope"
+
+
+def resolve_channel_names(client: Any = None, *, now: float | None = None) -> dict[str, str]:
+    """Return cached `{channel_id: '#name'}` from Slack `conversations_list`."""
+    global _channel_names_cache, _channel_names_expires
+    ts_now = time.time() if now is None else now
+    with _names_lock:
+        if _channel_names_cache and ts_now < _channel_names_expires:
+            return dict(_channel_names_cache)
+        if ts_now < _channel_names_expires:
+            return {}
+
+    api = client if client is not None else _default_web_client()
+    if api is None:
+        return dict(_channel_names_cache)
+
+    names: dict[str, str] = {}
+    cursor: str | None = None
+    try:
+        while True:
+            kwargs: dict[str, Any] = {
+                "types": "public_channel,private_channel",
+                "exclude_archived": True,
+                "limit": 200,
+            }
+            if cursor:
+                kwargs["cursor"] = cursor
+            resp = api.conversations_list(**kwargs)
+            for ch in resp.get("channels") or []:
+                cid = ch.get("id")
+                name = (ch.get("name") or "").strip()
+                if cid and name:
+                    names[str(cid)] = f"#{name}"
+            cursor = (resp.get("response_metadata") or {}).get("next_cursor")
+            if not cursor:
+                break
+    except Exception as exc:
+        if _is_missing_scope(exc):
+            log.info("slack channel name lookup skipped (missing scope)")
+        else:
+            log.warning("slack channel name lookup failed: %s", exc)
+        with _names_lock:
+            _channel_names_expires = ts_now + _NAMES_TTL
+        return dict(_channel_names_cache)
+
+    with _names_lock:
+        _channel_names_cache = names
+        _channel_names_expires = ts_now + _NAMES_TTL
+    return dict(names)
+
+
+def resolve_user_names(
+    user_ids: Iterable[str],
+    client: Any = None,
+    *,
+    now: float | None = None,
+) -> dict[str, str]:
+    """Return cached `{user_id: display_name}` via Slack `users.info` (falls back to raw ID)."""
+    global _users_scope_blocked_until
+    unique = {str(uid) for uid in user_ids if uid}
+    if not unique:
+        return {}
+
+    ts_now = time.time() if now is None else now
+    api = client if client is not None else _default_web_client()
+
+    result: dict[str, str] = {}
+    missing: list[str] = []
+    with _names_lock:
+        blocked = ts_now < _users_scope_blocked_until
+        for uid in unique:
+            cached = _user_names_cache.get(uid)
+            exp = _user_names_expires.get(uid, 0.0)
+            if cached and ts_now < exp:
+                result[uid] = cached
+            elif not blocked and api is not None and ts_now >= exp:
+                missing.append(uid)
+
+    if api is not None and missing:
+        for uid in missing:
+            try:
+                resp = api.users_info(user=uid)
+                user_obj = resp.get("user") or {}
+                profile = user_obj.get("profile") or {}
+                label = (
+                    (profile.get("display_name") or "").strip()
+                    or (profile.get("real_name") or "").strip()
+                    or (user_obj.get("real_name") or "").strip()
+                    or (user_obj.get("name") or "").strip()
+                )
+                with _names_lock:
+                    if label:
+                        _user_names_cache[uid] = label
+                        result[uid] = label
+                    _user_names_expires[uid] = ts_now + _NAMES_TTL
+            except Exception as exc:
+                if _is_missing_scope(exc):
+                    log.info("slack user name lookup skipped (add users:read bot scope for display names)")
+                    with _names_lock:
+                        _users_scope_blocked_until = ts_now + _NAMES_TTL
+                    break
+                log.warning("slack users.info failed for %s: %s", uid, exc)
+                with _names_lock:
+                    _user_names_expires[uid] = ts_now + _NAMES_TTL
+
+    return {uid: result.get(uid, uid) for uid in unique}
+
+
+def _bar_path(x: float, y: float, w: float, h: float, r: float = 4.0) -> str:
+    """SVG path for a vertical column with rounded top corners and square baseline."""
+    if h <= 0 or w <= 0:
+        return ""
+    rr = min(r, w / 2.0, h)
+    x2 = x + w
+    y2 = y + h
+    return (
+        f"M {x:.1f} {y2:.1f} "
+        f"L {x:.1f} {y + rr:.1f} "
+        f"Q {x:.1f} {y:.1f} {x + rr:.1f} {y:.1f} "
+        f"L {x2 - rr:.1f} {y:.1f} "
+        f"Q {x2:.1f} {y:.1f} {x2:.1f} {y + rr:.1f} "
+        f"L {x2:.1f} {y2:.1f} Z"
+    )
+
+
+def _nice_ceiling(max_val: float, steps: int = 4) -> tuple[float, float]:
+    """Return (axis_max, step) rounded to clean ticks."""
+    if max_val <= 0:
+        return float(steps), 1.0
+    raw = max_val / steps
+    mag = 10 ** math.floor(math.log10(raw))
+    frac = raw / mag
+    if frac <= 1:
+        nice_step = 1 * mag
+    elif frac <= 2:
+        nice_step = 2 * mag
+    elif frac <= 5:
+        nice_step = 5 * mag
+    else:
+        nice_step = 10 * mag
+    return nice_step * steps, nice_step
+
+
+def _chart_axis(max_val: float, *, unit: str = "", as_hours: bool = False) -> tuple[float, list[dict[str, Any]]]:
+    axis_max, step = _nice_ceiling(max_val, steps=4)
+    plot_top, plot_bottom = 20.0, 186.0
+    plot_h = plot_bottom - plot_top
+    ticks: list[dict[str, Any]] = []
+    for i in range(5):
+        val = step * i
+        y = plot_bottom - (val / axis_max) * plot_h if axis_max else plot_bottom
+        if as_hours:
+            hrs = val / 3600.0
+            label = "0" if val == 0 else (f"{int(round(hrs))} ч" if abs(hrs - round(hrs)) < 0.05 else f"{hrs:.1f} ч")
+        elif unit == "min":
+            mins = val / 60.0
+            label = "0" if val == 0 else f"{int(round(mins))} м"
+        else:
+            label = str(int(round(val)))
+        ticks.append({"val": val, "y": round(y, 1), "label": label})
+    return axis_max, ticks
+
+
+def _build_column_chart(
+    buckets: list[dict[str, Any]],
+    value_key: str,
+    *,
+    kind: Literal["count", "duration"],
+    ref_line_val: float | None = None,
+) -> dict[str, Any]:
+    """Compute SVG coordinates for a single-axis column chart (bar width capped at 24px)."""
+    svg_w, svg_h = 720.0, 220.0
+    left, right, top, bottom = 52.0, 706.0, 20.0, 186.0
+    plot_w = right - left
+    plot_h = bottom - top
+
+    raw_vals = [float(b[value_key] or 0.0) for b in buckets]
+    max_raw = max(raw_vals, default=0.0)
+    if ref_line_val is not None:
+        max_raw = max(max_raw, float(ref_line_val))
+
+    if kind == "duration":
+        as_hours = max_raw >= 3 * 3600
+        unit = "" if as_hours else "min"
+        # Ensure minimum 60m ceiling on durations so tiny values look proportional
+        axis_max, ticks = _chart_axis(max(max_raw, 60.0 if max_raw > 0 else 3600.0), unit=unit, as_hours=as_hours)
+    else:
+        axis_max, ticks = _chart_axis(max(max_raw, 4.0), unit="")
+
+    n = max(1, len(buckets))
+    slot_w = plot_w / n
+    bar_w = min(24.0, max(4.0, slot_w * 0.62))
+    label_every = 1 if n <= 12 else (2 if n <= 24 else 5)
+
+    peak_idx = -1
+    peak_val = 0.0
+    if any(v > 0 for v in raw_vals):
+        for idx, v in enumerate(raw_vals):
+            if v > peak_val:
+                peak_val = v
+                peak_idx = idx
+
+    bars: list[dict[str, Any]] = []
+    for idx, b in enumerate(buckets):
+        val = raw_vals[idx]
+        cx = left + slot_w * (idx + 0.5)
+        bx = cx - bar_w / 2.0
+        bh = (val / axis_max) * plot_h if (axis_max > 0 and val > 0) else 0.0
+        if 0 < bh < 2.0:
+            bh = 2.0
+        by = bottom - bh
+        show_x = (idx % label_every == 0) or (idx == n - 1 and (idx % label_every) >= label_every // 2 + 1)
+        bars.append({
+            **b,
+            "val": val,
+            "x": round(bx, 1),
+            "y": round(by, 1),
+            "w": round(bar_w, 1),
+            "h": round(bh, 1),
+            "cx": round(cx, 1),
+            "hit_x": round(left + slot_w * idx, 1),
+            "hit_w": round(slot_w, 1),
+            "path": _bar_path(bx, by, bar_w, bh, r=4.0),
+            "show_x": show_x,
+            "show_peak": idx == peak_idx and val > 0,
+        })
+
+    ref_y: float | None = None
+    if ref_line_val is not None and ref_line_val > 0 and axis_max > 0:
+        ref_y = round(bottom - (ref_line_val / axis_max) * plot_h, 1)
+
+    return {
+        "svg_w": int(svg_w),
+        "svg_h": int(svg_h),
+        "left": left,
+        "right": right,
+        "top": top,
+        "bottom": bottom,
+        "ticks": ticks,
+        "bars": bars,
+        "has_data": any(v > 0 for v in raw_vals),
+        "ref_y": ref_y,
+        "ref_val": ref_line_val,
+    }
+
+
+def _parse_period_bounds(
+    period: str,
+    ref_date: str | None,
+    month_hint: str | None,
+    now: datetime,
+) -> tuple[str, date, date, str, str, str, str, str]:
+    """Return (period, start_day, end_day_exclusive, input_value, prev_ref, next_ref, range_label, input_type)."""
+    zone_name = settings.TIMEZONE
+    today = local_date(now, zone_name)
+    norm_period = period if period in ("day", "week", "month") else "month"
+    raw_ref = (ref_date or "").strip()
+
+    if norm_period == "month":
+        m = ""
+        if re.match(r"^\d{4}-(0[1-9]|1[0-2])", raw_ref):
+            m = raw_ref[:7]
+        elif month_hint and re.match(r"^\d{4}-(0[1-9]|1[0-2])$", month_hint):
+            m = month_hint
+        else:
+            m = today.strftime("%Y-%m")
+        start_day = first_date(m)
+        end_day = last_date(m) + timedelta(days=1)
+        prev_ref = shift_month(m, -1)
+        next_ref = shift_month(m, 1)
+        label = f"{month_name(m)} {m[:4]}"
+        return norm_period, start_day, end_day, m, prev_ref, next_ref, label, "month"
+
+    anchor = today
+    if re.match(r"^\d{4}-\d{2}-\d{2}$", raw_ref):
+        try:
+            anchor = date.fromisoformat(raw_ref)
+        except ValueError:
+            anchor = today
+    elif re.match(r"^\d{4}-(0[1-9]|1[0-2])$", raw_ref):
+        anchor = first_date(raw_ref)
+
+    if norm_period == "week":
+        start_day = anchor - timedelta(days=anchor.weekday())
+        end_day = start_day + timedelta(days=7)
+        prev_ref = (start_day - timedelta(days=7)).isoformat()
+        next_ref = (start_day + timedelta(days=7)).isoformat()
+        last_d = end_day - timedelta(days=1)
+        label = f"{start_day:%d.%m} — {last_d:%d.%m.%Y}"
+        return norm_period, start_day, end_day, start_day.isoformat(), prev_ref, next_ref, label, "date"
+
+    start_day = anchor
+    end_day = anchor + timedelta(days=1)
+    prev_ref = (start_day - timedelta(days=1)).isoformat()
+    next_ref = (start_day + timedelta(days=1)).isoformat()
+    label = f"{start_day:%d.%m.%Y}"
+    return norm_period, start_day, end_day, start_day.isoformat(), prev_ref, next_ref, label, "date"
+
+
+def month_requests_summary(db: Session, month: str) -> dict[str, Any]:
+    """Compact request counts & avg resolution time for a YYYY-MM month (for /dashboard)."""
+    zone = tz(settings.TIMEZONE)
+    start_d = first_date(month)
+    end_d = last_date(month) + timedelta(days=1)
+    start_ts = datetime(start_d.year, start_d.month, start_d.day, tzinfo=zone).timestamp()
+    end_ts = datetime(end_d.year, end_d.month, end_d.day, tzinfo=zone).timestamp()
+    stats = get_request_stats(db, start_ts=start_ts, end_ts=end_ts)
+    return {
+        "month": month,
+        "created_count": stats["created_count"],
+        "resolved_count": stats["resolved_count"],
+        "open_count": stats["open_count"],
+        "avg_resolution_seconds": stats["avg_resolution_seconds"],
+    }
+
+
+def build_requests_view(
+    db: Session,
+    *,
+    period: str = "month",
+    ref_date: str | None = None,
+    channel_id: str = "",
+    handler_id: str = "",
+    month_hint: str | None = None,
+    now: datetime | None = None,
+    client: Any = None,
+) -> dict[str, Any]:
+    """Build complete filterable view-model for `_sec_requests.html` (no % fulfilled metric)."""
+    current = now or utcnow()
+    zone = tz(settings.TIMEZONE)
+    norm_period, start_day, end_day, input_value, prev_ref, next_ref, range_label, input_type = (
+        _parse_period_bounds(period, ref_date, month_hint, current)
+    )
+    start_dt = datetime(start_day.year, start_day.month, start_day.day, tzinfo=zone)
+    end_dt = datetime(end_day.year, end_day.month, end_day.day, tzinfo=zone)
+    start_ts = start_dt.timestamp()
+    end_ts = end_dt.timestamp()
+
+    sel_channel = (channel_id or "").strip()
+    sel_handler = (handler_id or "").strip()
+
+    # Collect filter dropdown options across all saved requests (never narrowed by current selection)
+    all_channel_ids = set(db.scalars(select(AccountRequest.channel_id).distinct()))
+    all_handler_ids = set(settings.SLACK_WORKER_IDS) | {
+        h for h in db.scalars(select(AccountRequest.handler_id).distinct()) if h
+    }
+
+    created_stmt = select(AccountRequest).where(
+        AccountRequest.created_at >= start_ts,
+        AccountRequest.created_at < end_ts,
+    )
+    resolved_stmt = select(AccountRequest).where(
+        AccountRequest.resolved_at.is_not(None),
+        AccountRequest.resolved_at >= start_ts,
+        AccountRequest.resolved_at < end_ts,
+    )
+    open_stmt = select(AccountRequest).where(AccountRequest.resolved_at.is_(None))
+    recent_stmt = select(AccountRequest).where(
+        (AccountRequest.created_at >= start_ts) & (AccountRequest.created_at < end_ts)
+        | (
+            AccountRequest.resolved_at.is_not(None)
+            & (AccountRequest.resolved_at >= start_ts)
+            & (AccountRequest.resolved_at < end_ts)
+        )
+    )
+
+    if sel_channel:
+        created_stmt = created_stmt.where(AccountRequest.channel_id == sel_channel)
+        resolved_stmt = resolved_stmt.where(AccountRequest.channel_id == sel_channel)
+        open_stmt = open_stmt.where(AccountRequest.channel_id == sel_channel)
+        recent_stmt = recent_stmt.where(AccountRequest.channel_id == sel_channel)
+
+    if sel_handler:
+        created_stmt = created_stmt.where(AccountRequest.handler_id == sel_handler)
+        resolved_stmt = resolved_stmt.where(AccountRequest.handler_id == sel_handler)
+        open_stmt = open_stmt.where(AccountRequest.handler_id == sel_handler)
+        recent_stmt = recent_stmt.where(AccountRequest.handler_id == sel_handler)
+
+    created_rows = list(db.scalars(created_stmt))
+    resolved_rows = list(db.scalars(resolved_stmt))
+    open_rows = list(db.scalars(open_stmt))
+    recent_rows = list(db.scalars(recent_stmt.order_by(AccountRequest.created_at.desc()).limit(30)))
+
+    user_ids_needed = set(all_handler_ids)
+    for r in recent_rows:
+        user_ids_needed.add(r.requester_id)
+        if r.handler_id:
+            user_ids_needed.add(r.handler_id)
+
+    channel_names = resolve_channel_names(client=client)
+    user_names = resolve_user_names(user_ids_needed, client=client)
+
+    resolution_durations = [
+        max(0.0, r.resolved_at - r.created_at)
+        for r in resolved_rows
+        if r.resolved_at is not None
+    ]
+    first_response_durations = [
+        max(0.0, r.first_response_at - r.created_at)
+        for r in created_rows
+        if r.first_response_at is not None
+    ]
+
+    stats = {
+        "created_count": len(created_rows),
+        "resolved_count": len(resolved_rows),
+        "open_count": len(open_rows),
+        "avg_resolution_seconds": _avg(resolution_durations),
+        "median_resolution_seconds": _median(resolution_durations),
+        "avg_first_response_seconds": _avg(first_response_durations),
+    }
+
+    # Build time buckets
+    if norm_period == "day":
+        bucket_defs = [
+            (h, f"{h:02d}", f"{start_day:%d.%m} {h:02d}:00–{h:02d}:59")
+            for h in range(24)
+        ]
+
+        def bucket_key(ts_val: float) -> int:
+            return datetime.fromtimestamp(ts_val, tz=zone).hour
+    elif norm_period == "week":
+        bucket_defs = []
+        for offset in range(7):
+            d = start_day + timedelta(days=offset)
+            bucket_defs.append((d.isoformat(), _WEEKDAYS_SHORT[offset], f"{_WEEKDAYS_SHORT[offset]}, {d:%d.%m}"))
+
+        def bucket_key(ts_val: float) -> str:
+            return datetime.fromtimestamp(ts_val, tz=zone).date().isoformat()
+    else:
+        n_days = (end_day - start_day).days
+        bucket_defs = []
+        for offset in range(n_days):
+            d = start_day + timedelta(days=offset)
+            bucket_defs.append((d.isoformat(), str(d.day), f"{d:%d.%m.%Y}"))
+
+        def bucket_key(ts_val: float) -> str:
+            return datetime.fromtimestamp(ts_val, tz=zone).date().isoformat()
+
+    created_by_bucket: dict[Any, int] = defaultdict(int)
+    resolved_by_bucket: dict[Any, list[float]] = defaultdict(list)
+    for r in created_rows:
+        created_by_bucket[bucket_key(r.created_at)] += 1
+    for r in resolved_rows:
+        if r.resolved_at is not None:
+            resolved_by_bucket[bucket_key(r.resolved_at)].append(max(0.0, r.resolved_at - r.created_at))
+
+    buckets: list[dict[str, Any]] = []
+    for key, label, full_label in bucket_defs:
+        durs = resolved_by_bucket.get(key, [])
+        buckets.append({
+            "key": str(key),
+            "label": label,
+            "full_label": full_label,
+            "created_count": created_by_bucket.get(key, 0),
+            "resolved_count": len(durs),
+            "avg_resolution_seconds": _avg(durs),
+            "median_resolution_seconds": _median(durs),
+        })
+
+    volume_chart = _build_column_chart(buckets, "created_count", kind="count")
+    speed_chart = _build_column_chart(
+        buckets,
+        "avg_resolution_seconds",
+        kind="duration",
+        ref_line_val=stats["median_resolution_seconds"],
+    )
+
+    # Breakdowns
+    handler_durs: dict[str, list[float]] = defaultdict(list)
+    for r in resolved_rows:
+        if r.handler_id and r.resolved_at is not None:
+            handler_durs[r.handler_id].append(max(0.0, r.resolved_at - r.created_at))
+
+    max_handler_cnt = max((len(v) for v in handler_durs.values()), default=0)
+    by_handler = [
+        {
+            "handler_id": hid,
+            "name": user_names.get(hid, hid),
+            "resolved_count": len(durs),
+            "bar_pct": round(100.0 * len(durs) / max_handler_cnt, 1) if max_handler_cnt else 0.0,
+            "avg_resolution_seconds": _avg(durs),
+            "median_resolution_seconds": _median(durs),
+        }
+        for hid, durs in handler_durs.items()
+    ]
+    by_handler.sort(key=lambda item: (-item["resolved_count"], item["name"].lower()))
+
+    chan_counts: dict[str, dict[str, int]] = defaultdict(
+        lambda: {"created_count": 0, "resolved_count": 0, "open_count": 0}
+    )
+    for r in created_rows:
+        chan_counts[r.channel_id]["created_count"] += 1
+    for r in resolved_rows:
+        chan_counts[r.channel_id]["resolved_count"] += 1
+    for r in open_rows:
+        chan_counts[r.channel_id]["open_count"] += 1
+
+    max_chan_cnt = max((c["created_count"] for c in chan_counts.values()), default=0)
+    by_channel = [
+        {
+            "channel_id": cid,
+            "name": channel_names.get(cid, cid),
+            **counts,
+            "bar_pct": round(100.0 * counts["created_count"] / max_chan_cnt, 1) if max_chan_cnt else 0.0,
+        }
+        for cid, counts in chan_counts.items()
+    ]
+    by_channel.sort(key=lambda item: (-item["created_count"], item["name"].lower()))
+
+    recent = []
+    for r in recent_rows:
+        text = (r.text or "").replace("\n", " ").strip()
+        if len(text) > 140:
+            text = text[:139].rstrip() + "…"
+        created_dt = datetime.fromtimestamp(r.created_at, tz=zone)
+        first_resp = (
+            max(0.0, r.first_response_at - r.created_at) if r.first_response_at is not None else None
+        )
+        res_dur = (
+            max(0.0, r.resolved_at - r.created_at) if r.resolved_at is not None else None
+        )
+        recent.append({
+            "created_label": created_dt.strftime("%d.%m %H:%M"),
+            "channel_name": channel_names.get(r.channel_id, r.channel_id),
+            "requester_name": user_names.get(r.requester_id, r.requester_id),
+            "handler_name": user_names.get(r.handler_id, r.handler_id) if r.handler_id else "—",
+            "text": text,
+            "first_response_seconds": first_resp,
+            "resolution_seconds": res_dur,
+            "status": "resolved" if r.resolved_at is not None else "open",
+        })
+
+    channels = sorted(
+        [{"id": cid, "name": channel_names.get(cid, cid)} for cid in all_channel_ids],
+        key=lambda x: x["name"].lower(),
+    )
+    handlers = sorted(
+        [{"id": hid, "name": user_names.get(hid, hid)} for hid in all_handler_ids],
+        key=lambda x: x["name"].lower(),
+    )
+
+    return {
+        "period": norm_period,
+        "input_type": input_type,
+        "input_value": input_value,
+        "prev_ref": prev_ref,
+        "next_ref": next_ref,
+        "range_label": range_label,
+        "channel_id": sel_channel,
+        "handler_id": sel_handler,
+        "stats": stats,
+        "buckets": buckets,
+        "volume_chart": volume_chart,
+        "speed_chart": speed_chart,
+        "by_handler": by_handler,
+        "by_channel": by_channel,
+        "recent": recent,
+        "channels": channels,
+        "handlers": handlers,
+    }
 
 
 # ── Socket Mode lifecycle ────────────────────────────────────────────────────

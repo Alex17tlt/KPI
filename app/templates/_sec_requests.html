@@ -1,0 +1,288 @@
+{% set rv = requests_view %}
+{% set base = req_base | default('/requests') %}
+{% set st = rv.stats %}
+{% macro q_url(period=rv.period, ref=rv.input_value, ch=rv.channel_id, hd=rv.handler_id) -%}
+  {{- base -}}?{%- if req_month %}month={{ req_month | urlencode }}&amp;{% endif -%}req_period={{ period }}&amp;req_date={{ ref | urlencode }}{% if ch %}&amp;req_channel={{ ch | urlencode }}{% endif %}{% if hd %}&amp;req_handler={{ hd | urlencode }}{% endif %}
+{%- endmacro %}
+
+<section class="card req-panel" id="buying-requests" aria-labelledby="req-panel-title">
+  <header class="req-head">
+    <div>
+      <h2 id="req-panel-title">Заявки баинга</h2>
+      <p class="muted small">
+        {{ rv.range_label }}{% if rv.handler_id %} · фильтр по сотруднику{% endif %}{% if rv.channel_id %} · фильтр по чату{% endif %}
+      </p>
+    </div>
+  </header>
+
+  <form method="get" action="{{ base }}" class="req-filters" aria-label="Фильтры заявок">
+    {% if req_month %}<input type="hidden" name="month" value="{{ req_month }}">{% endif %}
+    <input type="hidden" name="req_period" value="{{ rv.period }}">
+
+    <div class="req-period-tabs" role="tablist" aria-label="Период">
+      <a href="{{ q_url(period='day', ref='') }}" class="req-tab{{ ' on' if rv.period == 'day' }}" role="tab" aria-selected="{{ 'true' if rv.period == 'day' else 'false' }}">День</a>
+      <a href="{{ q_url(period='week', ref='') }}" class="req-tab{{ ' on' if rv.period == 'week' }}" role="tab" aria-selected="{{ 'true' if rv.period == 'week' else 'false' }}">Неделя</a>
+      <a href="{{ q_url(period='month', ref=req_month or '') }}" class="req-tab{{ ' on' if rv.period == 'month' }}" role="tab" aria-selected="{{ 'true' if rv.period == 'month' else 'false' }}">Месяц</a>
+    </div>
+
+    <div class="req-date-nav">
+      <a class="btn req-step" href="{{ q_url(ref=rv.prev_ref) }}" aria-label="Предыдущий период">←</a>
+      <input type="{{ rv.input_type }}" name="req_date" value="{{ rv.input_value }}" aria-label="Дата или месяц" onchange="this.form.submit()">
+      <a class="btn req-step" href="{{ q_url(ref=rv.next_ref) }}" aria-label="Следующий период">→</a>
+    </div>
+
+    <select name="req_channel" aria-label="Чат" onchange="this.form.submit()">
+      <option value="">Все чаты</option>
+      {% for ch in rv.channels %}
+      <option value="{{ ch.id }}"{{ ' selected' if ch.id == rv.channel_id }}>{{ ch.name }}</option>
+      {% endfor %}
+    </select>
+
+    <select name="req_handler" aria-label="Сотрудник" onchange="this.form.submit()">
+      <option value="">Все сотрудники</option>
+      {% for h in rv.handlers %}
+      <option value="{{ h.id }}"{{ ' selected' if h.id == rv.handler_id }}>{{ h.name }}</option>
+      {% endfor %}
+    </select>
+  </form>
+
+  <div class="stats req-stats">
+    <div class="stat-main"><b>{{ st.created_count }}</b><span>Заявок за период</span></div>
+    <div class="stat-main"><b>{{ st.resolved_count }}</b><span>Решено за период</span></div>
+    <div><b>{{ st.avg_resolution_seconds | dur }}</b><span>Среднее время решения</span></div>
+    <div><b>{{ st.median_resolution_seconds | dur }}</b><span>Медиана решения</span></div>
+    <div><b>{{ st.avg_first_response_seconds | dur }}</b><span>Первый ответ (среднее)</span></div>
+    <div><b>{{ st.open_count }}</b><span>Сейчас в работе</span></div>
+  </div>
+
+  <div class="req-charts">
+    {% set vc = rv.volume_chart %}
+    <figure class="req-chart-card">
+      <div class="req-chart-head">
+        <h3>Количество заявок</h3>
+        <span class="muted small">по {{ 'часам' if rv.period == 'day' else 'дням' }}</span>
+      </div>
+      <div class="req-chart-wrap" data-req-chart>
+        <svg viewBox="0 0 {{ vc.svg_w }} {{ vc.svg_h }}" class="req-svg" role="img" aria-label="Количество заявок за {{ rv.range_label }}">
+          {% for t in vc.ticks %}
+            <line x1="{{ vc.left }}" y1="{{ t.y }}" x2="{{ vc.right }}" y2="{{ t.y }}" class="req-grid"/>
+            <text x="{{ vc.left - 8 }}" y="{{ t.y + 4 }}" text-anchor="end" class="req-axis">{{ t.label }}</text>
+          {% endfor %}
+          {% for b in vc.bars %}
+            <g class="req-bar-group" tabindex="0"
+               data-tip-title="{{ b.full_label }}"
+               data-tip-val="{{ b.created_count }}"
+               data-tip-sub="заявок поступило · решено: {{ b.resolved_count }}">
+              {% if b.path %}<path d="{{ b.path }}" class="req-bar"/>{% endif %}
+              {% if b.show_peak %}<text x="{{ b.cx }}" y="{{ b.y - 6 }}" text-anchor="middle" class="req-val">{{ b.created_count }}</text>{% endif %}
+              {% if b.show_x %}<text x="{{ b.cx }}" y="{{ vc.bottom + 18 }}" text-anchor="middle" class="req-axis">{{ b.label }}</text>{% endif %}
+              <rect x="{{ b.hit_x }}" y="{{ vc.top }}" width="{{ b.hit_w }}" height="{{ vc.bottom - vc.top }}" class="req-hit"/>
+            </g>
+          {% endfor %}
+        </svg>
+        <div class="req-tooltip" role="status" aria-live="polite" hidden></div>
+        {% if not vc.has_data %}<p class="req-empty-note muted small">Нет поступивших заявок за выбранный период.</p>{% endif %}
+      </div>
+      <details class="req-table-fold">
+        <summary>Таблица</summary>
+        <div class="scroll">
+          <table class="req-table">
+            <thead><tr><th>Период</th><th class="num">Поступило</th><th class="num">Решено</th></tr></thead>
+            <tbody>
+            {% for b in rv.buckets %}
+              <tr><td>{{ b.full_label }}</td><td class="num">{{ b.created_count }}</td><td class="num">{{ b.resolved_count }}</td></tr>
+            {% endfor %}
+            </tbody>
+          </table>
+        </div>
+      </details>
+    </figure>
+
+    {% set sc = rv.speed_chart %}
+    <figure class="req-chart-card">
+      <div class="req-chart-head">
+        <h3>Среднее время решения</h3>
+        <span class="muted small">по дате решения</span>
+      </div>
+      <div class="req-chart-wrap" data-req-chart>
+        <svg viewBox="0 0 {{ sc.svg_w }} {{ sc.svg_h }}" class="req-svg" role="img" aria-label="Среднее время решения заявок за {{ rv.range_label }}">
+          {% for t in sc.ticks %}
+            <line x1="{{ sc.left }}" y1="{{ t.y }}" x2="{{ sc.right }}" y2="{{ t.y }}" class="req-grid"/>
+            <text x="{{ sc.left - 8 }}" y="{{ t.y + 4 }}" text-anchor="end" class="req-axis">{{ t.label }}</text>
+          {% endfor %}
+          {% for b in sc.bars %}
+            <g class="req-bar-group" tabindex="0"
+               data-tip-title="{{ b.full_label }}"
+               data-tip-val="{{ b.avg_resolution_seconds | dur }}"
+               data-tip-sub="{% if b.resolved_count %}решено: {{ b.resolved_count }} · медиана: {{ b.median_resolution_seconds | dur }}{% else %}решений не было{% endif %}">
+              {% if b.path %}<path d="{{ b.path }}" class="req-bar"/>{% endif %}
+              {% if b.show_peak %}<text x="{{ b.cx }}" y="{{ b.y - 6 }}" text-anchor="middle" class="req-val">{{ b.avg_resolution_seconds | dur }}</text>{% endif %}
+              {% if b.show_x %}<text x="{{ b.cx }}" y="{{ sc.bottom + 18 }}" text-anchor="middle" class="req-axis">{{ b.label }}</text>{% endif %}
+              <rect x="{{ b.hit_x }}" y="{{ sc.top }}" width="{{ b.hit_w }}" height="{{ sc.bottom - sc.top }}" class="req-hit"/>
+            </g>
+          {% endfor %}
+          {% if sc.ref_y is not none %}
+            <line x1="{{ sc.left }}" y1="{{ sc.ref_y }}" x2="{{ sc.right }}" y2="{{ sc.ref_y }}" class="req-ref-line"/>
+            <text x="{{ sc.right }}" y="{{ sc.ref_y - 5 }}" text-anchor="end" class="req-ref-label">Медиана {{ sc.ref_val | dur }}</text>
+          {% endif %}
+        </svg>
+        <div class="req-tooltip" role="status" aria-live="polite" hidden></div>
+        {% if not sc.has_data %}<p class="req-empty-note muted small">Нет решённых заявок за выбранный период.</p>{% endif %}
+      </div>
+      <details class="req-table-fold">
+        <summary>Таблица</summary>
+        <div class="scroll">
+          <table class="req-table">
+            <thead><tr><th>Период</th><th class="num">Решено</th><th class="num">Среднее</th><th class="num">Медиана</th></tr></thead>
+            <tbody>
+            {% for b in rv.buckets %}
+              <tr><td>{{ b.full_label }}</td><td class="num">{{ b.resolved_count }}</td><td class="num">{{ b.avg_resolution_seconds | dur }}</td><td class="num">{{ b.median_resolution_seconds | dur }}</td></tr>
+            {% endfor %}
+            </tbody>
+          </table>
+        </div>
+      </details>
+    </figure>
+  </div>
+
+  <div class="req-breakdowns">
+    <div class="req-breakdown-card">
+      <h3>По сотрудникам</h3>
+      {% if rv.by_handler %}
+      <ul class="req-meter-list">
+        {% for h in rv.by_handler %}
+        <li>
+          <div class="req-meter-top">
+            <span class="req-meter-name">{{ h.name }}</span>
+            <span class="req-meter-val"><b>{{ h.resolved_count }}</b> <span class="muted small">· ср. {{ h.avg_resolution_seconds | dur }} · мед. {{ h.median_resolution_seconds | dur }}</span></span>
+          </div>
+          <div class="req-meter-track"><span class="req-meter-fill" style="width: {{ h.bar_pct }}%"></span></div>
+        </li>
+        {% endfor %}
+      </ul>
+      {% else %}<p class="muted small">Нет решённых заявок за этот период.</p>{% endif %}
+    </div>
+
+    <div class="req-breakdown-card">
+      <h3>По чатам</h3>
+      {% if rv.by_channel %}
+      <ul class="req-meter-list">
+        {% for c in rv.by_channel %}
+        <li>
+          <div class="req-meter-top">
+            <span class="req-meter-name">{{ c.name }}</span>
+            <span class="req-meter-val"><b>{{ c.created_count }}</b> <span class="muted small">· решено {{ c.resolved_count }}{% if c.open_count %} · в работе {{ c.open_count }}{% endif %}</span></span>
+          </div>
+          <div class="req-meter-track"><span class="req-meter-fill" style="width: {{ c.bar_pct }}%"></span></div>
+        </li>
+        {% endfor %}
+      </ul>
+      {% else %}<p class="muted small">Нет заявок за этот период.</p>{% endif %}
+    </div>
+  </div>
+
+  <details class="req-recent-fold">
+    <summary>Последние заявки <span class="muted">({{ rv.recent | length }})</span></summary>
+    {% if rv.recent %}
+    <div class="scroll">
+      <table class="req-table">
+        <thead>
+          <tr>
+            <th>Дата</th>
+            <th>Чат</th>
+            <th>Запрос</th>
+            <th>Сотрудник</th>
+            <th class="num">Ответ</th>
+            <th class="num">Решение</th>
+            <th>Статус</th>
+          </tr>
+        </thead>
+        <tbody>
+        {% for r in rv.recent %}
+          <tr>
+            <td class="req-nowrap">{{ r.created_label }}</td>
+            <td class="req-nowrap">{{ r.channel_name }}</td>
+            <td class="req-text-cell">{{ r.text }}</td>
+            <td class="req-nowrap">{{ r.handler_name }}</td>
+            <td class="num req-nowrap">{{ r.first_response_seconds | dur }}</td>
+            <td class="num req-nowrap">{{ r.resolution_seconds | dur }}</td>
+            <td class="req-nowrap">
+              <span class="vstate {{ 'vstate-good' if r.status == 'resolved' else 'vstate-warn' }}">{{ 'Решено' if r.status == 'resolved' else 'В работе' }}</span>
+            </td>
+          </tr>
+        {% endfor %}
+        </tbody>
+      </table>
+    </div>
+    {% else %}<p class="muted small">Заявок за выбранный период нет.</p>{% endif %}
+  </details>
+</section>
+
+<script>
+  (function () {
+    document.querySelectorAll('[data-req-chart]').forEach(function (wrap) {
+      if (wrap.dataset.bound) return;
+      wrap.dataset.bound = '1';
+      var tip = wrap.querySelector('.req-tooltip');
+      if (!tip) return;
+
+      function fill(group) {
+        while (tip.firstChild) tip.removeChild(tip.firstChild);
+        var title = document.createElement('div');
+        title.className = 'req-tip-title';
+        title.textContent = group.dataset.tipTitle || '';
+        var row = document.createElement('div');
+        row.className = 'req-tip-val';
+        var key = document.createElement('span');
+        key.className = 'req-tip-key';
+        var val = document.createElement('strong');
+        val.textContent = group.dataset.tipVal || '';
+        row.appendChild(key);
+        row.appendChild(val);
+        var sub = document.createElement('div');
+        sub.className = 'req-tip-sub';
+        sub.textContent = group.dataset.tipSub || '';
+        tip.appendChild(title);
+        tip.appendChild(row);
+        if (sub.textContent) tip.appendChild(sub);
+      }
+
+      function place(clientX, clientY) {
+        var rect = wrap.getBoundingClientRect();
+        var x = clientX - rect.left + 12;
+        var y = clientY - rect.top - tip.offsetHeight - 10;
+        if (x + tip.offsetWidth > rect.width - 8) x = Math.max(8, clientX - rect.left - tip.offsetWidth - 12);
+        if (y < 4) y = Math.min(rect.height - tip.offsetHeight - 4, clientY - rect.top + 14);
+        tip.style.left = x + 'px';
+        tip.style.top = Math.max(4, y) + 'px';
+      }
+
+      wrap.querySelectorAll('.req-bar-group').forEach(function (g) {
+        g.addEventListener('pointerenter', function (e) {
+          g.classList.add('is-hover');
+          fill(g);
+          tip.hidden = false;
+          place(e.clientX, e.clientY);
+        });
+        g.addEventListener('pointermove', function (e) {
+          if (!tip.hidden) place(e.clientX, e.clientY);
+        });
+        g.addEventListener('pointerleave', function () {
+          g.classList.remove('is-hover');
+          tip.hidden = true;
+        });
+        g.addEventListener('focus', function () {
+          g.classList.add('is-hover');
+          fill(g);
+          tip.hidden = false;
+          var gr = g.getBoundingClientRect();
+          place(gr.left + gr.width / 2, gr.top + 12);
+        });
+        g.addEventListener('blur', function () {
+          g.classList.remove('is-hover');
+          tip.hidden = true;
+        });
+      });
+    });
+  })();
+</script>

@@ -1,0 +1,13 @@
+{% extends "base.html" %}
+{% block title %}Заявки баинга{% endblock %}
+{% block content %}
+<div class="page-head">
+  <div>
+    <h1>Заявки баинга</h1>
+    <p class="muted small">Количество и скорость решения заявок из Slack-чатов.</p>
+  </div>
+</div>
+{% set req_base = '/requests' %}
+{% set req_month = '' %}
+{% include "_sec_requests.html" %}
+{% endblock %}

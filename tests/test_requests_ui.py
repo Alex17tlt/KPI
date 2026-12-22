@@ -1,0 +1,175 @@
+"""Tests for the buying-requests visual overview, /requests page, name caching, and duration formatting."""
+from __future__ import annotations
+
+from datetime import datetime, timezone
+
+import pytest
+from fastapi.testclient import TestClient
+from sqlalchemy import create_engine
+from sqlalchemy.orm import sessionmaker
+from sqlalchemy.pool import StaticPool
+
+from app.config import settings
+from app.db import Base, get_db
+from app.main import app
+from app.models import AccountRequest, Department, User
+from app.rules import load_template
+from app.security import hash_password
+from app.services import slack_requests as sr
+from app.web import _dur
+
+
+@pytest.fixture()
+def ui_env(monkeypatch):
+    eng = create_engine("sqlite://", connect_args={"check_same_thread": False}, poolclass=StaticPool)
+    Base.metadata.create_all(eng)
+    maker = sessionmaker(bind=eng)
+    s = maker()
+
+    other_dept = Department(
+        slug="finance", name="Финансы", kpi_holder="Даниил",
+        rules_json=load_template("finance_notion5").model_dump(mode="json"),
+    )
+    acc_dept = Department(
+        slug="akkaunting", name="Аккаунтинг", kpi_holder="Олеся",
+        rules_json=load_template("accounting_olesya").model_dump(mode="json"),
+    )
+    s.add_all([other_dept, acc_dept])
+    s.flush()
+
+    s.add_all([
+        User(email="admin@x.io", password_hash=hash_password("pass-word-1"), role="admin", status="active",
+             full_name="Админ"),
+        User(email="fin@x.io", password_hash=hash_password("pass-word-1"), role="employee", status="active",
+             department_id=other_dept.id, full_name="Даниил"),
+        User(email="viewer@x.io", password_hash=hash_password("pass-word-1"), role="viewer", status="active",
+             full_name="Наблюдатель"),
+    ])
+
+    t_day = datetime(2026, 12, 16, 10, 0, tzinfo=timezone.utc).timestamp()   # 13:00 MSK
+    t_week = datetime(2026, 12, 14, 9, 0, tzinfo=timezone.utc).timestamp()   # Mon
+    t_month = datetime(2026, 12, 3, 9, 0, tzinfo=timezone.utc).timestamp()
+
+    s.add_all([
+        AccountRequest(channel_id="C1", ts="1", requester_id="UB1", handler_id="UW1",
+                       text="Замените прокси", created_at=t_day, first_response_at=t_day + 180,
+                       resolved_at=t_day + 900, resolved_by="phrase"),
+        AccountRequest(channel_id="C2", ts="2", requester_id="UB2", handler_id="UW2",
+                       text="Нужен бан", created_at=t_week, first_response_at=t_week + 300,
+                       resolved_at=t_week + 3600, resolved_by="llm"),
+        AccountRequest(channel_id="C1", ts="3", requester_id="UB1", handler_id=None,
+                       text="Селфи по аккаунту", created_at=t_month, resolved_at=None),
+    ])
+    s.commit()
+
+    # Reset name caches and stub Slack tokens off
+    monkeypatch.setattr(settings, "SLACK_BOT_TOKEN", "")
+    monkeypatch.setattr(settings, "SLACK_WORKER_IDS", frozenset({"UW1", "UW2"}))
+    monkeypatch.setattr(sr, "_channel_names_cache", {"C1": "#группа-nzd", "C2": "#группа-rdp"})
+    monkeypatch.setattr(sr, "_channel_names_expires", 9e12)
+    monkeypatch.setattr(sr, "_user_names_cache", {"UW1": "Олеся", "UW2": "Иван", "UB1": "Баер 1", "UB2": "Баер 2"})
+    monkeypatch.setattr(sr, "_user_names_expires", {"UW1": 9e12, "UW2": 9e12, "UB1": 9e12, "UB2": 9e12})
+    monkeypatch.setattr(sr, "_users_scope_blocked_until", 0.0)
+
+    def override():
+        ss = maker()
+        try:
+            yield ss
+        finally:
+            ss.close()
+
+    app.dependency_overrides[get_db] = override
+    with TestClient(app) as c:
+        yield c, s
+    s.close()
+    app.dependency_overrides.pop(get_db, None)
+
+
+def _login(c, email):
+    assert c.post("/login", data={"email": email, "password": "pass-word-1"}, follow_redirects=False).status_code == 303
+
+
+def test_dur_filter():
+    assert _dur(None) == "—"
+    assert _dur(0) == "0 мин"
+    assert _dur(25) == "<1 мин"
+    assert _dur(900) == "15 мин"
+    assert _dur(3600) == "1 ч"
+    assert _dur(4500) == "1 ч 15 мин"
+    assert _dur(90000) == "1 д 1 ч"
+
+
+def test_requests_page_requires_login_and_works_for_other_dept_employee(ui_env):
+    client, _s = ui_env
+    unauth = client.get("/requests", follow_redirects=False)
+    assert unauth.status_code == 303
+    assert "/login" in unauth.headers["location"]
+
+    # Employee from Finance can view /requests without seeing accounting salary/bonus
+    _login(client, "fin@x.io")
+    resp = client.get("/requests?req_period=month&req_date=2026-12")
+    assert resp.status_code == 200
+    body = resp.text
+    assert "Заявки баинга" in body
+    assert "#группа-nzd" in body and "#группа-rdp" in body
+    assert "Олеся" in body and "Иван" in body
+    assert "80 000" not in body and "0,25%" not in body
+    assert "Выполнение заявок баинга" not in body
+    assert "Запрошено" not in body  # no fake % fulfilled
+
+    # Viewer also has access
+    client.cookies.clear()
+    _login(client, "viewer@x.io")
+    assert client.get("/requests").status_code == 200
+
+
+def test_requests_page_filters_by_period_channel_and_handler(ui_env):
+    client, _s = ui_env
+    _login(client, "admin@x.io")
+
+    day = client.get("/requests?req_period=day&req_date=2026-12-16").text
+    assert "Замените прокси" in day
+    assert "Нужен бан" not in day
+    assert "15 мин" in day
+
+    week = client.get("/requests?req_period=week&req_date=2026-12-16").text
+    assert "Замените прокси" in week
+    assert "Нужен бан" in week
+
+    by_chan = client.get("/requests?req_period=month&req_date=2026-12&req_channel=C2").text
+    assert "Нужен бан" in by_chan
+    assert "Замените прокси" not in by_chan
+    assert "Селфи по аккаунту" not in by_chan
+
+    by_handler = client.get("/requests?req_period=month&req_date=2026-12&req_handler=UW1").text
+    assert "Замените прокси" in by_handler
+    assert "Нужен бан" not in by_handler
+
+
+def test_user_name_lookup_handles_missing_scope_gracefully(monkeypatch):
+    class MissingScopeResp:
+        def get(self, key, default=None):
+            return "missing_scope" if key == "error" else default
+
+    class MissingScopeErr(Exception):
+        response = MissingScopeResp()
+
+    calls = {"n": 0}
+
+    class FakeClient:
+        def users_info(self, user):
+            calls["n"] += 1
+            raise MissingScopeErr("missing_scope")
+
+    monkeypatch.setattr(sr, "_user_names_cache", {})
+    monkeypatch.setattr(sr, "_user_names_expires", {})
+    monkeypatch.setattr(sr, "_users_scope_blocked_until", 0.0)
+
+    res = sr.resolve_user_names(["U1", "U2"], client=FakeClient(), now=1000.0)
+    assert res == {"U1": "U1", "U2": "U2"}
+    assert calls["n"] == 1  # stopped immediately on missing_scope
+
+    # Subsequent call within TTL does not hit Slack again
+    res2 = sr.resolve_user_names(["U1", "U2"], client=FakeClient(), now=1100.0)
+    assert res2 == {"U1": "U1", "U2": "U2"}
+    assert calls["n"] == 1

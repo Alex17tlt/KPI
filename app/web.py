@@ -57,6 +57,26 @@ def _plain(value) -> str:
     return str(value)
 
 
+def _dur(seconds) -> str:
+    """Format a duration in seconds concisely for Russian UI labels."""
+    if seconds is None:
+        return "—"
+    try:
+        total = max(0, int(round(float(seconds))))
+    except (TypeError, ValueError):
+        return "—"
+    if total < 60:
+        return "<1 мин" if total > 0 else "0 мин"
+    minutes = total // 60
+    if minutes < 60:
+        return f"{minutes} мин"
+    hours, rem_min = divmod(minutes, 60)
+    if hours < 24:
+        return f"{hours} ч {rem_min} мин" if rem_min else f"{hours} ч"
+    days, rem_hours = divmod(hours, 24)
+    return f"{days} д {rem_hours} ч" if rem_hours else f"{days} д"
+
+
 templates.env.globals.update(ROLE_LABELS=ROLE_LABELS, STATUS_LABELS=STATUS_LABELS, TASK_STATUS=TASK_STATUS,
                              ACTION_LABELS=ACTION_LABELS, SCORE_GOOD=SCORE_GOOD, SCORE_WARN=SCORE_WARN,
                              rule_label=rule_label)
@@ -68,7 +88,7 @@ def _md(text) -> Markup:
     return Markup(s)
 
 
-templates.env.filters.update(num=fmt_num, msk=_msk, plain=_plain, md=_md, month_name=month_name)
+templates.env.filters.update(num=fmt_num, msk=_msk, plain=_plain, md=_md, month_name=month_name, dur=_dur)
 
 
 async def form_dict(request: Request) -> dict[str, str]:

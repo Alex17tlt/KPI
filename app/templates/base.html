@@ -38,7 +38,7 @@
       });
     })();
   </script>
-  <link rel="stylesheet" href="/static/app.css?v=20261216-5">
+  <link rel="stylesheet" href="/static/app.css?v=20261222-1">
 </head>
 <body>
 {% if impersonating and user %}
@@ -62,6 +62,7 @@
       {% if user.is_founder or user.role == 'viewer' %}
         <a href="/dashboard" class="{{ 'active' if request.url.path.startswith('/dashboard') or request.url.path.startswith('/d/') }}">Дашборд</a>
       {% endif %}
+      <a href="/requests" class="{{ 'active' if request.url.path.startswith('/requests') }}">Заявки</a>
       {% if user.is_founder or user.role in ('viewer', 'employee') %}
         <a href="/chat" class="{{ 'active' if request.url.path.startswith('/chat') }}">AI Ассистент</a>
       {% endif %}

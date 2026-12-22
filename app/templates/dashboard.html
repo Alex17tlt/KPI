@@ -33,6 +33,13 @@
         <span class="muted">бонус, {{ 'итог' if c.final else 'прогноз' }} · оклад {{ c.rules.fixed|num }} {{ c.rules.fixed_cur }}</span>
       </div>
       {{ m.metric_grid(c.metric_cards) }}
+      {% if c.requests_summary %}
+      {% set rs = c.requests_summary %}
+      <div class="dash-req-row">
+        <span>Заявок за месяц: <b>{{ rs.created_count }}</b> · решено <b>{{ rs.resolved_count }}</b> · ср. время <b>{{ rs.avg_resolution_seconds | dur }}</b></span>
+        <a href="/requests?req_period=month&amp;req_date={{ rs.month }}">Подробнее →</a>
+      </div>
+      {% endif %}
       {% else %}
       <div class="money-summary">
         <b>{{ c.rules.fixed|num }} {{ c.rules.fixed_cur }}</b>

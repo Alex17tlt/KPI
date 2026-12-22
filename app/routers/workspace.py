@@ -20,6 +20,7 @@ from app.services.attachments import AttachmentHistory, attachment_upload, is_do
 from app.services.daily import open_custom_tasks, overdue_custom_tasks
 from app.services.departments import department_rules, list_departments
 from app.services.months import current_month, find_month, month_list, review_state, rules_of, safe_calc
+from app.services.slack_requests import build_requests_view
 from app.services.visuals import metric_cards
 from app.web import (flash, form_dict, form_int, read_task_form, remember_admin_view, render,
                      run_action, run_with_attachment)
@@ -58,6 +59,10 @@ def workspace(
     request: Request,
     slug: str,
     month: str | None = None,
+    req_period: str = "month",
+    req_date: str | None = None,
+    req_channel: str = "",
+    req_handler: str = "",
     user: User = Depends(current_user),
     db: Session = Depends(get_db),
 ):
@@ -128,8 +133,13 @@ def workspace(
             and (r.status == "overdue" or r.task.date <= today)
         ]
         ctx["today"] = today
-        ctx["metric_cards"] = metric_cards(rules, calc)
-        ctx["default_pane"] = "forecast" if calc.variable_bonus else "tasks"
+        ctx["metric_cards"] = [c for c in metric_cards(rules, calc) if c["key"] != "fulfilment_percent"]
+        ctx["default_pane"] = "tasks"
+        if calc.variable_bonus:
+            ctx["requests_view"] = build_requests_view(
+                db, period=req_period, ref_date=req_date,
+                channel_id=req_channel, handler_id=req_handler, month_hint=month,
+            )
         ctx["overdue_tasks"] = [r for r in ctx["now_tasks"] if r.status == "overdue"]
         ctx["today_tasks"] = [r for r in ctx["now_tasks"] if r.status != "overdue"]
         ctx["upcoming"] = [

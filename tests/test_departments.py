@@ -277,14 +277,20 @@ def test_accounting_department_end_to_end(client, db, admin, monkeypatch):
     page = client.get("/d/akkaunting")
     assert page.status_code == 200
     assert "Ввод показателей" not in page.text and 'name="metric_spend"' not in page.text
-    assert "Бонус и показатели" in page.text and "Подтверждённый коммерческий спенд" in page.text
-    assert "Выполнение заявок баинга" in page.text
+    # Bonus & spend now live inside Обзор (no separate «Бонус и показатели» tab)
+    assert '<span class="sidebar-label">Бонус и показатели</span>' not in page.text
+    assert 'data-pane="forecast"' not in page.text
+    assert "Подтверждённый коммерческий спенд" in page.text
+    assert "Заявки баинга" in page.text
+    assert "Выполнение заявок баинга" not in page.text
     assert "300 000" in page.text and "750" in page.text and "80 000" in page.text
     dept_id = s.scalar(select(Department.id).where(Department.slug == "akkaunting"))
     s.expire_all()
     rec = s.scalar(select(MonthRecord).where(MonthRecord.department_id == dept_id, MonthRecord.month == cur))
     assert rec.metrics_json["spend"]["value"] == 300000.0
     assert "Google Таблица «KPI»" in rec.metrics_json["spend"]["evidence"]
+    # Legacy fulfilment_percent remains in rules schema even though hidden in UI
+    assert any(m["key"] == "fulfilment_percent" for m in rec.rules_json["metrics"])
     # rules editor exposes the rate and spend target
     editor = client.get("/d/akkaunting/rules").text
     assert 'name="rate_1"' in editor and 'name="target_spend"' in editor and 'placeholder="без потолка"' in editor
@@ -300,11 +306,14 @@ def test_accounting_department_end_to_end(client, db, admin, monkeypatch):
     _login(client, "o@x.io")
     ws = client.get("/w/akkaunting")
     assert ws.status_code == 200 and "750" in ws.text and "Ввод показателей" not in ws.text
-    assert "Выполнение заявок баинга" in ws.text
+    assert "Заявки баинга" in ws.text
+    assert "Выполнение заявок баинга" not in ws.text
+    assert 'data-pane="forecast"' not in ws.text
     client.cookies.clear()
     _login(client, "a@x.io")
     dash = client.get("/dashboard").text
-    assert "750" in dash and "Выполнение заявок баинга" in dash
+    assert "750" in dash and "Заявок за месяц:" in dash
+    assert "Выполнение заявок баинга" not in dash
 
 
 def test_accounting_spend_sync_from_sheet_updates_bonus(client, db, admin, monkeypatch):

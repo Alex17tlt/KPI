@@ -47,15 +47,29 @@
       <span class="vtile-ico">{{ icons.i('analytics') }}</span><span class="vtile-label">Замечания</span><span class="vtile-num">{{ issues|length }}</span></a>
     <a href="#done" data-tab="done" role="tab" class="vtile">
       <span class="vtile-ico">{{ icons.i('all') }}</span><span class="vtile-label">Сданные</span><span class="vtile-num">{{ done|length }}</span></a>
+    {% if not calc.variable_bonus %}
     <a href="#forecast" data-tab="forecast" role="tab" class="vtile">
       <span class="vtile-ico">{{ icons.i('forecast') }}</span><span class="vtile-label">{{ 'Итог' if not calc.provisional else 'Прогноз' }}</span>
-      {% if calc.variable_bonus or not calc.has_kpi %}<span class="vtile-num">{{ (calc.bonus if not calc.provisional else calc.potential_bonus)|num }}<small>{{ rules.currency }}</small></span>
+      {% if not calc.has_kpi %}<span class="vtile-num">{{ (calc.bonus if not calc.provisional else calc.potential_bonus)|num }}<small>{{ rules.currency }}</small></span>
       {% elif calc.has_kpi %}<span class="vtile-num">{{ (calc.score_pct if not calc.provisional else calc.potential_score_pct)|num }}<small>%</small></span>
       {% endif %}</a>
+    {% endif %}
   </nav>
 
   {# ── Обзор: регулярные задачи и свои задачи сотрудников ── #}
   <section class="tab-pane{{ ' on' if (default_pane or 'tasks') == 'tasks' }}" data-pane="tasks" id="tab-tasks">
+    {% if calc.variable_bonus %}
+    <section class="card" id="forecast" aria-label="Бонус и показатели">
+      {{ m.summary(calc, rules) }}
+      {% if metric_cards %}{{ m.metric_grid(metric_cards) }}{% endif %}
+      {% if spend_sync_error %}<p class="muted small">{{ spend_sync_error }}</p>{% endif %}
+    </section>
+    {% if requests_view %}
+      {% set req_base = '/w/' ~ dept.slug %}
+      {% set req_month = month %}
+      {% include "_sec_requests.html" %}
+    {% endif %}
+    {% endif %}
     {% if has_schedule %}
     {% if n_over %}
     <details class="valert" id="overdue">
@@ -269,6 +283,7 @@
   </section>
 
   {# ── Итог / прогноз ── #}
+  {% if not calc.variable_bonus %}
   <section class="tab-pane" data-pane="forecast">
     <details class="card" id="forecast">
       <summary class="h2">Прогноз и премия</summary>
@@ -289,6 +304,7 @@
       {% if calc.needs_tasks %}<div class="scroll">{{ m.blocks_table(calc) }}</div>{% endif %}
     </details>
   </section>
+  {% endif %}
 </div>
 {% endif %}
 {% endif %}
