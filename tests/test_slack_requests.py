@@ -789,7 +789,7 @@ def test_slack_message_url_points_at_exact_message():
 
 # ── Preceding-message context for request classification ─────────────────────
 
-def test_live_classification_prompt_includes_two_preceding_messages(db, monkeypatch):
+def test_live_classification_prompt_includes_four_preceding_messages(db, monkeypatch):
     prompts: list[str] = []
 
     def fake_ask(prompt, **kw):
@@ -800,8 +800,11 @@ def test_live_classification_prompt_includes_two_preceding_messages(db, monkeypa
 
     client = FakeSlackClient(histories={
         CHAN_1: [
-            {"user": BUYER_1, "ts": "1700003001.000000", "text": "FB долго грузится"},
+            {"user": BUYER_1, "ts": "1700002999.000000", "text": "старое сообщение вне окна"},
+            {"user": BUYER_1, "ts": "1700003000.000000", "text": "Нужен новый пиксель"},
+            {"user": BUYER_2, "ts": "1700003001.000000", "text": "FB долго грузится"},
             {"user": WORKER_1, "ts": "1700003002.000000", "text": "смотрю"},
+            {"user": BUYER_1, "ts": "1700003002.500000", "text": "ок жду"},
             {"user": BUYER_2, "ts": "1700003003.000000", "text": "попробуй другой браузер"},
         ]
     })
@@ -810,8 +813,11 @@ def test_live_classification_prompt_includes_two_preceding_messages(db, monkeypa
         client=client, db=db,
     ) == "not_request"
     assert len(prompts) == 1
-    assert "1. FB долго грузится" in prompts[0]
-    assert "2. смотрю" in prompts[0]
+    assert "старое сообщение вне окна" not in prompts[0]
+    assert "1. Нужен новый пиксель" in prompts[0]
+    assert "2. FB долго грузится" in prompts[0]
+    assert "3. смотрю" in prompts[0]
+    assert "4. ок жду" in prompts[0]
     assert "Message to classify: попробуй другой браузер" in prompts[0]
     assert db.get(AccountRequest, (CHAN_1, "1700003003.000000")) is None
 
@@ -875,7 +881,7 @@ def test_backfill_classification_uses_preceding_messages(db, monkeypatch):
     assert summary["saved"] == 2
     helper_prompt = next(p for p in prompts if "может просто перелогиниться" in p)
     assert "Нужен новый пиксель" in helper_prompt
-    later_prompt = next(p for p in prompts if "Поставьте новый кабинет" in p)
+    later_prompt = next(p for p in prompts if "Message to classify: Поставьте новый кабинет" in p)
     assert "Нужен новый пиксель" in later_prompt
     assert "может просто перелогиниться" in later_prompt
     assert db.get(AccountRequest, (CHAN_1, t2)) is None

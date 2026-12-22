@@ -35,7 +35,7 @@ _IGNORED_CHANNEL_TYPES = frozenset({"im", "mpim"})
 _YES_RE = re.compile(r"^\s*yes\b", re.IGNORECASE)
 _NO_WORKER_REASON = "Сотрудник ещё не ответил в треде"
 _LLM_FAIL_REASON = "LLM не смог оценить тред"
-_PRECEDING_CONTEXT_COUNT = 2
+_PRECEDING_CONTEXT_COUNT = 4
 _PRECEDING_FETCH_LIMIT = 20
 
 _lock = threading.Lock()
@@ -209,7 +209,7 @@ def _classify_request(text: str, preceding: list[str] | None = None) -> bool | N
         f"Message to classify: {cleaned}\n"
         "Does this message represent a request to do something about an account?\n"
         "Use the preceding messages as context. A message that only helps, agrees with, "
-        "or comments on an earlier request is NOT a new request.\n"
+        "or comments (like 'а сколько предлагают ?') on an earlier request is NOT a new request.\n"
         "Examples of valid requests:\n"
         "- FB - очень долго прогружается, надо заменить прокси на более бодрый\n"
         "- JET MAGIC - Селфи\n"
