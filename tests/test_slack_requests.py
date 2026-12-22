@@ -532,3 +532,76 @@ def test_backfill_uses_configured_channel_ids_and_preserves_watermark_on_errors(
     # Channel 2 failed conversations_history so no watermark was saved
     assert db.get(SlackChannelSync, CHAN_2) is None
 
+
+# ── Green checkmark reaction resolution ──────────────────────────────────────
+
+def test_reaction_added_from_worker_resolves_request(db, monkeypatch):
+    _no_llm(monkeypatch)
+    ts = "1700002000.000000"
+    sr.handle_message(_msg_event(CHAN_1, ts, BUYER_1, "Нужен прокси"), db=db)
+
+    # Non-worker checkmark and worker non-checkmark reactions are ignored
+    assert sr.handle_reaction_added({
+        "type": "reaction_added", "user": BUYER_2, "reaction": "white_check_mark",
+        "item": {"type": "message", "channel": CHAN_1, "ts": ts}, "event_ts": "1700002050.0",
+    }, db=db) == "ignored"
+    assert sr.handle_reaction_added({
+        "type": "reaction_added", "user": WORKER_1, "reaction": "eyes",
+        "item": {"type": "message", "channel": CHAN_1, "ts": ts}, "event_ts": "1700002060.0",
+    }, db=db) == "ignored"
+    assert db.get(AccountRequest, (CHAN_1, ts)).resolved_at is None
+
+    # Worker checkmark (even with skin-tone suffix) resolves immediately
+    assert sr.handle_reaction_added({
+        "type": "reaction_added", "user": WORKER_2, "reaction": "white_check_mark::skin-tone-2",
+        "item": {"type": "message", "channel": CHAN_1, "ts": ts}, "event_ts": "1700002120.0",
+    }, db=db) == "resolved"
+
+    row = db.get(AccountRequest, (CHAN_1, ts))
+    assert row.resolved_by == "reaction"
+    assert row.handler_id == WORKER_2
+    assert row.resolved_at == pytest.approx(1700002120.0)
+    assert row.first_response_at == pytest.approx(1700002120.0)
+
+
+def test_catch_up_and_backfill_resolve_reaction_only_requests(db, monkeypatch):
+    _no_llm(monkeypatch)
+    now = 1_800_000_000.0
+    open_ts = f"{now - 1000:.6f}"
+    new_ts = f"{now - 200:.6f}"
+
+    # Pre-existing open request with NO thread replies, only a worker ✅ reaction on parent
+    db.add(AccountRequest(channel_id=CHAN_1, ts=open_ts, requester_id=BUYER_1, text="Нужен бан",
+                          created_at=float(open_ts)))
+    db.commit()
+
+    client = FakeSlackClient(
+        channels=[{"id": CHAN_1, "is_member": True}],
+        histories={
+            CHAN_1: [
+                {"user": BUYER_1, "ts": new_ts, "text": "Нужен прокси", "reply_count": 0,
+                 "reactions": [{"name": "heavy_check_mark", "users": [WORKER_1]}]},
+            ]
+        },
+        threads={
+            (CHAN_1, open_ts): [
+                {"user": BUYER_1, "ts": open_ts, "text": "Нужен бан",
+                 "reactions": [{"name": "white_check_mark", "users": [WORKER_2]}]},
+            ]
+        },
+    )
+
+    summary = sr.backfill_recent_history(client, db=db, days=30, now=now)
+    assert summary["saved"] == 1
+    assert summary["resolved"] == 1
+    new_row = db.get(AccountRequest, (CHAN_1, new_ts))
+    assert new_row.resolved_by == "reaction"
+    assert new_row.handler_id == WORKER_1
+
+    assert sr.catch_up_open_requests(client, db=db, skip_keys=summary["checked_keys"]) == 1
+    old_row = db.get(AccountRequest, (CHAN_1, open_ts))
+    assert old_row.resolved_by == "reaction"
+    assert old_row.handler_id == WORKER_2
+    assert old_row.resolved_at == pytest.approx(float(open_ts))
+
+

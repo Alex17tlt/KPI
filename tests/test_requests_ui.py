@@ -173,3 +173,33 @@ def test_user_name_lookup_handles_missing_scope_gracefully(monkeypatch):
     res2 = sr.resolve_user_names(["U1", "U2"], client=FakeClient(), now=1100.0)
     assert res2 == {"U1": "U1", "U2": "U2"}
     assert calls["n"] == 1
+
+
+def test_requests_panel_endpoint_and_unresolved_block(ui_env):
+    client, _s = ui_env
+    _login(client, "fin@x.io")
+
+    resp = client.get(
+        "/requests/panel?req_period=month&req_date=2026-12&req_base=https://evil.example&req_month=2026-12"
+    )
+    assert resp.status_code == 200
+    body = resp.text
+    assert "<!doctype html>" not in body.lower()  # fragment only
+    assert 'data-req-base="/requests"' in body   # unsafe base sanitized
+    assert 'id="unresolved-requests"' in body
+    assert "Нерешенные задачи" in body
+    unresolved_html = body.split('id="unresolved-requests"', 1)[1].split('id="recent-requests"', 1)[0]
+    assert "Селфи по аккаунту" in unresolved_html
+    assert "Замените прокси" not in unresolved_html  # already resolved
+
+
+def test_modern_month_picker_renders_on_department_page(ui_env):
+    client, _s = ui_env
+    _login(client, "admin@x.io")
+    assert client.post("/d/akkaunting/months", data={"month": "2026-12", "start_date": "2026-12-01"},
+                       follow_redirects=False).status_code == 303
+    page = client.get("/d/akkaunting?month=2026-12").text
+    assert 'class="pk-month-nav"' in page
+    assert "data-fast-month" in page
+    assert "Декабрь 2026" in page
+

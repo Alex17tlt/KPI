@@ -1,5 +1,54 @@
-// Card-view helpers: auto-growing comment boxes, and search / status filter for card lists.
+// Card-view helpers, modern pickers, SVG chart tooltips, and fast partial navigation.
 (function () {
+  var MONTHS_NOM = ['Январь', 'Февраль', 'Март', 'Апрель', 'Май', 'Июнь',
+                    'Июль', 'Август', 'Сентябрь', 'Октябрь', 'Ноябрь', 'Декабрь'];
+  var MONTHS_SHORT = ['Янв', 'Фев', 'Мар', 'Апр', 'Май', 'Июн',
+                      'Июл', 'Авг', 'Сен', 'Окт', 'Ноя', 'Дек'];
+  var DOW = ['Пн', 'Вт', 'Ср', 'Чт', 'Пт', 'Сб', 'Вс'];
+  var SVG_NS = 'http://www.w3.org/2000/svg';
+
+  function el(tag, cls, text) {
+    var node = document.createElement(tag);
+    if (cls) node.className = cls;
+    if (text !== undefined && text !== null) node.textContent = text;
+    return node;
+  }
+
+  function svgEl(tag, attrs) {
+    var node = document.createElementNS(SVG_NS, tag);
+    Object.keys(attrs || {}).forEach(function (k) { node.setAttribute(k, attrs[k]); });
+    return node;
+  }
+
+  function calIcon() {
+    var s = svgEl('svg', { viewBox: '0 0 16 16', fill: 'none', stroke: 'currentColor', 'stroke-width': '1.5',
+      'stroke-linecap': 'round', 'stroke-linejoin': 'round', class: 'pk-ico', 'aria-hidden': 'true' });
+    s.appendChild(svgEl('rect', { x: '2', y: '3', width: '12', height: '11', rx: '2' }));
+    s.appendChild(svgEl('path', { d: 'M2 6.5h12M5.5 1.5v3M10.5 1.5v3' }));
+    return s;
+  }
+
+  function chevIcon() {
+    var s = svgEl('svg', { viewBox: '0 0 12 8', fill: 'none', stroke: 'currentColor', 'stroke-width': '1.6',
+      'stroke-linecap': 'round', 'stroke-linejoin': 'round', class: 'pk-chev', 'aria-hidden': 'true' });
+    s.appendChild(svgEl('path', { d: 'M1 1.5 6 6.5 11 1.5' }));
+    return s;
+  }
+
+  function pad2(n) { return (n < 10 ? '0' : '') + n; }
+  function fmtDateISO(y, m, d) { return y + '-' + pad2(m + 1) + '-' + pad2(d); }
+  function fmtMonthISO(y, m) { return y + '-' + pad2(m + 1); }
+  function fmtDateRU(iso) {
+    var parts = (iso || '').split('-');
+    return parts.length === 3 ? parts[2] + '.' + parts[1] + '.' + parts[0] : '';
+  }
+  function fmtMonthRU(iso) {
+    var parts = (iso || '').split('-');
+    var m = parseInt(parts[1], 10);
+    return (parts.length >= 2 && m >= 1 && m <= 12) ? MONTHS_NOM[m - 1] + ' ' + parts[0] : '';
+  }
+
+  // ── auto-growing textareas & card-list filters ─────────────────────────────
   function grow(t) {
     t.style.height = 'auto';
     t.style.height = t.scrollHeight + 'px';
@@ -7,13 +56,14 @@
   document.addEventListener('input', function (e) {
     if (e.target.matches && e.target.matches('textarea.vauto')) grow(e.target);
   });
-  // textareas inside a collapsed <details> have no height yet: size them when the section opens
   document.addEventListener('toggle', function (e) {
     var d = e.target;
     if (d.open && d.querySelectorAll) d.querySelectorAll('textarea.vauto').forEach(grow);
   }, true);
 
   function initList(root) {
+    if (root.dataset.vlistInit) return;
+    root.dataset.vlistInit = '1';
     var items = Array.prototype.slice.call(root.querySelectorAll('.vitem'));
     var status = '', q = '';
     var scope = root.parentNode;
@@ -39,7 +89,6 @@
     });
     apply();
   }
-  document.querySelectorAll('[data-vlist]').forEach(initList);
 
   function syncKpi(box) {
     var form = box.form || (box.closest && box.closest('form'));
@@ -49,5 +98,511 @@
   document.addEventListener('change', function (e) {
     if (e.target && e.target.matches && e.target.matches('[data-kpi-toggle]')) syncKpi(e.target);
   });
-  document.querySelectorAll('[data-kpi-toggle]').forEach(syncKpi);
+
+  // ── popover coordinator ────────────────────────────────────────────────────
+  function closeAllPopovers(except) {
+    document.querySelectorAll('.pk-wrap.is-open').forEach(function (w) {
+      if (w === except) return;
+      w.classList.remove('is-open');
+      var m = w.querySelector('.pk-menu');
+      if (m) m.hidden = true;
+      var t = w.querySelector('.pk-trigger');
+      if (t) t.setAttribute('aria-expanded', 'false');
+    });
+    document.querySelectorAll('details.pk-month-dd[open]').forEach(function (d) {
+      if (d !== except) d.open = false;
+    });
+  }
+
+  function positionMenu(wrap, menu) {
+    menu.classList.remove('pk-menu-right', 'pk-menu-up');
+    var wr = wrap.getBoundingClientRect();
+    var mr = menu.getBoundingClientRect();
+    if (wr.left + mr.width > window.innerWidth - 12 && wr.right - mr.width >= 12) {
+      menu.classList.add('pk-menu-right');
+    }
+    if (wr.bottom + mr.height + 12 > window.innerHeight && wr.top - mr.height >= 12) {
+      menu.classList.add('pk-menu-up');
+    }
+  }
+
+  document.addEventListener('click', function (e) {
+    if (!e.target.closest('.pk-wrap') && !e.target.closest('.pk-month-dd')) closeAllPopovers(null);
+  });
+  document.addEventListener('keydown', function (e) {
+    if (e.key === 'Escape') {
+      var openWrap = document.querySelector('.pk-wrap.is-open');
+      var openDd = document.querySelector('details.pk-month-dd[open]');
+      closeAllPopovers(null);
+      if (openWrap) {
+        var trig = openWrap.querySelector('.pk-trigger');
+        if (trig) trig.focus();
+      } else if (openDd) {
+        var sum = openDd.querySelector('summary');
+        if (sum) sum.focus();
+      }
+    }
+  });
+
+  // ── modern custom <select> ─────────────────────────────────────────────────
+  function enhanceSelect(select) {
+    if (select.disabled || select.multiple || select.dataset.pkInit || select.closest('.pk-wrap')) return;
+    select.dataset.pkInit = '1';
+
+    var wrap = el('div', 'pk-wrap');
+    select.parentNode.insertBefore(wrap, select);
+    wrap.appendChild(select);
+    select.classList.add('pk-native');
+
+    var trigger = el('button', 'pk-trigger');
+    trigger.type = 'button';
+    trigger.setAttribute('aria-haspopup', 'listbox');
+    trigger.setAttribute('aria-expanded', 'false');
+    if (select.getAttribute('aria-label')) trigger.setAttribute('aria-label', select.getAttribute('aria-label'));
+    var main = el('span', 'pk-trigger-main');
+    var labelSpan = el('span', 'pk-trigger-text');
+    main.appendChild(labelSpan);
+    trigger.appendChild(main);
+    trigger.appendChild(chevIcon());
+
+    var menu = el('div', 'pk-menu');
+    menu.setAttribute('role', 'listbox');
+    menu.hidden = true;
+
+    function syncLabel() {
+      var opt = select.options[select.selectedIndex];
+      labelSpan.textContent = opt ? opt.text : 'Выбрать';
+      trigger.classList.toggle('is-placeholder', !opt || opt.value === '');
+    }
+
+    function buildOptions() {
+      while (menu.firstChild) menu.removeChild(menu.firstChild);
+      Array.prototype.slice.call(select.options).forEach(function (opt) {
+        var btn = el('button', 'pk-opt' + (opt.selected ? ' is-selected' : ''));
+        btn.type = 'button';
+        btn.disabled = opt.disabled;
+        btn.setAttribute('role', 'option');
+        btn.setAttribute('aria-selected', String(opt.selected));
+        btn.appendChild(el('span', 'pk-opt-label', opt.text));
+        btn.appendChild(el('span', 'pk-opt-check', '✓'));
+        btn.addEventListener('click', function () {
+          if (select.value !== opt.value) {
+            select.value = opt.value;
+            syncLabel();
+            select.dispatchEvent(new Event('change', { bubbles: true }));
+          }
+          closeAllPopovers(null);
+          trigger.focus();
+        });
+        menu.appendChild(btn);
+      });
+    }
+
+    trigger.addEventListener('click', function () {
+      var opening = menu.hidden;
+      closeAllPopovers(wrap);
+      if (opening) {
+        buildOptions();
+        menu.hidden = false;
+        wrap.classList.add('is-open');
+        trigger.setAttribute('aria-expanded', 'true');
+        positionMenu(wrap, menu);
+        var active = menu.querySelector('.is-selected');
+        if (active && active.scrollIntoView) active.scrollIntoView({ block: 'nearest' });
+      }
+    });
+
+    select.addEventListener('change', syncLabel);
+    syncLabel();
+    wrap.appendChild(trigger);
+    wrap.appendChild(menu);
+  }
+
+  // ── modern custom <input type="date"> & <input type="month"> ───────────────
+  function enhanceDateInput(input) {
+    if (input.disabled || input.readOnly || input.dataset.pkInit || input.closest('.pk-wrap')) return;
+    var isMonth = input.type === 'month';
+    input.dataset.pkInit = '1';
+
+    var wrap = el('div', 'pk-wrap');
+    input.parentNode.insertBefore(wrap, input);
+    wrap.appendChild(input);
+    input.classList.add('pk-native');
+
+    var trigger = el('button', 'pk-trigger');
+    trigger.type = 'button';
+    trigger.setAttribute('aria-haspopup', 'dialog');
+    trigger.setAttribute('aria-expanded', 'false');
+    if (input.getAttribute('aria-label')) trigger.setAttribute('aria-label', input.getAttribute('aria-label'));
+    var main = el('span', 'pk-trigger-main');
+    main.appendChild(calIcon());
+    var textSpan = el('span', 'pk-trigger-text');
+    main.appendChild(textSpan);
+    trigger.appendChild(main);
+    trigger.appendChild(chevIcon());
+
+    var menu = el('div', 'pk-menu pk-cal');
+    menu.setAttribute('role', 'dialog');
+    menu.hidden = true;
+
+    var now = new Date();
+    var viewYear = now.getFullYear();
+    var viewMonth = now.getMonth();
+
+    function syncLabel() {
+      var v = input.value;
+      var formatted = isMonth ? fmtMonthRU(v) : fmtDateRU(v);
+      textSpan.textContent = formatted || (isMonth ? 'Выбрать месяц' : 'Выбрать дату');
+      trigger.classList.toggle('is-placeholder', !formatted);
+    }
+
+    function commit(val) {
+      if (input.value !== val) {
+        input.value = val;
+        syncLabel();
+        input.dispatchEvent(new Event('input', { bubbles: true }));
+        input.dispatchEvent(new Event('change', { bubbles: true }));
+      }
+      closeAllPopovers(null);
+      trigger.focus();
+    }
+
+    function renderMonthGrid() {
+      while (menu.firstChild) menu.removeChild(menu.firstChild);
+      var head = el('div', 'pk-cal-head');
+      var prev = el('button', 'pk-cal-nav', '‹'); prev.type = 'button'; prev.setAttribute('aria-label', 'Предыдущий год');
+      var title = el('span', 'pk-cal-title', String(viewYear));
+      var next = el('button', 'pk-cal-nav', '›'); next.type = 'button'; next.setAttribute('aria-label', 'Следующий год');
+      prev.addEventListener('click', function () { viewYear--; renderMonthGrid(); });
+      next.addEventListener('click', function () { viewYear++; renderMonthGrid(); });
+      head.appendChild(prev); head.appendChild(title); head.appendChild(next);
+      menu.appendChild(head);
+
+      var grid = el('div', 'pk-month-grid');
+      var minV = input.min || '', maxV = input.max || '';
+      var curMonth = fmtMonthISO(now.getFullYear(), now.getMonth());
+      MONTHS_SHORT.forEach(function (label, mIdx) {
+        var val = fmtMonthISO(viewYear, mIdx);
+        var cls = 'pk-cell';
+        if (val === input.value) cls += ' is-selected';
+        else if (val === curMonth) cls += ' is-today';
+        var btn = el('button', cls, label);
+        btn.type = 'button';
+        btn.disabled = Boolean((minV && val < minV) || (maxV && val > maxV));
+        btn.addEventListener('click', function () { commit(val); });
+        grid.appendChild(btn);
+      });
+      menu.appendChild(grid);
+
+      var foot = el('div', 'pk-cal-foot');
+      var todayBtn = el('button', 'pk-cal-link', 'Этот месяц'); todayBtn.type = 'button';
+      todayBtn.addEventListener('click', function () { commit(curMonth); });
+      foot.appendChild(todayBtn);
+      if (!input.required) {
+        var clr = el('button', 'pk-cal-link is-clear', 'Очистить'); clr.type = 'button';
+        clr.addEventListener('click', function () { commit(''); });
+        foot.appendChild(clr);
+      }
+      menu.appendChild(foot);
+    }
+
+    function renderDayGrid() {
+      while (menu.firstChild) menu.removeChild(menu.firstChild);
+      var head = el('div', 'pk-cal-head');
+      var prev = el('button', 'pk-cal-nav', '‹'); prev.type = 'button'; prev.setAttribute('aria-label', 'Предыдущий месяц');
+      var title = el('span', 'pk-cal-title', MONTHS_NOM[viewMonth] + ' ' + viewYear);
+      var next = el('button', 'pk-cal-nav', '›'); next.type = 'button'; next.setAttribute('aria-label', 'Следующий месяц');
+      prev.addEventListener('click', function () {
+        viewMonth--; if (viewMonth < 0) { viewMonth = 11; viewYear--; }
+        renderDayGrid();
+      });
+      next.addEventListener('click', function () {
+        viewMonth++; if (viewMonth > 11) { viewMonth = 0; viewYear++; }
+        renderDayGrid();
+      });
+      head.appendChild(prev); head.appendChild(title); head.appendChild(next);
+      menu.appendChild(head);
+
+      var dowRow = el('div', 'pk-cal-dow');
+      DOW.forEach(function (d) { dowRow.appendChild(el('span', null, d)); });
+      menu.appendChild(dowRow);
+
+      var grid = el('div', 'pk-cal-grid');
+      var first = new Date(viewYear, viewMonth, 1);
+      var lead = (first.getDay() + 6) % 7; // Monday first
+      var daysInMonth = new Date(viewYear, viewMonth + 1, 0).getDate();
+      var prevMonthDays = new Date(viewYear, viewMonth, 0).getDate();
+      var todayISO = fmtDateISO(now.getFullYear(), now.getMonth(), now.getDate());
+      var minV = input.min || '', maxV = input.max || '';
+
+      function addDay(y, m, d, muted) {
+        var val = fmtDateISO(y, m, d);
+        var cls = 'pk-cell';
+        if (muted) cls += ' is-muted';
+        if (val === input.value) cls += ' is-selected';
+        else if (val === todayISO) cls += ' is-today';
+        var btn = el('button', cls, String(d));
+        btn.type = 'button';
+        btn.disabled = Boolean((minV && val < minV) || (maxV && val > maxV));
+        btn.addEventListener('click', function () { commit(val); });
+        grid.appendChild(btn);
+      }
+
+      var pm = viewMonth === 0 ? 11 : viewMonth - 1;
+      var py = viewMonth === 0 ? viewYear - 1 : viewYear;
+      for (var i = lead - 1; i >= 0; i--) addDay(py, pm, prevMonthDays - i, true);
+      for (var d = 1; d <= daysInMonth; d++) addDay(viewYear, viewMonth, d, false);
+      var total = lead + daysInMonth;
+      var trail = (7 - (total % 7)) % 7;
+      var nm = viewMonth === 11 ? 0 : viewMonth + 1;
+      var ny = viewMonth === 11 ? viewYear + 1 : viewYear;
+      for (var t = 1; t <= trail; t++) addDay(ny, nm, t, true);
+      menu.appendChild(grid);
+
+      var foot = el('div', 'pk-cal-foot');
+      var todayBtn = el('button', 'pk-cal-link', 'Сегодня'); todayBtn.type = 'button';
+      todayBtn.addEventListener('click', function () {
+        if ((!minV || todayISO >= minV) && (!maxV || todayISO <= maxV)) commit(todayISO);
+      });
+      foot.appendChild(todayBtn);
+      if (!input.required) {
+        var clr = el('button', 'pk-cal-link is-clear', 'Очистить'); clr.type = 'button';
+        clr.addEventListener('click', function () { commit(''); });
+        foot.appendChild(clr);
+      }
+      menu.appendChild(foot);
+    }
+
+    trigger.addEventListener('click', function () {
+      var opening = menu.hidden;
+      closeAllPopovers(wrap);
+      if (opening) {
+        if (input.value) {
+          var p = input.value.split('-');
+          viewYear = parseInt(p[0], 10) || now.getFullYear();
+          viewMonth = (parseInt(p[1], 10) - 1);
+          if (isNaN(viewMonth) || viewMonth < 0 || viewMonth > 11) viewMonth = now.getMonth();
+        } else {
+          viewYear = now.getFullYear();
+          viewMonth = now.getMonth();
+        }
+        if (isMonth) renderMonthGrid(); else renderDayGrid();
+        menu.hidden = false;
+        wrap.classList.add('is-open');
+        trigger.setAttribute('aria-expanded', 'true');
+        positionMenu(wrap, menu);
+      }
+    });
+
+    input.addEventListener('change', syncLabel);
+    syncLabel();
+    wrap.appendChild(trigger);
+    wrap.appendChild(menu);
+  }
+
+  function initPickers(root) {
+    (root || document).querySelectorAll('select').forEach(enhanceSelect);
+    (root || document).querySelectorAll('input[type="date"], input[type="month"]').forEach(enhanceDateInput);
+  }
+
+  // ── SVG bar chart tooltips ─────────────────────────────────────────────────
+  function initReqCharts(root) {
+    (root || document).querySelectorAll('[data-req-chart]').forEach(function (wrap) {
+      if (wrap.dataset.bound) return;
+      wrap.dataset.bound = '1';
+      var tip = wrap.querySelector('.req-tooltip');
+      if (!tip) return;
+
+      function fill(group) {
+        while (tip.firstChild) tip.removeChild(tip.firstChild);
+        tip.appendChild(el('div', 'req-tip-title', group.dataset.tipTitle || ''));
+        var row = el('div', 'req-tip-val');
+        row.appendChild(el('span', 'req-tip-key'));
+        row.appendChild(el('strong', null, group.dataset.tipVal || ''));
+        tip.appendChild(row);
+        if (group.dataset.tipSub) tip.appendChild(el('div', 'req-tip-sub', group.dataset.tipSub));
+      }
+
+      function place(clientX, clientY) {
+        var rect = wrap.getBoundingClientRect();
+        var x = clientX - rect.left + 12;
+        var y = clientY - rect.top - tip.offsetHeight - 10;
+        if (x + tip.offsetWidth > rect.width - 8) x = Math.max(8, clientX - rect.left - tip.offsetWidth - 12);
+        if (y < 4) y = Math.min(rect.height - tip.offsetHeight - 4, clientY - rect.top + 14);
+        tip.style.left = x + 'px';
+        tip.style.top = Math.max(4, y) + 'px';
+      }
+
+      wrap.querySelectorAll('.req-bar-group').forEach(function (g) {
+        g.addEventListener('pointerenter', function (e) {
+          g.classList.add('is-hover'); fill(g); tip.hidden = false; place(e.clientX, e.clientY);
+        });
+        g.addEventListener('pointermove', function (e) { if (!tip.hidden) place(e.clientX, e.clientY); });
+        g.addEventListener('pointerleave', function () { g.classList.remove('is-hover'); tip.hidden = true; });
+        g.addEventListener('focus', function () {
+          g.classList.add('is-hover'); fill(g); tip.hidden = false;
+          var gr = g.getBoundingClientRect(); place(gr.left + gr.width / 2, gr.top + 12);
+        });
+        g.addEventListener('blur', function () { g.classList.remove('is-hover'); tip.hidden = true; });
+      });
+    });
+  }
+
+  // ── fast requests panel loader (30s client cache, no full page reload) ────
+  var reqCache = new Map();
+  var REQ_TTL = 30000;
+  var reqSeq = 0;
+
+  function fetchTextCached(cache, url, ttl) {
+    var hit = cache.get(url);
+    if (hit && Date.now() - hit.at < ttl) return Promise.resolve(hit.html);
+    return fetch(url, { headers: { 'X-Requested-With': 'fetch' } }).then(function (r) {
+      if (!r.ok) throw new Error('HTTP ' + r.status);
+      return r.text();
+    }).then(function (html) {
+      cache.set(url, { html: html, at: Date.now() });
+      return html;
+    });
+  }
+
+  function loadRequestsPanel(panel, pageUrl) {
+    var base = panel.dataset.reqBase || '/requests';
+    var month = panel.dataset.reqMonth || '';
+    var u = new URL(pageUrl, location.origin);
+    var params = new URLSearchParams(u.search);
+    params.set('req_base', base);
+    if (month) params.set('req_month', month);
+    var apiUrl = '/requests/panel?' + params.toString();
+
+    var openIds = {};
+    panel.querySelectorAll('details[id][open]').forEach(function (d) { openIds[d.id] = true; });
+
+    var mySeq = ++reqSeq;
+    panel.classList.add('is-loading');
+
+    fetchTextCached(reqCache, apiUrl, REQ_TTL).then(function (html) {
+      if (mySeq !== reqSeq) return;
+      var doc = new DOMParser().parseFromString(html, 'text/html');
+      var next = doc.getElementById('buying-requests');
+      if (!next) { location.href = pageUrl; return; }
+      Object.keys(openIds).forEach(function (id) {
+        var target = next.querySelector('#' + CSS.escape(id));
+        if (target) target.open = true;
+      });
+      panel.replaceWith(next);
+      initPickers(next);
+      initReqCharts(next);
+      if (history && history.replaceState) history.replaceState(null, '', u.pathname + u.search + location.hash);
+    }).catch(function () {
+      if (mySeq === reqSeq) {
+        panel.classList.remove('is-loading');
+        location.href = pageUrl;
+      }
+    });
+  }
+
+  document.addEventListener('click', function (e) {
+    var link = e.target.closest && e.target.closest('#buying-requests .req-period-tabs a, #buying-requests .req-step');
+    if (!link || e.metaKey || e.ctrlKey || e.shiftKey || e.altKey || e.button !== 0) return;
+    var panel = link.closest('#buying-requests');
+    if (!panel) return;
+    e.preventDefault();
+    loadRequestsPanel(panel, link.href);
+  });
+
+  document.addEventListener('change', function (e) {
+    var form = e.target && e.target.closest && e.target.closest('#buying-requests .req-filters');
+    if (!form) return;
+    var panel = form.closest('#buying-requests');
+    if (!panel) return;
+    e.stopPropagation();
+    var fd = new FormData(form);
+    var qs = new URLSearchParams();
+    fd.forEach(function (v, k) { if (v !== '') qs.set(k, String(v)); });
+    loadRequestsPanel(panel, form.getAttribute('action') + '?' + qs.toString());
+  }, true);
+
+  // ── fast top-level month navigation (15s cache, preserves active tab) ──────
+  var pageCache = new Map();
+  var PAGE_TTL = 15000;
+  var pageSeq = 0;
+
+  function activePaneName() {
+    var on = document.querySelector('.tab-pane.on');
+    return on ? on.dataset.pane : null;
+  }
+
+  function applyPane(name) {
+    var panes = document.querySelectorAll('.tab-pane');
+    if (!panes.length) return;
+    var target = Array.prototype.some.call(panes, function (p) { return p.dataset.pane === name; })
+      ? name : (document.querySelector('main').dataset.defaultPane || 'tasks');
+    panes.forEach(function (p) { p.classList.toggle('on', p.dataset.pane === target); });
+    document.querySelectorAll('[data-tab]').forEach(function (t) {
+      var sel = t.dataset.tab === target;
+      t.classList.toggle('on', sel);
+      if (t.getAttribute('role') === 'tab') t.setAttribute('aria-selected', String(sel));
+      else if (sel) t.setAttribute('aria-current', 'location');
+      else t.removeAttribute('aria-current');
+    });
+  }
+
+  function loadPageFast(url, push) {
+    var main = document.querySelector('main');
+    if (!main) { location.href = url; return; }
+    var keepPane = activePaneName();
+    var mySeq = ++pageSeq;
+    closeAllPopovers(null);
+    main.classList.add('is-loading');
+
+    fetchTextCached(pageCache, url, PAGE_TTL).then(function (html) {
+      if (mySeq !== pageSeq) return;
+      var doc = new DOMParser().parseFromString(html, 'text/html');
+      var nextMain = doc.querySelector('main');
+      if (!nextMain) { location.href = url; return; }
+      if (doc.title) document.title = doc.title;
+      main.dataset.defaultPane = nextMain.dataset.defaultPane || 'tasks';
+      main.replaceChildren.apply(main, Array.prototype.slice.call(nextMain.childNodes));
+      main.classList.remove('is-loading');
+      if (push && history && history.pushState) history.pushState(null, '', url);
+      applyPane(keepPane);
+      main.querySelectorAll('.vtiles [data-tab]').forEach(function (tab) {
+        tab.addEventListener('click', function (ev) {
+          var href = tab.getAttribute('href') || '';
+          if (href.charAt(0) !== '#') return;
+          ev.preventDefault();
+          if (location.hash !== href) history.pushState(null, '', href);
+          applyPane(tab.dataset.tab);
+          window.scrollTo(0, 0);
+        });
+      });
+      initAll(main);
+    }).catch(function () {
+      if (mySeq === pageSeq) {
+        main.classList.remove('is-loading');
+        location.href = url;
+      }
+    });
+  }
+
+  document.addEventListener('click', function (e) {
+    var link = e.target.closest && e.target.closest('a[data-fast-month]');
+    if (!link || e.metaKey || e.ctrlKey || e.shiftKey || e.altKey || e.button !== 0) return;
+    e.preventDefault();
+    loadPageFast(link.href, true);
+  });
+
+  window.addEventListener('popstate', function () {
+    if (document.querySelector('[data-fast-month]')) loadPageFast(location.href, false);
+  });
+
+  function initAll(root) {
+    var scope = root || document;
+    scope.querySelectorAll('[data-vlist]').forEach(initList);
+    scope.querySelectorAll('[data-kpi-toggle]').forEach(syncKpi);
+    initPickers(scope);
+    initReqCharts(scope);
+  }
+
+  initAll(document);
 })();

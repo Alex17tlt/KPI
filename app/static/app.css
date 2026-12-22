@@ -1458,6 +1458,204 @@ textarea.vauto { width: 100%; min-height: 38px; resize: none; overflow: hidden; 
   .req-charts, .req-breakdowns { grid-template-columns: 1fr; }
 }
 
+/* ── fast loading state ── */
+.req-panel.is-loading, main.is-loading { opacity: .55; pointer-events: none; transition: opacity 120ms var(--ease); }
+
+/* ── modern pickers (select / date / month) ── */
+.pk-wrap { position: relative; display: inline-flex; max-width: 100%; min-width: 0; }
+label > .pk-wrap { width: 100%; }
+.pk-native { position: absolute !important; opacity: 0 !important; pointer-events: none !important; width: 1px !important; height: 1px !important; min-width: 0 !important; padding: 0 !important; border: 0 !important; margin: 0 !important; bottom: 0; left: 50%; }
+.pk-trigger {
+  display: inline-flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  width: 100%;
+  min-width: 0;
+  min-height: 38px;
+  padding: 7px 12px;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: var(--card);
+  color: var(--text);
+  font: inherit;
+  font-size: 13.5px;
+  font-weight: 500;
+  line-height: 1.35;
+  text-align: left;
+  cursor: pointer;
+  box-shadow: var(--shadow-sm);
+  transition: border-color var(--fast) var(--ease), box-shadow var(--fast) var(--ease), background var(--fast) var(--ease);
+}
+.pk-trigger:hover { border-color: var(--line-strong); background: var(--subtle); }
+.pk-wrap.is-open .pk-trigger, .pk-trigger:focus-visible {
+  outline: none;
+  border-color: var(--primary);
+  box-shadow: 0 0 0 3px var(--primary-ring);
+}
+.pk-trigger.is-placeholder { color: var(--muted); }
+.pk-trigger-main { display: inline-flex; align-items: center; gap: 7px; min-width: 0; flex: 1; }
+.pk-trigger-text { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-variant-numeric: tabular-nums; }
+.pk-ico { width: 15px; height: 15px; color: var(--muted); flex: none; }
+.pk-chev { width: 11px; height: 11px; color: var(--muted); flex: none; transition: transform var(--fast) var(--ease); }
+.pk-wrap.is-open .pk-chev, .pk-month-dd[open] .pk-chev { transform: rotate(180deg); }
+
+/* compact sizing inside filter bars */
+.req-filters .pk-wrap { width: auto; min-width: 148px; }
+.req-filters .pk-trigger { min-height: 34px; padding: 5px 10px; font-size: 13px; border-radius: 9px; }
+td .pk-wrap { width: 100%; min-width: 120px; }
+td .pk-trigger { min-height: 34px; padding: 5px 10px; font-size: 13px; }
+
+/* header month pill */
+.pk-month-nav {
+  display: inline-flex;
+  align-items: center;
+  background: var(--card);
+  border: 1px solid var(--line);
+  border-radius: 11px;
+  box-shadow: var(--shadow-sm);
+  padding: 2px;
+  gap: 1px;
+}
+.pk-nav-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 30px;
+  height: 30px;
+  border-radius: 8px;
+  color: var(--text-2);
+  font-size: 18px;
+  line-height: 1;
+  text-decoration: none;
+  transition: background var(--fast) var(--ease), color var(--fast) var(--ease);
+}
+.pk-nav-btn:hover { background: var(--neutral-bg); color: var(--text); text-decoration: none; }
+.pk-nav-btn.is-disabled { opacity: .32; pointer-events: none; }
+.pk-month-dd { position: relative; }
+.pk-month-trigger {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  height: 30px;
+  padding: 0 10px;
+  border-radius: 8px;
+  cursor: pointer;
+  list-style: none;
+  color: var(--text);
+  font-size: 13.5px;
+  font-weight: 600;
+  white-space: nowrap;
+  transition: background var(--fast) var(--ease);
+}
+.pk-month-trigger::-webkit-details-marker { display: none; }
+.pk-month-trigger:hover { background: var(--neutral-bg); }
+.pk-month-dd[open] .pk-month-trigger { background: var(--primary-soft); color: var(--primary-ink); }
+.pk-month-dd[open] .pk-month-trigger .pk-ico, .pk-month-dd[open] .pk-month-trigger .pk-chev { color: var(--primary-ink); }
+.pk-month-text { font-variant-numeric: tabular-nums; }
+
+/* floating popover menu (shared by selects, month_picker, and calendar) */
+.pk-menu {
+  position: absolute;
+  top: calc(100% + 6px);
+  left: 0;
+  z-index: 120;
+  min-width: max(100%, 200px);
+  max-width: min(340px, 92vw);
+  max-height: 290px;
+  overflow-y: auto;
+  background: var(--card);
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  box-shadow: var(--shadow-lg);
+  padding: 5px;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  animation: dept-menu-appear 0.14s var(--ease);
+}
+.pk-menu[hidden] { display: none !important; }
+.pk-menu-right { left: auto; right: 0; }
+.pk-menu-up { top: auto; bottom: calc(100% + 6px); }
+.pk-menu-head { font-size: 10.5px; font-weight: 700; text-transform: uppercase; letter-spacing: .06em; color: var(--muted); padding: 6px 10px 3px; }
+.pk-opt {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  width: 100%;
+  padding: 7px 10px;
+  border: none;
+  border-radius: 8px;
+  background: transparent;
+  color: var(--text);
+  font: inherit;
+  font-size: 13px;
+  text-align: left;
+  text-decoration: none;
+  cursor: pointer;
+  transition: background var(--fast) var(--ease), color var(--fast) var(--ease);
+}
+.pk-opt:hover, .pk-opt:focus-visible { background: var(--neutral-bg); outline: none; text-decoration: none; }
+.pk-opt.is-selected { background: var(--primary-soft); color: var(--primary-ink); font-weight: 600; }
+.pk-opt-label { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.pk-opt-check { font-size: 12.5px; font-weight: 700; color: var(--primary); opacity: 0; flex: none; }
+.pk-opt.is-selected .pk-opt-check { opacity: 1; }
+.pk-opt:disabled { opacity: .4; cursor: not-allowed; }
+
+/* calendar popover */
+.pk-cal { width: 272px; min-width: 272px; max-height: none; overflow: visible; padding: 10px; gap: 8px; }
+.pk-cal-head { display: flex; align-items: center; justify-content: space-between; gap: 6px; }
+.pk-cal-title { font-size: 13.5px; font-weight: 600; color: var(--text); font-variant-numeric: tabular-nums; }
+.pk-cal-nav {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 28px;
+  height: 28px;
+  border: 1px solid var(--line-light);
+  border-radius: 8px;
+  background: var(--subtle);
+  color: var(--text-2);
+  font-size: 16px;
+  line-height: 1;
+  cursor: pointer;
+  padding: 0;
+}
+.pk-cal-nav:hover { background: var(--neutral-bg); color: var(--text); border-color: var(--line); }
+.pk-cal-dow { display: grid; grid-template-columns: repeat(7, 1fr); text-align: center; font-size: 11px; font-weight: 600; color: var(--muted); }
+.pk-cal-grid { display: grid; grid-template-columns: repeat(7, 1fr); gap: 2px; }
+.pk-month-grid { display: grid; grid-template-columns: repeat(3, 1fr); gap: 4px; }
+.pk-cell {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  height: 32px;
+  border: 1px solid transparent;
+  border-radius: 8px;
+  background: transparent;
+  color: var(--text);
+  font: inherit;
+  font-size: 12.5px;
+  font-variant-numeric: tabular-nums;
+  cursor: pointer;
+  padding: 0;
+  transition: background var(--fast) var(--ease), color var(--fast) var(--ease);
+}
+.pk-month-grid .pk-cell { height: 34px; font-size: 13px; }
+.pk-cell:hover:not(:disabled) { background: var(--neutral-bg); }
+.pk-cell.is-muted { color: var(--muted); opacity: .5; }
+.pk-cell.is-today { border-color: var(--primary-border); color: var(--primary-ink); font-weight: 600; }
+.pk-cell.is-selected { background: var(--primary-solid); color: #fff; font-weight: 700; border-color: var(--primary-solid); }
+.pk-cell.is-selected:hover { background: var(--primary-solid-hover); }
+.pk-cell:disabled { opacity: .28; cursor: not-allowed; }
+.pk-cal-foot { display: flex; justify-content: space-between; align-items: center; padding-top: 6px; border-top: 1px solid var(--line-light); gap: 8px; }
+.pk-cal-link { background: transparent; border: none; padding: 3px 6px; border-radius: 6px; font: inherit; font-size: 12px; font-weight: 600; color: var(--primary-ink); cursor: pointer; }
+.pk-cal-link:hover { background: var(--primary-soft); }
+.pk-cal-link.is-clear { color: var(--muted); }
+.pk-cal-link.is-clear:hover { background: var(--neutral-bg); color: var(--text); }
+
+
 
 
 /* ── Tasks tab: columns fill the screen ── */

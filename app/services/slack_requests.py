@@ -63,6 +63,45 @@ def _matches_phrase(text: str, phrases: list[str]) -> bool:
     return any(p.lower() in lowered for p in phrases if p)
 
 
+def _normalize_reaction(name: str | None) -> str:
+    if not name:
+        return ""
+    return name.strip().strip(":").split("::", 1)[0].lower()
+
+
+def _resolution_reaction_set() -> set[str]:
+    return {_normalize_reaction(r) for r in settings.SLACK_RESOLUTION_REACTIONS if _normalize_reaction(r)}
+
+
+def _find_worker_resolution_reaction(reactions: list[dict[str, Any]] | None) -> str | None:
+    """Return the first worker user ID who added a resolution reaction (e.g. ✅), or None."""
+    if not reactions:
+        return None
+    target = _resolution_reaction_set()
+    if not target:
+        return None
+    for reaction in reactions:
+        if _normalize_reaction(reaction.get("name")) not in target:
+            continue
+        for uid in reaction.get("users") or []:
+            if uid in settings.SLACK_WORKER_IDS:
+                return str(uid)
+    return None
+
+
+def _mark_resolved(
+    req: AccountRequest,
+    handler_id: str,
+    resolved_at: float,
+    resolved_by: str,
+) -> None:
+    if req.first_response_at is None:
+        req.first_response_at = resolved_at
+    req.resolved_at = resolved_at
+    req.handler_id = handler_id
+    req.resolved_by = resolved_by
+
+
 def _parse_ts(ts: Any) -> float | None:
     try:
         return float(ts)
@@ -451,6 +490,46 @@ def handle_message(event: dict[str, Any], client: Any = None, db: Session | None
     return _with_db(db, apply)
 
 
+def handle_reaction_added(event: dict[str, Any], client: Any = None, db: Session | None = None) -> str:
+    """Resolve an open request when a worker adds a checkmark reaction (e.g. ✅)."""
+    user_id = event.get("user")
+    if not user_id or user_id not in settings.SLACK_WORKER_IDS:
+        return "ignored"
+
+    reaction = _normalize_reaction(event.get("reaction"))
+    if reaction not in _resolution_reaction_set():
+        return "ignored"
+
+    item = event.get("item") or {}
+    if item.get("type") != "message":
+        return "ignored"
+
+    channel_id = item.get("channel")
+    ts = item.get("ts")
+    if not channel_id or not ts:
+        return "ignored"
+
+    event_ts = _parse_ts(event.get("event_ts")) or time.time()
+
+    def apply(session: Session) -> str:
+        req = session.get(AccountRequest, (str(channel_id), str(ts)))
+        if req is None:
+            req = _backfill_parent(session, client, str(channel_id), str(ts))
+            if req is None:
+                return "ignored"
+        if req.resolved_at is not None:
+            return "ignored"
+        _mark_resolved(req, str(user_id), event_ts, "reaction")
+        session.commit()
+        log.info(
+            "slack request resolved by reaction channel=%s ts=%s by=%s reaction=%s",
+            channel_id, ts, user_id, reaction,
+        )
+        return "resolved"
+
+    return _with_db(db, apply)
+
+
 # ── Startup catch-up & retention ─────────────────────────────────────────────
 
 def prune_old_requests(db: Session, retention_days: int | None = None, *, now: float | None = None) -> int:
@@ -467,16 +546,51 @@ def prune_old_requests(db: Session, retention_days: int | None = None, *, now: f
     return int(result.rowcount or 0)
 
 
-def _evaluate_thread_replies(session: Session, client: Any, req: AccountRequest) -> bool:
-    """Inspect a request's thread replies for first response and resolution.
+def _evaluate_thread_replies(
+    session: Session,
+    client: Any,
+    req: AccountRequest,
+    *,
+    parent_reactions: list[dict[str, Any]] | None = None,
+) -> bool:
+    """Inspect a request's parent reactions and thread replies for first response and resolution.
 
     Returns True if the request was newly marked resolved.
     """
     raw_thread = fetch_thread_replies(client, req.channel_id, req.ts)
+    parent_msg = next((m for m in raw_thread if m.get("ts") == req.ts), None)
     replies = _replies_without_parent(raw_thread, req.ts)
     worker_replies = [
         m for m in replies if m.get("user") in settings.SLACK_WORKER_IDS
     ]
+
+    # 0. Check worker checkmark reaction on the parent request itself (works even with no thread replies).
+    reactor_id = _find_worker_resolution_reaction(
+        parent_reactions if parent_reactions is not None else (parent_msg or {}).get("reactions")
+    )
+    if reactor_id is None and parent_reactions is not None and parent_msg is not None:
+        reactor_id = _find_worker_resolution_reaction(parent_msg.get("reactions"))
+
+    if reactor_id is not None:
+        if req.first_response_at is None and worker_replies:
+            earliest_ts = _parse_ts(worker_replies[0].get("ts"))
+            if earliest_ts is not None:
+                req.first_response_at = earliest_ts
+        # Historical reactions have no timestamp from Slack; use the latest worker reply ts if present,
+        # otherwise fall back to created_at so old resolved requests stay in their original period.
+        resolved_ts = req.created_at
+        if worker_replies:
+            last_worker_ts = _parse_ts(worker_replies[-1].get("ts"))
+            if last_worker_ts is not None and last_worker_ts >= req.created_at:
+                resolved_ts = last_worker_ts
+        _mark_resolved(req, reactor_id, resolved_ts, "reaction")
+        session.commit()
+        log.info(
+            "slack catch-up resolved channel=%s ts=%s by=%s via=reaction",
+            req.channel_id, req.ts, reactor_id,
+        )
+        return True
+
     if not worker_replies:
         return False
 
@@ -608,11 +722,18 @@ def backfill_recent_history(
                     req = _save_request(session, channel_id, ts, str(msg.get("user")), text, ts_float)
                     if req is not None:
                         summary["saved"] += 1
+                        reactions = msg.get("reactions")
+                        reactor_id = _find_worker_resolution_reaction(reactions)
                         has_replies = bool((msg.get("reply_count") or 0) > 0 or msg.get("latest_reply"))
                         if has_replies:
                             summary["checked_keys"].add((channel_id, ts))
-                            if _evaluate_thread_replies(session, client, req):
+                            if _evaluate_thread_replies(session, client, req, parent_reactions=reactions):
                                 summary["resolved"] += 1
+                        elif reactor_id is not None:
+                            summary["checked_keys"].add((channel_id, ts))
+                            _mark_resolved(req, reactor_id, ts_float, "reaction")
+                            session.commit()
+                            summary["resolved"] += 1
 
                 if not halted_on_error:
                     new_watermark = ts_float
@@ -1214,11 +1335,15 @@ def build_requests_view(
 
     created_rows = list(db.scalars(created_stmt))
     resolved_rows = list(db.scalars(resolved_stmt))
-    open_rows = list(db.scalars(open_stmt))
+    open_rows = list(db.scalars(open_stmt.order_by(AccountRequest.created_at.asc())))
     recent_rows = list(db.scalars(recent_stmt.order_by(AccountRequest.created_at.desc()).limit(30)))
 
     user_ids_needed = set(all_handler_ids)
     for r in recent_rows:
+        user_ids_needed.add(r.requester_id)
+        if r.handler_id:
+            user_ids_needed.add(r.handler_id)
+    for r in open_rows[:50]:
         user_ids_needed.add(r.requester_id)
         if r.handler_id:
             user_ids_needed.add(r.handler_id)
@@ -1367,6 +1492,22 @@ def build_requests_view(
             "status": "resolved" if r.resolved_at is not None else "open",
         })
 
+    open_requests = []
+    now_ts = current.timestamp()
+    for r in open_rows[:50]:
+        text = (r.text or "").replace("\n", " ").strip()
+        if len(text) > 160:
+            text = text[:159].rstrip() + "…"
+        created_dt = datetime.fromtimestamp(r.created_at, tz=zone)
+        open_requests.append({
+            "created_label": created_dt.strftime("%d.%m %H:%M"),
+            "age_seconds": max(0.0, now_ts - r.created_at),
+            "channel_name": channel_names.get(r.channel_id, r.channel_id),
+            "requester_name": user_names.get(r.requester_id, r.requester_id),
+            "handler_name": user_names.get(r.handler_id, r.handler_id) if r.handler_id else "—",
+            "text": text,
+        })
+
     channels = sorted(
         [{"id": cid, "name": channel_names.get(cid, cid)} for cid in all_channel_ids],
         key=lambda x: x["name"].lower(),
@@ -1391,6 +1532,7 @@ def build_requests_view(
         "speed_chart": speed_chart,
         "by_handler": by_handler,
         "by_channel": by_channel,
+        "open_requests": open_requests,
         "recent": recent,
         "channels": channels,
         "handlers": handlers,
@@ -1446,6 +1588,13 @@ def start_listening() -> None:
                 handle_message(event, client=client)
             except Exception:
                 log.exception("slack message event handling failed")
+
+        @bolt_app.event("reaction_added")
+        def _on_reaction_added(event, client):
+            try:
+                handle_reaction_added(event, client=client)
+            except Exception:
+                log.exception("slack reaction_added event handling failed")
 
         handler = SocketModeHandler(bolt_app, settings.SLACK_APP_TOKEN)
         _handler = handler

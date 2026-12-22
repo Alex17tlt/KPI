@@ -5,7 +5,8 @@
   {{- base -}}?{%- if req_month %}month={{ req_month | urlencode }}&amp;{% endif -%}req_period={{ period }}&amp;req_date={{ ref | urlencode }}{% if ch %}&amp;req_channel={{ ch | urlencode }}{% endif %}{% if hd %}&amp;req_handler={{ hd | urlencode }}{% endif %}
 {%- endmacro %}
 
-<section class="card req-panel" id="buying-requests" aria-labelledby="req-panel-title">
+<section class="card req-panel" id="buying-requests" aria-labelledby="req-panel-title"
+         data-req-base="{{ base }}" data-req-month="{{ req_month or '' }}">
   <header class="req-head">
     <div>
       <h2 id="req-panel-title">Заявки баинга</h2>
@@ -181,7 +182,39 @@
     </div>
   </div>
 
-  <details class="req-recent-fold">
+  <details class="req-recent-fold" id="unresolved-requests">
+    <summary>Нерешенные задачи <span class="muted">({{ rv.open_requests | length }})</span></summary>
+    {% if rv.open_requests %}
+    <div class="scroll">
+      <table class="req-table">
+        <thead>
+          <tr>
+            <th>Дата</th>
+            <th class="num">В работе</th>
+            <th>Чат</th>
+            <th>Автор</th>
+            <th>Сотрудник</th>
+            <th>Запрос</th>
+          </tr>
+        </thead>
+        <tbody>
+        {% for r in rv.open_requests %}
+          <tr>
+            <td class="req-nowrap">{{ r.created_label }}</td>
+            <td class="num req-nowrap">{{ r.age_seconds | dur }}</td>
+            <td class="req-nowrap">{{ r.channel_name }}</td>
+            <td class="req-nowrap">{{ r.requester_name }}</td>
+            <td class="req-nowrap">{{ r.handler_name }}</td>
+            <td class="req-text-cell">{{ r.text }}</td>
+          </tr>
+        {% endfor %}
+        </tbody>
+      </table>
+    </div>
+    {% else %}<p class="muted small">Нерешённых заявок нет ✓</p>{% endif %}
+  </details>
+
+  <details class="req-recent-fold" id="recent-requests">
     <summary>Последние заявки <span class="muted">({{ rv.recent | length }})</span></summary>
     {% if rv.recent %}
     <div class="scroll">
@@ -217,72 +250,3 @@
     {% else %}<p class="muted small">Заявок за выбранный период нет.</p>{% endif %}
   </details>
 </section>
-
-<script>
-  (function () {
-    document.querySelectorAll('[data-req-chart]').forEach(function (wrap) {
-      if (wrap.dataset.bound) return;
-      wrap.dataset.bound = '1';
-      var tip = wrap.querySelector('.req-tooltip');
-      if (!tip) return;
-
-      function fill(group) {
-        while (tip.firstChild) tip.removeChild(tip.firstChild);
-        var title = document.createElement('div');
-        title.className = 'req-tip-title';
-        title.textContent = group.dataset.tipTitle || '';
-        var row = document.createElement('div');
-        row.className = 'req-tip-val';
-        var key = document.createElement('span');
-        key.className = 'req-tip-key';
-        var val = document.createElement('strong');
-        val.textContent = group.dataset.tipVal || '';
-        row.appendChild(key);
-        row.appendChild(val);
-        var sub = document.createElement('div');
-        sub.className = 'req-tip-sub';
-        sub.textContent = group.dataset.tipSub || '';
-        tip.appendChild(title);
-        tip.appendChild(row);
-        if (sub.textContent) tip.appendChild(sub);
-      }
-
-      function place(clientX, clientY) {
-        var rect = wrap.getBoundingClientRect();
-        var x = clientX - rect.left + 12;
-        var y = clientY - rect.top - tip.offsetHeight - 10;
-        if (x + tip.offsetWidth > rect.width - 8) x = Math.max(8, clientX - rect.left - tip.offsetWidth - 12);
-        if (y < 4) y = Math.min(rect.height - tip.offsetHeight - 4, clientY - rect.top + 14);
-        tip.style.left = x + 'px';
-        tip.style.top = Math.max(4, y) + 'px';
-      }
-
-      wrap.querySelectorAll('.req-bar-group').forEach(function (g) {
-        g.addEventListener('pointerenter', function (e) {
-          g.classList.add('is-hover');
-          fill(g);
-          tip.hidden = false;
-          place(e.clientX, e.clientY);
-        });
-        g.addEventListener('pointermove', function (e) {
-          if (!tip.hidden) place(e.clientX, e.clientY);
-        });
-        g.addEventListener('pointerleave', function () {
-          g.classList.remove('is-hover');
-          tip.hidden = true;
-        });
-        g.addEventListener('focus', function () {
-          g.classList.add('is-hover');
-          fill(g);
-          tip.hidden = false;
-          var gr = g.getBoundingClientRect();
-          place(gr.left + gr.width / 2, gr.top + 12);
-        });
-        g.addEventListener('blur', function () {
-          g.classList.remove('is-hover');
-          tip.hidden = true;
-        });
-      });
-    });
-  })();
-</script>

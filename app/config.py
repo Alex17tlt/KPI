@@ -59,6 +59,10 @@ class Settings:
         # "заменил",
         # "заменила",
     ]
+    SLACK_RESOLUTION_REACTIONS: list[str] = [
+        "white_check_mark",
+        "heavy_check_mark",
+    ]
     SLACK_LLM_MODEL: str = "deepseek/deepseek-v4.1-flash-1214"
     SLACK_RETENTION_DAYS: int = 180
     SLACK_BACKFILL_DAYS: int = 60
