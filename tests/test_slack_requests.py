@@ -30,14 +30,27 @@ class FakeSlackClient:
         channels: list[dict] | None = None,
         histories: dict[str, list[dict]] | None = None,
         fail_history_channels: set[str] | None = None,
+        user_names: dict[str, str] | None = None,
     ):
         self.threads = threads or {}
         self.channels = channels or []
         self.histories = histories or {}
         self.fail_history_channels = fail_history_channels or set()
+        self.user_names = user_names or {}
         self.calls: list[dict] = []
         self.history_calls: list[dict] = []
         self.list_calls = 0
+
+    def users_info(self, user: str):
+        name = self.user_names.get(user, "")
+        return {
+            "user": {
+                "id": user,
+                "name": name,
+                "real_name": name,
+                "profile": {"display_name": name, "real_name": name},
+            }
+        }
 
     def conversations_list(self, types: str = "", exclude_archived: bool = True, limit: int = 200, cursor=None):
         self.list_calls += 1
@@ -106,8 +119,14 @@ def _slack_cfg(monkeypatch):
     monkeypatch.setattr(settings, "SLACK_WORKER_IDS", frozenset({WORKER_1, WORKER_2}))
     monkeypatch.setattr(settings, "SLACK_REQUEST_PHRASES", ["бан", "прокси", "swift"])
     monkeypatch.setattr(settings, "SLACK_RESOLUTION_PHRASES", ["готово", "сделано", "выдал"])
+    monkeypatch.setattr(settings, "SLACK_RESOLUTION_REACTIONS", ["white_check_mark", "heavy_check_mark"])
     monkeypatch.setattr(settings, "SLACK_BACKFILL_DAYS", 30)
     monkeypatch.setattr(settings, "SLACK_CHANNEL_IDS", [])
+    monkeypatch.setattr(settings, "SLACK_THREAD_CHECK_INTERVAL_SECONDS", 1800)
+    monkeypatch.setattr(settings, "SLACK_THREAD_CHECK_DELAY_SECONDS", 1800)
+    sr._user_names_cache.clear()
+    sr._user_names_expires.clear()
+    sr._users_scope_blocked_until = 0.0
 
 
 def _msg_event(channel: str, ts: str, user: str, text: str, *, thread_ts: str | None = None,
@@ -144,14 +163,23 @@ def _no_llm(monkeypatch):
 
 
 def _patch_resolution(monkeypatch, answers):
-    """Feed successive ThreadResolution verdicts. `answers` is an iterable of (resolved, reason)."""
+    """Feed successive ThreadResolution verdicts.
+
+    Each answer is `(resolved, reason)` or `("cancelled", reason)`.
+    """
     prompts: list[str] = []
     verdicts = iter(answers)
 
     def fake_call_json(messages, schema, **kw):
         prompts.append(messages[0]["content"])
-        resolved, reason = next(verdicts)
-        return schema(resolved=resolved, reason=reason)
+        verdict, reason = next(verdicts)
+        if verdict == "cancelled":
+            status = "cancelled"
+        elif verdict:
+            status = "resolved"
+        else:
+            status = "open"
+        return schema(status=status, reason=reason)
 
     monkeypatch.setattr(sr, "call_json", fake_call_json)
     return prompts
@@ -225,158 +253,169 @@ def test_duplicate_and_message_changed_do_not_duplicate_or_recall_llm(db, monkey
     assert db.get(AccountRequest, (CHAN_1, ts)).text == "Сделайте пиксель срочно"
 
 
-# ── Thread replies & resolution ──────────────────────────────────────────────
+# ── Thread replies ignored in live handler; checked periodically ───────────────
 
-def test_non_worker_thread_reply_never_creates_or_resolves_request(db, monkeypatch):
+def test_live_handler_ignores_all_thread_replies_without_llm_or_api(db, monkeypatch):
     _no_llm(monkeypatch)
     parent_ts = "1700000100.000000"
     sr.handle_message(_msg_event(CHAN_1, parent_ts, BUYER_1, "Нужен прокси"), db=db)
 
-    reply = _msg_event(CHAN_1, "1700000110.000000", BUYER_2, "готово, и ещё бан нужен", thread_ts=parent_ts)
-    assert sr.handle_message(reply, db=db) == "ignored"
+    client = FakeSlackClient({
+        (CHAN_1, parent_ts): [{"user": BUYER_1, "ts": parent_ts, "text": "Нужен прокси"}]
+    })
+    assert sr.handle_message(
+        _msg_event(CHAN_1, "1700000110.000000", BUYER_2, "готово, отмена", thread_ts=parent_ts),
+        client=client, db=db,
+    ) == "ignored"
+    assert sr.handle_message(
+        _msg_event(CHAN_1, "1700000120.000000", WORKER_1, "Готово, заменил", thread_ts=parent_ts),
+        client=client, db=db,
+    ) == "ignored"
 
+    # Worker reply on an untracked parent must not backfill it live either.
+    assert sr.handle_message(
+        _msg_event(CHAN_1, "1700000130.000000", WORKER_1, "готово", thread_ts="1700000090.000000"),
+        client=client, db=db,
+    ) == "ignored"
+
+    assert client.calls == []
     rows = list(db.scalars(select(AccountRequest)))
     assert len(rows) == 1
-    assert rows[0].resolved_at is None
     assert rows[0].first_response_at is None
+    assert rows[0].resolved_at is None
+    assert rows[0].last_checked_reply_ts is None
 
 
-def test_requester_thanks_after_worker_reply_resolves_with_full_thread(db, monkeypatch):
-    parent_ts = "1700000350.000000"
-    sr.handle_message(_msg_event(CHAN_1, parent_ts, BUYER_1, "Нужен прокси"), db=db)
-
-    worker_reply = {"user": WORKER_1, "ts": "1700000360.000000", "text": "https://example.com/new-proxy"}
-    thanks = {"user": BUYER_1, "ts": "1700000370.000000", "text": "Спасибо"}
-    client = FakeSlackClient({
-        (CHAN_1, parent_ts): [
-            {"user": BUYER_1, "ts": parent_ts, "text": "Нужен прокси"},
-            worker_reply,
-        ]
-    })
-    prompts = _patch_resolution(monkeypatch, [
-        (False, "Сотрудник только прислал ссылку, подтверждения ещё нет"),
-        (True, "Заявитель подтвердил получение ссылки"),
-    ])
-
-    assert sr.handle_message(
-        _msg_event(CHAN_1, worker_reply["ts"], WORKER_1, worker_reply["text"], thread_ts=parent_ts),
-        client=client, db=db,
-    ) == "first_response"
-
-    client.threads[(CHAN_1, parent_ts)] = [
-        {"user": BUYER_1, "ts": parent_ts, "text": "Нужен прокси"},
-        worker_reply,
-        thanks,
-    ]
-    assert sr.handle_message(
-        _msg_event(CHAN_1, thanks["ts"], BUYER_1, thanks["text"], thread_ts=parent_ts),
-        client=client, db=db,
-    ) == "resolved"
-    assert "[worker] https://example.com/new-proxy" in prompts[1]
-    assert "[requester] Спасибо" in prompts[1]
-
-    row = db.get(AccountRequest, (CHAN_1, parent_ts))
-    assert row.first_response_at == pytest.approx(1700000360.0)
-    assert row.resolved_at == pytest.approx(1700000370.0)
-    assert row.handler_id == WORKER_1
-    assert row.resolved_by == "llm"
-    assert row.open_reason is None
-
-
-def test_worker_reply_phrase_resolves_without_history_or_llm(db, monkeypatch):
+def test_catch_up_respects_min_age_seconds(db, monkeypatch):
     _no_llm(monkeypatch)
-    client = FakeSlackClient()
-    parent_ts = "1700000200.000000"
-    sr.handle_message(_msg_event(CHAN_1, parent_ts, BUYER_1, "Нужен прокси"), db=db)
+    now = 1_800_000_000.0
+    young_ts = f"{now - 1799:.6f}"   # 29m59s old -> skip
+    ready_ts = f"{now - 1800:.6f}"   # 30m00s old -> check
 
-    reply = _msg_event(CHAN_1, "1700000260.000000", WORKER_1, "Готово, заменил", thread_ts=parent_ts)
-    assert sr.handle_message(reply, client=client, db=db) == "resolved"
-    # Parent is fetched first to look for a check mark; phrase match still skips the full thread.
-    assert client.calls == [{"channel": CHAN_1, "ts": parent_ts, "limit": 1, "inclusive": True, "cursor": None}]
+    db.add_all([
+        AccountRequest(channel_id=CHAN_1, ts=young_ts, requester_id=BUYER_1, text="Нужен прокси",
+                       created_at=float(young_ts)),
+        AccountRequest(channel_id=CHAN_1, ts=ready_ts, requester_id=BUYER_1, text="Нужен бан",
+                       created_at=float(ready_ts)),
+    ])
+    db.commit()
 
-    row = db.get(AccountRequest, (CHAN_1, parent_ts))
-    assert row.first_response_at == pytest.approx(1700000260.0)
-    assert row.resolved_at == pytest.approx(1700000260.0)
-    assert row.handler_id == WORKER_1
-    assert row.resolved_by == "phrase"
+    client = FakeSlackClient({
+        (CHAN_1, young_ts): [
+            {"user": BUYER_1, "ts": young_ts, "text": "Нужен прокси"},
+            {"user": WORKER_1, "ts": f"{float(young_ts) + 60:.6f}", "text": "готово"},
+        ],
+        (CHAN_1, ready_ts): [
+            {"user": BUYER_1, "ts": ready_ts, "text": "Нужен бан"},
+            {"user": WORKER_1, "ts": f"{float(ready_ts) + 60:.6f}", "text": "готово"},
+        ],
+    })
 
-    # Subsequent reply on resolved request is ignored
-    follow_up = _msg_event(CHAN_1, "1700000300.000000", WORKER_2, "ещё раз проверил", thread_ts=parent_ts)
-    assert sr.handle_message(follow_up, client=client, db=db) == "ignored"
+    assert sr.catch_up_open_requests(client, db=db, min_age_seconds=1800, now=now) == 1
+    assert db.get(AccountRequest, (CHAN_1, young_ts)).resolved_at is None
+    assert db.get(AccountRequest, (CHAN_1, ready_ts)).resolved_by == "phrase"
+    assert all(c["ts"] == ready_ts for c in client.calls)
 
 
-def test_worker_reply_llm_fallback_checks_full_thread(db, monkeypatch):
+def test_catch_up_skips_llm_when_no_new_replies_and_rechecks_on_new_message(db, monkeypatch):
     parent_ts = "1700000400.000000"
     sr.handle_message(_msg_event(CHAN_1, parent_ts, BUYER_1, "Нужен прокси"), db=db)
 
-    r1 = {"user": WORKER_1, "ts": "1700000460.000000", "text": "смотрю сейчас"}
-    r2 = {"user": BUYER_1, "ts": "1700000490.000000", "text": "ок, жду"}
-    r3 = {"user": WORKER_2, "ts": "1700000520.000000", "text": "поднял новый, проверь"}
-
+    replies = [
+        {"user": WORKER_1, "ts": "1700000410.000000", "text": "смотрю"},
+        {"user": BUYER_1, "ts": "1700000420.000000", "text": "ок"},
+        {"user": WORKER_1, "ts": "1700000430.000000", "text": "проверяю сеть"},
+        {"user": BUYER_1, "ts": "1700000440.000000", "text": "жду"},
+        {"user": WORKER_1, "ts": "1700000450.000000", "text": "меняю узел"},
+        {"user": BUYER_1, "ts": "1700000460.000000", "text": "понял"},
+    ]
     client = FakeSlackClient({
-        (CHAN_1, parent_ts): [{"user": BUYER_1, "ts": parent_ts, "text": "Нужен прокси"}, r1]
+        (CHAN_1, parent_ts): [{"user": BUYER_1, "ts": parent_ts, "text": "Нужен прокси"}, *replies]
     })
     prompts = _patch_resolution(monkeypatch, [
-        (False, "Сотрудник только смотрит заявку"),
+        (False, "Сотрудник ещё меняет узел"),
         (True, "Сотрудник поднял новый доступ"),
     ])
 
-    # First worker reply: LLM says no -> sets first_response_at, stays open
-    assert sr.handle_message(
-        _msg_event(CHAN_1, r1["ts"], WORKER_1, r1["text"], thread_ts=parent_ts),
-        client=client, db=db,
-    ) == "first_response"
+    # First check evaluates all 6 messages -> open, records last_checked_reply_ts
+    assert sr.catch_up_open_requests(client, db=db) == 0
+    assert len(prompts) == 1
     row = db.get(AccountRequest, (CHAN_1, parent_ts))
-    assert row.first_response_at == pytest.approx(1700000460.0)
-    assert row.resolved_at is None
-    assert row.handler_id == WORKER_1
-    assert row.open_reason == "Сотрудник только смотрит заявку"
+    assert row.first_response_at == pytest.approx(1700000410.0)
+    assert row.last_checked_reply_ts == pytest.approx(1700000460.0)
+    assert row.open_reason == "Сотрудник ещё меняет узел"
 
-    # Second worker reply: LLM gets full transcript and resolves
-    client.threads[(CHAN_1, parent_ts)] = [
-        {"user": BUYER_1, "ts": parent_ts, "text": "Нужен прокси"}, r1, r2, r3
-    ]
-    assert sr.handle_message(
-        _msg_event(CHAN_1, r3["ts"], WORKER_2, r3["text"], thread_ts=parent_ts),
-        client=client, db=db,
-    ) == "resolved"
-    assert "[requester] Нужен прокси" in prompts[1]
-    assert "[worker] смотрю сейчас" in prompts[1]
+    # Second check with NO new replies -> LLM must NOT be called again
+    assert sr.catch_up_open_requests(client, db=db) == 0
+    assert len(prompts) == 1
+
+    # Third check after a 7th reply arrives -> LLM IS called with the full thread
+    new_reply = {"user": WORKER_2, "ts": "1700002200.000000", "text": "поднял новый, проверь"}
+    client.threads[(CHAN_1, parent_ts)].append(new_reply)
+    assert sr.catch_up_open_requests(client, db=db) == 1
+    assert len(prompts) == 2
+    assert "[worker] смотрю" in prompts[1]
     assert "[worker] поднял новый, проверь" in prompts[1]
 
     row = db.get(AccountRequest, (CHAN_1, parent_ts))
-    assert row.first_response_at == pytest.approx(1700000460.0)
-    assert row.resolved_at == pytest.approx(1700000520.0)
+    assert row.resolved_at == pytest.approx(1700002200.0)
     assert row.handler_id == WORKER_2
     assert row.resolved_by == "llm"
+    assert row.last_checked_reply_ts == pytest.approx(1700002200.0)
     assert row.open_reason is None
 
 
-def test_backfills_missing_parent_message_on_worker_reply(db, monkeypatch):
-    _no_llm(monkeypatch)
-    now_ts = datetime.now(timezone.utc).timestamp()
-    parent_ts = f"{now_ts - 60:.6f}"
-    reply_ts = f"{now_ts:.6f}"
-
+def test_catch_up_retries_after_transient_llm_failure(db, monkeypatch):
+    parent_ts = "1700000500.000000"
+    sr.handle_message(_msg_event(CHAN_1, parent_ts, BUYER_1, "Нужен прокси"), db=db)
     client = FakeSlackClient({
-        (CHAN_1, parent_ts): [{"user": BUYER_1, "ts": parent_ts, "text": "Нужен бан"}]
+        (CHAN_1, parent_ts): [
+            {"user": BUYER_1, "ts": parent_ts, "text": "Нужен прокси"},
+            {"user": WORKER_1, "ts": "1700000510.000000", "text": "поднял новый"},
+        ]
     })
-    assert sr.handle_message(
-        _msg_event(CHAN_1, reply_ts, WORKER_1, "готово", thread_ts=parent_ts),
-        client=client, db=db,
-    ) == "resolved"
-    assert db.get(AccountRequest, (CHAN_1, parent_ts)) is not None
 
-    # Non-request parent is ignored
-    other_ts = f"{now_ts - 120:.6f}"
-    client.threads[(CHAN_1, other_ts)] = [{"user": BUYER_1, "ts": other_ts, "text": "Привет!"}]
-    monkeypatch.setattr(sr, "ask", lambda *a, **kw: "no")
-    monkeypatch.setattr(sr, "call_json", lambda *a, **kw: (_ for _ in ()).throw(AssertionError("no resolution")))
-    assert sr.handle_message(
-        _msg_event(CHAN_1, reply_ts, WORKER_1, "готово", thread_ts=other_ts),
-        client=client, db=db,
-    ) == "ignored"
-    assert db.get(AccountRequest, (CHAN_1, other_ts)) is None
+    def flaky(*a, **kw):
+        raise LLMError("timeout")
+
+    monkeypatch.setattr(sr, "call_json", flaky)
+    assert sr.catch_up_open_requests(client, db=db) == 0
+    row = db.get(AccountRequest, (CHAN_1, parent_ts))
+    assert row.last_checked_reply_ts is None
+    assert row.open_reason == sr._LLM_FAIL_REASON
+
+    _patch_resolution(monkeypatch, [(True, "Поднят новый прокси")])
+    assert sr.catch_up_open_requests(client, db=db) == 1
+    row = db.get(AccountRequest, (CHAN_1, parent_ts))
+    assert row.resolved_by == "llm"
+    assert row.last_checked_reply_ts == pytest.approx(1700000510.0)
+
+
+def test_periodic_thread_checker_waits_interval_and_stops(monkeypatch):
+    calls: list[dict] = []
+    waits: list[float] = []
+
+    class FakeStopEvent:
+        def __init__(self):
+            self.n = 0
+
+        def wait(self, timeout):
+            waits.append(timeout)
+            self.n += 1
+            return self.n >= 2
+
+    monkeypatch.setattr(settings, "SLACK_THREAD_CHECK_INTERVAL_SECONDS", 1800)
+    monkeypatch.setattr(settings, "SLACK_THREAD_CHECK_DELAY_SECONDS", 1800)
+    monkeypatch.setattr(
+        sr,
+        "catch_up_open_requests",
+        lambda client, **kw: calls.append({"client": client, **kw}) or 0,
+    )
+
+    fake_client = object()
+    sr._run_periodic_thread_checker(fake_client, FakeStopEvent())
+    assert waits == [1800.0, 1800.0]
+    assert calls == [{"client": fake_client, "min_age_seconds": 1800}]
 
 
 # ── Catch-up, retention, and stats ───────────────────────────────────────────
@@ -426,18 +465,16 @@ def test_catch_up_resolves_when_requester_thanks_after_worker_link(db, monkeypat
             worker_reply,
         ],
     })
-    _patch_resolution(monkeypatch, [(False, "Сотрудник только прислал ссылку")])
-    assert sr.handle_message(
-        _msg_event(CHAN_1, worker_reply["ts"], WORKER_1, worker_reply["text"], thread_ts=parent_ts),
-        client=client, db=db,
-    ) == "first_response"
+    prompts = _patch_resolution(monkeypatch, [
+        (False, "Сотрудник только прислал ссылку"),
+        (True, "Заявитель подтвердил получение ссылки"),
+    ])
+    assert sr.catch_up_open_requests(client, db=db) == 0
 
     client.threads[(CHAN_1, parent_ts)].append(thanks)
-    prompts = _patch_resolution(monkeypatch, [(True, "Заявитель подтвердил получение ссылки")])
-
     assert sr.catch_up_open_requests(client, db=db) == 1
-    assert "[worker] https://example.com/new-proxy" in prompts[0]
-    assert "[requester] Спасибо" in prompts[0]
+    assert "[worker] https://example.com/new-proxy" in prompts[1]
+    assert "[requester] Спасибо" in prompts[1]
 
     row = db.get(AccountRequest, (CHAN_1, parent_ts))
     assert row.first_response_at == pytest.approx(1700001210.0)
@@ -604,7 +641,7 @@ def test_backfill_discovers_channels_scans_month_and_skips_reclassifying(db, mon
 
     def fake_call_json(messages, schema, **kw):
         llm_calls.append(messages[0]["content"])
-        return schema(resolved=False, reason="Сотрудник только смотрит заявку")
+        return schema(status="open", reason="Сотрудник только смотрит заявку")
 
     monkeypatch.setattr(sr, "ask", fake_ask)
     monkeypatch.setattr(sr, "call_json", fake_call_json)
@@ -625,6 +662,7 @@ def test_backfill_discovers_channels_scans_month_and_skips_reclassifying(db, mon
     assert open_row.resolved_at is None
     assert open_row.first_response_at == pytest.approx(float(m_open) + 60)
     assert open_row.open_reason == "Сотрудник только смотрит заявку"
+    assert open_row.last_checked_reply_ts == pytest.approx(float(m_open) + 60)
 
     sync = db.get(SlackChannelSync, CHAN_1)
     assert sync is not None
@@ -639,6 +677,9 @@ def test_backfill_discovers_channels_scans_month_and_skips_reclassifying(db, mon
     reply_calls_before = len(client.calls)
     sr.catch_up_open_requests(client, db=db, skip_keys=summary["checked_keys"])
     assert len(client.calls) == reply_calls_before
+    # And a later periodic sweep without skip_keys skips the LLM because no new reply arrived.
+    sr.catch_up_open_requests(client, db=db)
+    assert len(llm_calls) == calls_before
 
 
 def test_backfill_uses_configured_channel_ids_and_preserves_watermark_on_errors(db, monkeypatch):
@@ -914,35 +955,6 @@ def test_backfill_classification_uses_preceding_messages(db, monkeypatch):
 
 # ── Check mark is the first resolution signal ────────────────────────────────
 
-def test_thread_reply_resolves_from_parent_checkmark_without_llm(db, monkeypatch):
-    _no_llm(monkeypatch)
-    parent_ts = "1700003200.000000"
-    sr.handle_message(_msg_event(CHAN_1, parent_ts, BUYER_1, "Нужен прокси"), db=db)
-
-    client = FakeSlackClient({
-        (CHAN_1, parent_ts): [
-            {"user": BUYER_1, "ts": parent_ts, "text": "Нужен прокси",
-             "reactions": [{"name": "white_check_mark", "users": [WORKER_1]}]},
-            {"user": WORKER_1, "ts": "1700003210.000000", "text": "смотрю сейчас"},
-        ]
-    })
-    assert sr.handle_message(
-        _msg_event(CHAN_1, "1700003210.000000", WORKER_1, "смотрю сейчас", thread_ts=parent_ts),
-        client=client, db=db,
-    ) == "resolved"
-
-    row = db.get(AccountRequest, (CHAN_1, parent_ts))
-    assert row.resolved_by == "reaction"
-    assert row.handler_id == WORKER_1
-    assert row.resolved_at == pytest.approx(1700003210.0)
-    # Only the parent lookup; full thread / LLM are skipped.
-    assert client.calls == [{"channel": CHAN_1, "ts": parent_ts, "limit": 1, "inclusive": True, "cursor": None}]
-
-    follow_up = _msg_event(CHAN_1, "1700003220.000000", WORKER_2, "ещё комментарий", thread_ts=parent_ts)
-    assert sr.handle_message(follow_up, client=client, db=db) == "ignored"
-    assert len(client.calls) == 1
-
-
 def test_catch_up_and_backfill_prefer_checkmark_over_thread_replies(db, monkeypatch):
     _no_llm(monkeypatch)
     now = 1_800_000_000.0
@@ -991,6 +1003,111 @@ def test_catch_up_and_backfill_prefer_checkmark_over_thread_replies(db, monkeypa
     assert old_row.resolved_at == pytest.approx(float(open_ts))
     # Catch-up only needs the parent message to see the check mark.
     assert client.calls == [{"channel": CHAN_1, "ts": open_ts, "limit": 1, "inclusive": True, "cursor": None}]
+
+
+def test_resolution_transcript_uses_slack_usernames_instead_of_ids(db, monkeypatch):
+    parent_ts = "1700003700.000000"
+    sr.handle_message(
+        _msg_event(CHAN_1, parent_ts, BUYER_1, f"Нужен прокси, спроси <@{WORKER_1}>"),
+        db=db,
+    )
+    worker_reply = {
+        "user": WORKER_1,
+        "ts": "1700003710.000000",
+        "text": f"заменил, передай <@{BUYER_1}|buyer>",
+    }
+    client = FakeSlackClient(
+        {
+            (CHAN_1, parent_ts): [
+                {"user": BUYER_1, "ts": parent_ts, "text": f"Нужен прокси, спроси <@{WORKER_1}>"},
+                worker_reply,
+            ]
+        },
+        user_names={BUYER_1: "Иван", WORKER_1: "Олеся"},
+    )
+    prompts = _patch_resolution(monkeypatch, [(True, "Сотрудник заменил прокси")])
+
+    assert sr.catch_up_open_requests(client, db=db) == 1
+    assert "[requester @Иван] Нужен прокси, спроси @Олеся" in prompts[0]
+    assert "[worker @Олеся] заменил, передай @Иван" in prompts[0]
+    assert WORKER_1 not in prompts[0]
+    assert BUYER_1 not in prompts[0]
+    assert f"<@{WORKER_1}>" not in prompts[0]
+
+
+# ── Cancelled requests are deleted ───────────────────────────────────────────
+
+def test_other_requester_cancel_after_worker_reply_deletes_request(db, monkeypatch):
+    parent_ts = "1700003400.000000"
+    sr.handle_message(_msg_event(CHAN_1, parent_ts, BUYER_1, "Нужен прокси"), db=db)
+    worker_reply = {"user": WORKER_1, "ts": "1700003410.000000", "text": "смотрю"}
+    cancel = {"user": BUYER_2, "ts": "1700003420.000000", "text": "отбой, вопрос уже неактуален"}
+    client = FakeSlackClient({
+        (CHAN_1, parent_ts): [
+            {"user": BUYER_1, "ts": parent_ts, "text": "Нужен прокси"},
+            worker_reply,
+        ]
+    })
+    _patch_resolution(monkeypatch, [
+        (False, "Сотрудник только смотрит заявку"),
+        ("cancelled", "Другой заявитель снял заявку"),
+    ])
+
+    assert sr.catch_up_open_requests(client, db=db) == 0
+    assert db.get(AccountRequest, (CHAN_1, parent_ts)) is not None
+
+    client.threads[(CHAN_1, parent_ts)].append(cancel)
+    assert sr.catch_up_open_requests(client, db=db) == 0
+    assert db.get(AccountRequest, (CHAN_1, parent_ts)) is None
+    stats = sr.get_request_stats(db, start_ts=1700000000.0, end_ts=1700004000.0)
+    assert stats["created_count"] == 0
+    assert stats["open_count"] == 0
+    assert stats["resolved_count"] == 0
+
+
+def test_catch_up_skips_llm_without_worker_reply(db, monkeypatch):
+    _no_llm(monkeypatch)
+    parent_ts = "1700003500.000000"
+    sr.handle_message(_msg_event(CHAN_1, parent_ts, BUYER_1, "Нужен прокси"), db=db)
+    client = FakeSlackClient({
+        (CHAN_1, parent_ts): [
+            {"user": BUYER_1, "ts": parent_ts, "text": "Нужен прокси"},
+            {"user": BUYER_1, "ts": "1700003510.000000", "text": "не нужно уже"},
+        ]
+    })
+
+    assert sr.catch_up_open_requests(client, db=db) == 0
+    row = db.get(AccountRequest, (CHAN_1, parent_ts))
+    assert row is not None
+    assert row.open_reason == sr._NO_WORKER_REASON
+    assert row.last_checked_reply_ts is None
+
+
+def test_checkmark_resolution_is_not_overridden_by_later_cancel(db, monkeypatch):
+    _no_llm(monkeypatch)
+    parent_ts = "1700003600.000000"
+    sr.handle_message(_msg_event(CHAN_1, parent_ts, BUYER_1, "Нужен прокси"), db=db)
+    assert sr.handle_reaction_added({
+        "type": "reaction_added", "user": WORKER_1, "reaction": "white_check_mark",
+        "item": {"type": "message", "channel": CHAN_1, "ts": parent_ts},
+        "event_ts": "1700003610.0",
+    }, db=db) == "resolved"
+
+    client = FakeSlackClient({
+        (CHAN_1, parent_ts): [
+            {"user": BUYER_1, "ts": parent_ts, "text": "Нужен прокси",
+             "reactions": [{"name": "white_check_mark", "users": [WORKER_1]}]},
+            {"user": BUYER_1, "ts": "1700003620.000000", "text": "уже не надо"},
+        ]
+    })
+    assert sr.handle_message(
+        _msg_event(CHAN_1, "1700003620.000000", BUYER_1, "уже не надо", thread_ts=parent_ts),
+        client=client, db=db,
+    ) == "ignored"
+    assert sr.catch_up_open_requests(client, db=db) == 0
+    row = db.get(AccountRequest, (CHAN_1, parent_ts))
+    assert row is not None
+    assert row.resolved_by == "reaction"
 
 
 

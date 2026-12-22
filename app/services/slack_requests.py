@@ -33,6 +33,7 @@ log = logging.getLogger("kpi.slack")
 _ALLOWED_SUBTYPES = (None, "message_changed")
 _IGNORED_CHANNEL_TYPES = frozenset({"im", "mpim"})
 _YES_RE = re.compile(r"^\s*yes\b", re.IGNORECASE)
+_SLACK_MENTION_RE = re.compile(r"<@([A-Z0-9_]+)(?:\|[^>]+)?>")
 _NO_WORKER_REASON = "Сотрудник ещё не ответил в треде"
 _LLM_FAIL_REASON = "LLM не смог оценить тред"
 _PRECEDING_CONTEXT_COUNT = 4
@@ -41,6 +42,7 @@ _PRECEDING_FETCH_LIMIT = 20
 _lock = threading.Lock()
 _handler: Any = None
 _startup_thread: threading.Thread | None = None
+_stop_event: threading.Event | None = None
 
 
 def enabled() -> bool:
@@ -218,6 +220,8 @@ def _classify_request(text: str, preceding: list[str] | None = None) -> bool | N
         "Examples that are NOT requests:\n"
         "- AdTrust сделают новый соц или не? (just a question)\n"
         "- Какая-то лажа (just a comment)\n"
+        "- А то чет после тех банов мс40 замены так и не дали (Just a clarification after a question - not a request)"
+        "- И чет с аккаунтами сейчас опять 0, давайте хотя бы у основных агентов минимум по 5рк держать в руках, если есть возможность. ТЗ +3 или -7, лучше миксовать. (This is a general comment, not a specific request to do something on a specific account.)"
         "- И напомните мне пж вообще какие у нас есть агенты и какие у них условия (just a question)\n"
         "- да да, я тоже вспомнил... (this is a requester just sending a follow-up message in the group. It's not a request to do anything)\n"
         "- another requester suggesting a fix for the request above (helping in the chat, not a new request)\n\n"
@@ -236,31 +240,86 @@ def is_request(text: str, preceding: list[str] | None = None) -> bool:
     return bool(_classify_request(text, preceding))
 
 
-def _format_thread(request_text: str, replies: list[dict[str, Any]]) -> str:
-    lines = [f"[requester] {request_text.strip()}"]
+def _mentioned_user_ids(text: str) -> set[str]:
+    return set(_SLACK_MENTION_RE.findall(text or ""))
+
+
+def _replace_user_mentions(text: str, names: dict[str, str]) -> str:
+    def repl(match: re.Match[str]) -> str:
+        uid = match.group(1)
+        label = (names.get(uid) or "").strip()
+        if label and label != uid:
+            return f"@{label}"
+        return f"@{uid}"
+
+    return _SLACK_MENTION_RE.sub(repl, text or "")
+
+
+def _speaker_tag(role: str, user_id: str | None, names: dict[str, str]) -> str:
+    uid = str(user_id or "")
+    label = (names.get(uid) or "").strip()
+    if label and label != uid:
+        return f"[{role} @{label}]"
+    return f"[{role}]"
+
+
+def _thread_user_ids(
+    request_text: str,
+    replies: list[dict[str, Any]],
+    requester_id: str | None,
+) -> set[str]:
+    user_ids = _mentioned_user_ids(request_text)
+    if requester_id:
+        user_ids.add(str(requester_id))
+    for msg in replies:
+        uid = msg.get("user")
+        if uid:
+            user_ids.add(str(uid))
+        user_ids.update(_mentioned_user_ids(msg.get("text") or ""))
+    return user_ids
+
+
+def _format_thread(
+    request_text: str,
+    replies: list[dict[str, Any]],
+    *,
+    requester_id: str | None = None,
+    client: Any = None,
+) -> str:
+    names = resolve_user_names(
+        _thread_user_ids(request_text, replies, requester_id),
+        client=client,
+    )
+    lines = [
+        f"{_speaker_tag('requester', requester_id, names)} {_replace_user_mentions(request_text.strip(), names)}"
+    ]
     for msg in replies:
         text = (msg.get("text") or "").strip()
         if not text:
             continue
         role = "worker" if msg.get("user") in settings.SLACK_WORKER_IDS else "requester"
-        lines.append(f"[{role}] {text}")
+        lines.append(
+            f"{_speaker_tag(role, msg.get('user'), names)} {_replace_user_mentions(text, names)}"
+        )
     return "\n".join(lines)
 
 
 class ThreadResolution(BaseModel):
-    resolved: bool
+    status: Literal["resolved", "open", "cancelled"]
     reason: str
 
     @model_validator(mode="after")
     def _reason_required_when_open(self) -> ThreadResolution:
-        if not self.resolved and not (self.reason or "").strip():
-            raise ValueError("reason is required when resolved is false")
+        if self.status == "open" and not (self.reason or "").strip():
+            raise ValueError("reason is required when status is open")
         return self
 
 
 class ResolutionCheck(NamedTuple):
     method: Literal["phrase", "llm"] | None
     reason: str | None = None
+    cancelled: bool = False
+    failed: bool = False
 
 
 def is_resolved(
@@ -269,8 +328,10 @@ def is_resolved(
     latest_reply_text: str,
     *,
     check_phrases: bool = True,
+    client: Any = None,
+    requester_id: str | None = None,
 ) -> ResolutionCheck:
-    """Return whether the thread looks resolved, plus a reason when it does not."""
+    """Return whether the thread looks resolved, cancelled, or still open."""
     if (
         check_phrases
         and settings.SLACK_RESOLUTION_PHRASES
@@ -281,25 +342,33 @@ def is_resolved(
     if replies is None:
         return ResolutionCheck(None)
 
-    transcript = _format_thread(request_text, replies)
+    transcript = _format_thread(
+        request_text, replies, requester_id=requester_id, client=client
+    )
     prompt = (
         "Below is an account request from a Slack channel and its thread replies.\n"
-        "Has the initial [requester] request been fulfilled/resolved?\n"
-        "resolved=true ONLY if the request is actually completed (done, sent, replaced, issued, fixed, etc.).\n"
+        "Has the initial [requester] request been fulfilled/resolved, cancelled, or is it still open?\n"
+        "status=resolved if the request is actually completed (done, sent, replaced, issued, fixed, solution provided etc.).\n"
         'A [requester] confirmation such as "Спасибо", "Отлично", or "Работает, спасибо" after a [worker] result '
         "also means the request is done.\n"
-        "Resolved example:\n"
+        "If [worker] provides a solution (new proxies, for example), but the requester has not reacted or confirmed it - consider it status=resolved.\n"
+        "One resolved example:\n"
         "[requester] @Анастасия попроси пожалуйста кинуть линку на эту почту. не ищет по домену.\n"
         "[worker] https://inboxes.com/\n"
         "[requester] Спасибо\n"
         "This is resolved: the worker sent the requested link and the requester confirmed.\n"
-        "resolved=false if the worker is only acknowledging, checking, asking a follow-up question, "
-        "saying it is in progress.\n"
-        "If [worker] provides a solution (new proxies, for example), but the requester has not reacted or confirmed it - consider it resolved=true."
+        "status=cancelled if the original requester or another requester withdraws the request, "
+        "says it is no longer needed, or the issue/relevance disappeared.\n"
+        "Cancelled example:\n"
+        "[requester] Нужен новый прокси на FB\n"
+        "[requester] уже не надо, само заработало\n"
+        "This is cancelled: the requester said the request is no longer needed.\n"
+        "status=open if the worker is only acknowledging, checking, asking a follow-up question, "
+        "saying it is in progress, or if the outcome is still unclear.\n"
         "Return JSON only, with this schema:\n"
-        '{"resolved": true|false, "reason": "short Russian explanation"}\n'
-        "If resolved is false, reason is required and must explain why the request is not done yet.\n"
-        "If resolved is true, reason may be a short confirmation.\n\n"
+        '{"status": "resolved"|"open"|"cancelled", "reason": "short Russian explanation"}\n'
+        "If status is open, reason is required and must explain why the request is not done yet.\n"
+        "If status is resolved or cancelled, reason may be a short confirmation.\n\n"
         f"{transcript}"
     )
     try:
@@ -311,10 +380,21 @@ def is_resolved(
         )
     except LLMError as exc:
         log.warning("slack is_resolved LLM failed: %s", exc)
-        return ResolutionCheck(None, _LLM_FAIL_REASON)
-    if verdict.resolved:
+        return ResolutionCheck(None, _LLM_FAIL_REASON, failed=True)
+    if verdict.status == "resolved":
         return ResolutionCheck("llm")
+    if verdict.status == "cancelled":
+        return ResolutionCheck(None, (verdict.reason or "").strip() or None, cancelled=True)
     return ResolutionCheck(None, verdict.reason.strip())
+
+
+def _delete_cancelled_request(session: Session, req: AccountRequest, *, via: str) -> None:
+    log.info(
+        "slack request cancelled channel=%s ts=%s via=%s",
+        req.channel_id, req.ts, via,
+    )
+    session.delete(req)
+    session.commit()
 
 
 # ── Slack Web API helpers ────────────────────────────────────────────────────
@@ -575,86 +655,8 @@ def _backfill_parent(
     return created or session.get(AccountRequest, (channel_id, thread_ts))
 
 
-def _handle_thread_reply(
-    session: Session,
-    client: Any,
-    channel_id: str,
-    thread_ts: str,
-    ts: str,
-    ts_float: float,
-    user_id: str,
-    text: str,
-) -> str:
-    is_worker = user_id in settings.SLACK_WORKER_IDS
-    req = session.get(AccountRequest, (channel_id, thread_ts))
-    if req is None:
-        if not is_worker:
-            return "ignored"
-        req = _backfill_parent(session, client, channel_id, thread_ts)
-        if req is None:
-            return "ignored"
-
-    if req.resolved_at is not None:
-        return "ignored"
-
-    # White check mark on the parent is the first resolution signal; skip thread/LLM work.
-    reactor_id = _parent_resolution_reactor(client, channel_id, thread_ts)
-    if reactor_id is not None:
-        _mark_resolved(req, reactor_id, ts_float, "reaction")
-        session.commit()
-        log.info(
-            "slack request resolved channel=%s ts=%s by=%s via=reaction",
-            channel_id, thread_ts, reactor_id,
-        )
-        return "resolved"
-
-    # Requester follow-ups can confirm completion, but only after a worker has already replied.
-    if not is_worker and req.first_response_at is None:
-        return "ignored"
-
-    first_response_set = False
-    if is_worker and req.first_response_at is None:
-        req.first_response_at = ts_float
-        req.handler_id = user_id
-        first_response_set = True
-
-    # Phrase check first — skips both Slack history fetch and LLM call when matched.
-    check = ResolutionCheck(None)
-    if is_worker:
-        check = is_resolved(req.text, replies=None, latest_reply_text=text)
-    if check.method is None:
-        raw_thread = fetch_thread_replies(client, channel_id, thread_ts)
-        replies = _replies_without_parent(raw_thread, thread_ts)
-        if not any(m.get("ts") == ts for m in replies):
-            replies.append({"user": user_id, "ts": ts, "text": text})
-            replies.sort(key=lambda m: _parse_ts(m.get("ts")) or 0.0)
-        check = is_resolved(
-            req.text,
-            replies=replies,
-            latest_reply_text=text,
-            check_phrases=is_worker,
-        )
-
-    if check.method is not None:
-        handler_id = user_id if is_worker else (req.handler_id or user_id)
-        req.resolved_at = ts_float
-        req.handler_id = handler_id
-        req.resolved_by = check.method
-        req.open_reason = None
-        session.commit()
-        log.info("slack request resolved channel=%s ts=%s by=%s via=%s", channel_id, thread_ts, handler_id, check.method)
-        return "resolved"
-
-    if check.reason:
-        req.open_reason = check.reason
-    session.commit()
-    if first_response_set:
-        return "first_response"
-    return "still_open"
-
-
 def handle_message(event: dict[str, Any], client: Any = None, db: Session | None = None) -> str:
-    """Process a single Slack `message` event. Returns a short outcome label."""
+    """Process a single Slack `message` event (top-level only). Returns a short outcome label."""
     if event.get("channel_type") in _IGNORED_CHANNEL_TYPES:
         return "ignored"
 
@@ -681,12 +683,10 @@ def handle_message(event: dict[str, Any], client: Any = None, db: Session | None
 
     thread_ts = msg.get("thread_ts")
     is_thread_reply = bool(thread_ts and thread_ts != ts)
+    if is_thread_reply:
+        return "ignored"
 
     def apply(session: Session) -> str:
-        if is_thread_reply:
-            return _handle_thread_reply(
-                session, client, str(channel_id), str(thread_ts), str(ts), ts_float, str(user_id), text
-            )
         return _handle_top_level(
             session, client, str(channel_id), str(ts), ts_float, str(user_id), text, subtype
         )
@@ -797,7 +797,6 @@ def _evaluate_thread_replies(
         return False
 
     changed = False
-    prev_first = req.first_response_at
     earliest = worker_replies[0]
     earliest_ts = _parse_ts(earliest.get("ts"))
     if req.first_response_at is None and earliest_ts is not None:
@@ -805,13 +804,18 @@ def _evaluate_thread_replies(
         req.handler_id = str(earliest.get("user"))
         changed = True
 
-    unseen_replies = [
+    latest_reply_ts = max((_parse_ts(m.get("ts")) or 0.0) for m in replies)
+    prev_checked = req.last_checked_reply_ts
+    if prev_checked is not None and latest_reply_ts <= prev_checked:
+        if changed:
+            session.commit()
+        return False
+
+    replies_to_check = [
         m
         for m in replies
-        if prev_first is None or (_parse_ts(m.get("ts")) or 0.0) > prev_first
+        if prev_checked is None or (_parse_ts(m.get("ts")) or 0.0) > prev_checked
     ]
-    # Re-check already-seen threads when the open reason is still missing, so the UI can show it.
-    replies_to_check = unseen_replies or (replies if not req.open_reason else [])
     worker_replies_to_check = [
         m for m in replies_to_check if m.get("user") in settings.SLACK_WORKER_IDS
     ]
@@ -825,6 +829,7 @@ def _evaluate_thread_replies(
     method: str | None = None
     handler_id: str | None = None
     open_reason: str | None = None
+    llm_failed = False
     if settings.SLACK_RESOLUTION_PHRASES:
         for m in worker_replies_to_check:
             if _matches_phrase(m.get("text") or "", settings.SLACK_RESOLUTION_PHRASES):
@@ -842,9 +847,15 @@ def _evaluate_thread_replies(
             replies=replies,
             latest_reply_text=(latest_reply.get("text") or "").strip(),
             check_phrases=latest_is_worker,
+            client=client,
+            requester_id=req.requester_id,
         )
         method = check.method
         open_reason = check.reason
+        llm_failed = check.failed
+        if check.cancelled:
+            _delete_cancelled_request(session, req, via="llm")
+            return False
         if method is not None:
             resolved_msg = latest_reply
             handler_id = (
@@ -861,15 +872,20 @@ def _evaluate_thread_replies(
             req.handler_id = handler_id
             req.resolved_by = method
             req.open_reason = None
+            req.last_checked_reply_ts = latest_reply_ts
             changed = True
             newly_resolved = True
             log.info(
                 "slack catch-up resolved channel=%s ts=%s by=%s via=%s",
                 req.channel_id, req.ts, req.handler_id, method,
             )
-    elif open_reason and req.open_reason != open_reason:
-        req.open_reason = open_reason
-        changed = True
+    else:
+        if not llm_failed and latest_reply_ts > 0 and req.last_checked_reply_ts != latest_reply_ts:
+            req.last_checked_reply_ts = latest_reply_ts
+            changed = True
+        if open_reason and req.open_reason != open_reason:
+            req.open_reason = open_reason
+            changed = True
 
     if changed:
         session.commit()
@@ -992,20 +1008,23 @@ def catch_up_open_requests(
     db: Session | None = None,
     *,
     skip_keys: set[tuple[str, str]] | None = None,
+    min_age_seconds: float | None = None,
+    now: float | None = None,
 ) -> int:
-    """Inspect open requests for worker replies missed while offline. Returns count newly resolved."""
+    """Inspect open requests for resolution reactions and new thread replies. Returns count newly resolved."""
     if client is None:
         return 0
     skipped = skip_keys or set()
+    max_created_at: float | None = None
+    if min_age_seconds is not None:
+        max_created_at = (time.time() if now is None else now) - min_age_seconds
 
     def apply(session: Session) -> int:
-        open_reqs = list(
-            session.scalars(
-                select(AccountRequest)
-                .where(AccountRequest.resolved_at.is_(None))
-                .order_by(AccountRequest.created_at)
-            )
-        )
+        stmt = select(AccountRequest).where(AccountRequest.resolved_at.is_(None))
+        if max_created_at is not None:
+            stmt = stmt.where(AccountRequest.created_at <= max_created_at)
+        stmt = stmt.order_by(AccountRequest.created_at)
+        open_reqs = list(session.scalars(stmt))
         checked_count = 0
         resolved_count = 0
         for req in open_reqs:
@@ -1814,8 +1833,23 @@ def _run_startup_tasks(client: Any) -> None:
         log.exception("slack history backfill failed")
 
 
+def _run_periodic_thread_checker(client: Any, stop_event: threading.Event) -> None:
+    """Periodically evaluate open request threads once past the initial delay."""
+    while True:
+        interval = max(1.0, float(settings.SLACK_THREAD_CHECK_INTERVAL_SECONDS))
+        if stop_event.wait(interval):
+            return
+        try:
+            catch_up_open_requests(
+                client,
+                min_age_seconds=settings.SLACK_THREAD_CHECK_DELAY_SECONDS,
+            )
+        except Exception:
+            log.exception("slack periodic thread check failed")
+
+
 def start_listening() -> None:
-    global _handler, _startup_thread
+    global _handler, _startup_thread, _stop_event
     if not enabled():
         return
     with _lock:
@@ -1841,7 +1875,9 @@ def start_listening() -> None:
                 log.exception("slack reaction_added event handling failed")
 
         handler = SocketModeHandler(bolt_app, settings.SLACK_APP_TOKEN)
+        stop_event = threading.Event()
         _handler = handler
+        _stop_event = stop_event
 
         def _boot():
             try:
@@ -1852,19 +1888,25 @@ def start_listening() -> None:
                 with _lock:
                     if globals()["_handler"] is handler:
                         globals()["_handler"] = None
+                        globals()["_stop_event"] = None
                 return
             _run_startup_tasks(bolt_app.client)
+            _run_periodic_thread_checker(bolt_app.client, stop_event)
 
         _startup_thread = threading.Thread(target=_boot, name="slack-socket-boot", daemon=True)
         _startup_thread.start()
 
 
 async def stop_listening() -> None:
-    global _handler, _startup_thread
+    global _handler, _startup_thread, _stop_event
     with _lock:
         handler = _handler
+        stop_event = _stop_event
         _handler = None
         _startup_thread = None
+        _stop_event = None
+    if stop_event is not None:
+        stop_event.set()
     if handler is None:
         return
     try:

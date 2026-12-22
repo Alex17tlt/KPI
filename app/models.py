@@ -299,8 +299,9 @@ class AccountRequest(Base):
     created_at: Mapped[float] = mapped_column(Float, index=True)
     first_response_at: Mapped[float | None] = mapped_column(Float, nullable=True)
     resolved_at: Mapped[float | None] = mapped_column(Float, nullable=True, index=True)
-    resolved_by: Mapped[str | None] = mapped_column(String(20), nullable=True)  # phrase | llm
+    resolved_by: Mapped[str | None] = mapped_column(String(20), nullable=True)  # phrase | llm | reaction
     open_reason: Mapped[str | None] = mapped_column(Text, nullable=True)
+    last_checked_reply_ts: Mapped[float | None] = mapped_column(Float, nullable=True)
 
 
 class SlackChannelSync(Base):

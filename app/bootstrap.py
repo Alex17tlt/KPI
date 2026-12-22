@@ -104,6 +104,9 @@ def bootstrap(db: Session) -> None:
         if req_cols and "open_reason" not in req_cols:
             db.execute(text("ALTER TABLE account_requests ADD COLUMN open_reason TEXT"))
             log.info("Добавлена колонка open_reason в account_requests")
+        if req_cols and "last_checked_reply_ts" not in req_cols:
+            db.execute(text("ALTER TABLE account_requests ADD COLUMN last_checked_reply_ts FLOAT"))
+            log.info("Добавлена колонка last_checked_reply_ts в account_requests")
         db.commit()
     except Exception as e:
         log.warning("Миграция колонок account_requests: %s", e)

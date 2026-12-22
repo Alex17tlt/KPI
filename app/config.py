@@ -65,10 +65,13 @@ class Settings:
     SLACK_RESOLUTION_REACTIONS: list[str] = [
         "white_check_mark",
         "heavy_check_mark",
+        "eyes"
     ]
     SLACK_LLM_MODEL: str = "deepseek/deepseek-v4.1-flash-1214"
+    SLACK_THREAD_CHECK_INTERVAL_SECONDS: int = 1800
+    SLACK_THREAD_CHECK_DELAY_SECONDS: int = 1800
     SLACK_RETENTION_DAYS: int = 180
-    SLACK_BACKFILL_DAYS: int = 20
+    SLACK_BACKFILL_DAYS: int = 5
     SLACK_CHANNEL_IDS: list[str] = []
 
     SPREADSHEET_CREDS_FILE: str = os.getenv(
