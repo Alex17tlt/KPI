@@ -35,6 +35,8 @@ _IGNORED_CHANNEL_TYPES = frozenset({"im", "mpim"})
 _YES_RE = re.compile(r"^\s*yes\b", re.IGNORECASE)
 _NO_WORKER_REASON = "Сотрудник ещё не ответил в треде"
 _LLM_FAIL_REASON = "LLM не смог оценить тред"
+_PRECEDING_CONTEXT_COUNT = 2
+_PRECEDING_FETCH_LIMIT = 20
 
 _lock = threading.Lock()
 _handler: Any = None
@@ -92,6 +94,20 @@ def _find_worker_resolution_reaction(reactions: list[dict[str, Any]] | None) -> 
     return None
 
 
+def _parent_resolution_reactor(
+    client: Any,
+    channel_id: str,
+    ts: str,
+    parent_reactions: list[dict[str, Any]] | None = None,
+) -> str | None:
+    """Return the worker who put a check mark on the request, fetching the parent if needed."""
+    reactor_id = _find_worker_resolution_reaction(parent_reactions)
+    if reactor_id is not None:
+        return reactor_id
+    parent = fetch_parent_message(client, channel_id, ts)
+    return _find_worker_resolution_reaction((parent or {}).get("reactions"))
+
+
 def _mark_resolved(
     req: AccountRequest,
     handler_id: str,
@@ -130,7 +146,57 @@ def _is_valid_user_message(msg: dict[str, Any]) -> bool:
 
 # ── Classification helpers (phrase first, LLM fallback) ──────────────────────
 
-def _classify_request(text: str) -> bool | None:
+def _is_top_level_message(msg: dict[str, Any]) -> bool:
+    ts = msg.get("ts")
+    thread_ts = msg.get("thread_ts")
+    return not (thread_ts and ts and thread_ts != ts)
+
+
+def _context_message_text(msg: dict[str, Any]) -> str | None:
+    """Return usable top-level text for classification context, or None to skip."""
+    if not _is_top_level_message(msg):
+        return None
+    if msg.get("bot_id"):
+        return None
+    if msg.get("subtype") not in _ALLOWED_SUBTYPES:
+        return None
+    text = (msg.get("text") or "").strip()
+    return text or None
+
+
+def _preceding_texts(
+    messages: list[dict[str, Any]],
+    before_ts: float,
+    *,
+    inclusive: bool = False,
+    limit: int = _PRECEDING_CONTEXT_COUNT,
+) -> list[str]:
+    """Return up to `limit` preceding top-level texts, oldest first."""
+    collected: list[tuple[float, str]] = []
+    for msg in messages:
+        ts = _parse_ts(msg.get("ts"))
+        if ts is None:
+            continue
+        if ts > before_ts or (ts == before_ts and not inclusive):
+            continue
+        text = _context_message_text(msg)
+        if text:
+            collected.append((ts, text))
+    collected.sort(key=lambda item: item[0])
+    return [text for _, text in collected[-limit:]]
+
+
+def _format_preceding_context(preceding: list[str] | None) -> str:
+    items = [(p or "").strip() for p in (preceding or []) if (p or "").strip()]
+    if not items:
+        return "Preceding messages: (none)\n"
+    lines = ["Preceding messages (oldest first):"]
+    for i, text in enumerate(items, 1):
+        lines.append(f"{i}. {text}")
+    return "\n".join(lines) + "\n"
+
+
+def _classify_request(text: str, preceding: list[str] | None = None) -> bool | None:
     """Return True/False if classified, or None if the LLM failed transiently."""
     cleaned = (text or "").strip()
     if not cleaned:
@@ -139,8 +205,11 @@ def _classify_request(text: str) -> bool | None:
         return True
 
     prompt = (
-        f"Message: {cleaned}\n"
+        f"{_format_preceding_context(preceding)}"
+        f"Message to classify: {cleaned}\n"
         "Does this message represent a request to do something about an account?\n"
+        "Use the preceding messages as context. A message that only helps, agrees with, "
+        "or comments on an earlier request is NOT a new request.\n"
         "Examples of valid requests:\n"
         "- FB - очень долго прогружается, надо заменить прокси на более бодрый\n"
         "- JET MAGIC - Селфи\n"
@@ -149,7 +218,9 @@ def _classify_request(text: str) -> bool | None:
         "Examples that are NOT requests:\n"
         "- AdTrust сделают новый соц или не? (just a question)\n"
         "- Какая-то лажа (just a comment)\n"
-        "- И напомните мне пж вообще какие у нас есть агенты и какие у них условия (just a question)\n\n"
+        "- И напомните мне пж вообще какие у нас есть агенты и какие у них условия (just a question)\n"
+        "- да да, я тоже вспомнил... (this is a requester just sending a follow-up message in the group. It's not a request to do anything)\n"
+        "- another requester suggesting a fix for the request above (helping in the chat, not a new request)\n\n"
         'Reply with "yes" for a request, or "no" in any other case. No other text.'
     )
     try:
@@ -160,9 +231,9 @@ def _classify_request(text: str) -> bool | None:
     return _reply_is_yes(raw)
 
 
-def is_request(text: str) -> bool:
+def is_request(text: str, preceding: list[str] | None = None) -> bool:
     """Return True if a top-level buyer message is an account request."""
-    return bool(_classify_request(text))
+    return bool(_classify_request(text, preceding))
 
 
 def _format_thread(request_text: str, replies: list[dict[str, Any]]) -> str:
@@ -385,6 +456,34 @@ def fetch_channel_history(
     return messages, True
 
 
+def fetch_preceding_texts(
+    client: Any,
+    channel_id: str,
+    before_ts: str | float,
+    *,
+    inclusive: bool = False,
+    limit: int = _PRECEDING_CONTEXT_COUNT,
+) -> list[str]:
+    """Return up to `limit` top-level texts before `before_ts`. Empty on missing client or fetch failure."""
+    if client is None:
+        return []
+    before = _parse_ts(before_ts)
+    if before is None:
+        return []
+    try:
+        resp = _slack_call(
+            client.conversations_history,
+            channel=channel_id,
+            latest=f"{before:.6f}",
+            inclusive=inclusive,
+            limit=_PRECEDING_FETCH_LIMIT,
+        )
+    except Exception:
+        log.exception("conversations_history (preceding) failed for %s", channel_id)
+        return []
+    return _preceding_texts(resp.get("messages") or [], before, inclusive=inclusive, limit=limit)
+
+
 def _replies_without_parent(messages: list[dict[str, Any]], parent_ts: str) -> list[dict[str, Any]]:
     return [
         m
@@ -421,6 +520,7 @@ def _save_request(
 
 def _handle_top_level(
     session: Session,
+    client: Any,
     channel_id: str,
     ts: str,
     ts_float: float,
@@ -439,7 +539,8 @@ def _handle_top_level(
             return "updated"
         return "already_exists"
 
-    if not is_request(text):
+    preceding = fetch_preceding_texts(client, channel_id, ts)
+    if not is_request(text, preceding):
         return "not_request"
 
     created = _save_request(session, channel_id, ts, user_id, text, ts_float)
@@ -465,7 +566,8 @@ def _backfill_parent(
     if parent_ts_float < cutoff:
         return None
     parent_text = (parent.get("text") or "").strip()
-    if not is_request(parent_text):
+    preceding = fetch_preceding_texts(client, channel_id, thread_ts)
+    if not is_request(parent_text, preceding):
         return None
 
     created = _save_request(session, channel_id, thread_ts, parent_user, parent_text, parent_ts_float)
@@ -493,6 +595,17 @@ def _handle_thread_reply(
 
     if req.resolved_at is not None:
         return "ignored"
+
+    # White check mark on the parent is the first resolution signal; skip thread/LLM work.
+    reactor_id = _parent_resolution_reactor(client, channel_id, thread_ts)
+    if reactor_id is not None:
+        _mark_resolved(req, reactor_id, ts_float, "reaction")
+        session.commit()
+        log.info(
+            "slack request resolved channel=%s ts=%s by=%s via=reaction",
+            channel_id, thread_ts, reactor_id,
+        )
+        return "resolved"
 
     # Requester follow-ups can confirm completion, but only after a worker has already replied.
     if not is_worker and req.first_response_at is None:
@@ -574,7 +687,7 @@ def handle_message(event: dict[str, Any], client: Any = None, db: Session | None
                 session, client, str(channel_id), str(thread_ts), str(ts), ts_float, str(user_id), text
             )
         return _handle_top_level(
-            session, str(channel_id), str(ts), ts_float, str(user_id), text, subtype
+            session, client, str(channel_id), str(ts), ts_float, str(user_id), text, subtype
         )
 
     return _with_db(db, apply)
@@ -652,42 +765,28 @@ def _evaluate_thread_replies(
 
     Returns True if the request was newly marked resolved.
     """
-    raw_thread = fetch_thread_replies(client, req.channel_id, req.ts)
-    if not raw_thread and parent_reactions is None:
-        log.warning("slack catch-up got empty thread for %s/%s", req.channel_id, req.ts)
-        return False
-    parent_msg = next((m for m in raw_thread if m.get("ts") == req.ts), None)
-    replies = _replies_without_parent(raw_thread, req.ts)
-    worker_replies = [
-        m for m in replies if m.get("user") in settings.SLACK_WORKER_IDS
-    ]
-
-    # 0. Check worker checkmark reaction on the parent request itself (works even with no thread replies).
-    reactor_id = _find_worker_resolution_reaction(
-        parent_reactions if parent_reactions is not None else (parent_msg or {}).get("reactions")
+    # 0. White check mark on the parent is enough; do not fetch replies or call the LLM.
+    reactor_id = _parent_resolution_reactor(
+        client, req.channel_id, req.ts, parent_reactions=parent_reactions
     )
-    if reactor_id is None and parent_reactions is not None and parent_msg is not None:
-        reactor_id = _find_worker_resolution_reaction(parent_msg.get("reactions"))
-
     if reactor_id is not None:
-        if req.first_response_at is None and worker_replies:
-            earliest_ts = _parse_ts(worker_replies[0].get("ts"))
-            if earliest_ts is not None:
-                req.first_response_at = earliest_ts
-        # Historical reactions have no timestamp from Slack; use the latest worker reply ts if present,
-        # otherwise fall back to created_at so old resolved requests stay in their original period.
-        resolved_ts = req.created_at
-        if worker_replies:
-            last_worker_ts = _parse_ts(worker_replies[-1].get("ts"))
-            if last_worker_ts is not None and last_worker_ts >= req.created_at:
-                resolved_ts = last_worker_ts
-        _mark_resolved(req, reactor_id, resolved_ts, "reaction")
+        # Historical reactions have no timestamp from Slack; keep the request in its original period.
+        _mark_resolved(req, reactor_id, req.created_at, "reaction")
         session.commit()
         log.info(
             "slack catch-up resolved channel=%s ts=%s by=%s via=reaction",
             req.channel_id, req.ts, reactor_id,
         )
         return True
+
+    raw_thread = fetch_thread_replies(client, req.channel_id, req.ts)
+    if not raw_thread:
+        log.warning("slack catch-up got empty thread for %s/%s", req.channel_id, req.ts)
+        return False
+    replies = _replies_without_parent(raw_thread, req.ts)
+    worker_replies = [
+        m for m in replies if m.get("user") in settings.SLACK_WORKER_IDS
+    ]
 
     if not worker_replies:
         if req.open_reason != _NO_WORKER_REASON:
@@ -809,6 +908,11 @@ def backfill_recent_history(
             if not ok:
                 continue
 
+            # Include the watermark message itself so the first new candidate still has context.
+            recent_texts = fetch_preceding_texts(
+                client, channel_id, oldest_ts, inclusive=True
+            )
+
             new_watermark: float | None = None
             halted_on_error = False
 
@@ -818,10 +922,14 @@ def backfill_recent_history(
                 if ts_float is None:
                     continue
 
+                context_text = _context_message_text(msg)
+
                 # Advance past non-candidate messages (thread replies, bots, joins, workers).
                 thread_ts = msg.get("thread_ts")
                 is_reply = bool(thread_ts and thread_ts != ts_raw)
                 if is_reply or not _is_valid_user_message(msg) or msg.get("user") in settings.SLACK_WORKER_IDS:
+                    if context_text:
+                        recent_texts = (recent_texts + [context_text])[-_PRECEDING_CONTEXT_COUNT:]
                     if not halted_on_error:
                         new_watermark = ts_float
                     continue
@@ -829,12 +937,16 @@ def backfill_recent_history(
                 ts = str(ts_raw)
                 existing = session.get(AccountRequest, (channel_id, ts))
                 if existing is not None:
+                    if context_text:
+                        recent_texts = (recent_texts + [context_text])[-_PRECEDING_CONTEXT_COUNT:]
                     if not halted_on_error:
                         new_watermark = ts_float
                     continue
 
                 text = (msg.get("text") or "").strip()
-                verdict = _classify_request(text)
+                verdict = _classify_request(text, recent_texts)
+                if context_text:
+                    recent_texts = (recent_texts + [context_text])[-_PRECEDING_CONTEXT_COUNT:]
                 if verdict is None:
                     # Transient LLM failure: do not advance watermark past this message.
                     halted_on_error = True
@@ -847,15 +959,15 @@ def backfill_recent_history(
                         reactions = msg.get("reactions")
                         reactor_id = _find_worker_resolution_reaction(reactions)
                         has_replies = bool((msg.get("reply_count") or 0) > 0 or msg.get("latest_reply"))
-                        if has_replies:
-                            summary["checked_keys"].add((channel_id, ts))
-                            if _evaluate_thread_replies(session, client, req, parent_reactions=reactions):
-                                summary["resolved"] += 1
-                        elif reactor_id is not None:
+                        if reactor_id is not None:
                             summary["checked_keys"].add((channel_id, ts))
                             _mark_resolved(req, reactor_id, ts_float, "reaction")
                             session.commit()
                             summary["resolved"] += 1
+                        elif has_replies:
+                            summary["checked_keys"].add((channel_id, ts))
+                            if _evaluate_thread_replies(session, client, req, parent_reactions=reactions):
+                                summary["resolved"] += 1
 
                 if not halted_on_error:
                     new_watermark = ts_float

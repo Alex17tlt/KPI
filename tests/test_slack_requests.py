@@ -43,18 +43,40 @@ class FakeSlackClient:
         self.list_calls += 1
         return {"channels": list(self.channels), "response_metadata": {"next_cursor": ""}}
 
-    def conversations_history(self, channel: str, oldest: str = "0", inclusive: bool = False, limit: int = 200, cursor=None):
-        self.history_calls.append({"channel": channel, "oldest": oldest, "inclusive": inclusive, "limit": limit})
+    def conversations_history(
+        self,
+        channel: str,
+        oldest: str = "0",
+        latest: str | None = None,
+        inclusive: bool = False,
+        limit: int = 200,
+        cursor=None,
+    ):
+        self.history_calls.append({
+            "channel": channel, "oldest": oldest, "latest": latest,
+            "inclusive": inclusive, "limit": limit,
+        })
         if channel in self.fail_history_channels:
             raise RuntimeError("slack api error")
         oldest_f = float(oldest)
-        msgs = [
-            m for m in self.histories.get(channel, [])
-            if (float(m["ts"]) >= oldest_f if inclusive else float(m["ts"]) > oldest_f)
-        ]
+        latest_f = float(latest) if latest is not None else None
+        msgs = []
+        for m in self.histories.get(channel, []):
+            ts = float(m["ts"])
+            if inclusive:
+                if ts < oldest_f:
+                    continue
+                if latest_f is not None and ts > latest_f:
+                    continue
+            else:
+                if ts <= oldest_f:
+                    continue
+                if latest_f is not None and ts >= latest_f:
+                    continue
+            msgs.append(m)
         # Slack returns newest first
         msgs.sort(key=lambda m: float(m["ts"]), reverse=True)
-        return {"messages": msgs, "has_more": False}
+        return {"messages": msgs[:limit], "has_more": False}
 
     def conversations_replies(self, channel: str, ts: str, limit: int = 100, inclusive: bool = True, cursor=None):
         self.calls.append({"channel": channel, "ts": ts, "limit": limit, "inclusive": inclusive, "cursor": cursor})
@@ -270,7 +292,8 @@ def test_worker_reply_phrase_resolves_without_history_or_llm(db, monkeypatch):
 
     reply = _msg_event(CHAN_1, "1700000260.000000", WORKER_1, "Готово, заменил", thread_ts=parent_ts)
     assert sr.handle_message(reply, client=client, db=db) == "resolved"
-    assert client.calls == []
+    # Parent is fetched first to look for a check mark; phrase match still skips the full thread.
+    assert client.calls == [{"channel": CHAN_1, "ts": parent_ts, "limit": 1, "inclusive": True, "cursor": None}]
 
     row = db.get(AccountRequest, (CHAN_1, parent_ts))
     assert row.first_response_at == pytest.approx(1700000260.0)
@@ -550,9 +573,9 @@ def test_backfill_discovers_channels_scans_month_and_skips_reclassifying(db, mon
 
     def fake_ask(prompt, **kw):
         llm_calls.append(prompt)
-        if "Как дела?" in prompt:
+        if "Message to classify: Как дела?" in prompt:
             return "no"
-        if "Поставьте пиксель" in prompt and "смотрю" not in prompt:
+        if "Message to classify: Поставьте пиксель" in prompt and "смотрю" not in prompt:
             return "yes"
         return "no"
 
@@ -762,6 +785,183 @@ def test_slack_message_url_points_at_exact_message():
     assert sr.slack_message_url("C1", "1700000001.000100") == (
         "slack://channel?team=T09T15BDACQ&id=C1&message=1700000001.000100"
     )
+
+
+# ── Preceding-message context for request classification ─────────────────────
+
+def test_live_classification_prompt_includes_two_preceding_messages(db, monkeypatch):
+    prompts: list[str] = []
+
+    def fake_ask(prompt, **kw):
+        prompts.append(prompt)
+        return "no"
+
+    monkeypatch.setattr(sr, "ask", fake_ask)
+
+    client = FakeSlackClient(histories={
+        CHAN_1: [
+            {"user": BUYER_1, "ts": "1700003001.000000", "text": "FB долго грузится"},
+            {"user": WORKER_1, "ts": "1700003002.000000", "text": "смотрю"},
+            {"user": BUYER_2, "ts": "1700003003.000000", "text": "попробуй другой браузер"},
+        ]
+    })
+    assert sr.handle_message(
+        _msg_event(CHAN_1, "1700003003.000000", BUYER_2, "попробуй другой браузер"),
+        client=client, db=db,
+    ) == "not_request"
+    assert len(prompts) == 1
+    assert "1. FB долго грузится" in prompts[0]
+    assert "2. смотрю" in prompts[0]
+    assert "Message to classify: попробуй другой браузер" in prompts[0]
+    assert db.get(AccountRequest, (CHAN_1, "1700003003.000000")) is None
+
+
+def test_helper_follow_up_is_not_saved_when_context_is_present(db, monkeypatch):
+    def fake_ask(prompt, **kw):
+        if "Message to classify: у меня тоже самое, поставь другой dns" in prompt:
+            if "1. Нужен новый пиксель" in prompt:
+                return "no"
+            return "yes"
+        if "Message to classify: Нужен новый пиксель" in prompt:
+            return "yes"
+        return "no"
+
+    monkeypatch.setattr(sr, "ask", fake_ask)
+
+    client = FakeSlackClient(histories={
+        CHAN_1: [
+            {"user": BUYER_1, "ts": "1700003101.000000", "text": "Нужен новый пиксель"},
+            {"user": BUYER_2, "ts": "1700003102.000000", "text": "у меня тоже самое, поставь другой dns"},
+        ]
+    })
+    assert sr.handle_message(
+        _msg_event(CHAN_1, "1700003101.000000", BUYER_1, "Нужен новый пиксель"),
+        client=client, db=db,
+    ) == "saved"
+    assert sr.handle_message(
+        _msg_event(CHAN_1, "1700003102.000000", BUYER_2, "у меня тоже самое, поставь другой dns"),
+        client=client, db=db,
+    ) == "not_request"
+    assert db.get(AccountRequest, (CHAN_1, "1700003101.000000")) is not None
+    assert db.get(AccountRequest, (CHAN_1, "1700003102.000000")) is None
+
+
+def test_backfill_classification_uses_preceding_messages(db, monkeypatch):
+    now = 1_800_000_000.0
+    t1 = f"{now - 300:.6f}"
+    t2 = f"{now - 200:.6f}"
+    t3 = f"{now - 100:.6f}"
+    prompts: list[str] = []
+
+    def fake_ask(prompt, **kw):
+        prompts.append(prompt)
+        if "Message to classify: может просто перелогиниться" in prompt:
+            return "no"
+        return "yes"
+
+    monkeypatch.setattr(sr, "ask", fake_ask)
+    client = FakeSlackClient(
+        channels=[{"id": CHAN_1, "is_member": True}],
+        histories={
+            CHAN_1: [
+                {"user": BUYER_1, "ts": t1, "text": "Нужен новый пиксель"},
+                {"user": BUYER_2, "ts": t2, "text": "может просто перелогиниться"},
+                {"user": BUYER_1, "ts": t3, "text": "Поставьте новый кабинет"},
+            ]
+        },
+    )
+
+    summary = sr.backfill_recent_history(client, db=db, days=30, now=now)
+    assert summary["saved"] == 2
+    helper_prompt = next(p for p in prompts if "может просто перелогиниться" in p)
+    assert "Нужен новый пиксель" in helper_prompt
+    later_prompt = next(p for p in prompts if "Поставьте новый кабинет" in p)
+    assert "Нужен новый пиксель" in later_prompt
+    assert "может просто перелогиниться" in later_prompt
+    assert db.get(AccountRequest, (CHAN_1, t2)) is None
+    assert db.get(AccountRequest, (CHAN_1, t1)) is not None
+    assert db.get(AccountRequest, (CHAN_1, t3)) is not None
+
+
+# ── Check mark is the first resolution signal ────────────────────────────────
+
+def test_thread_reply_resolves_from_parent_checkmark_without_llm(db, monkeypatch):
+    _no_llm(monkeypatch)
+    parent_ts = "1700003200.000000"
+    sr.handle_message(_msg_event(CHAN_1, parent_ts, BUYER_1, "Нужен прокси"), db=db)
+
+    client = FakeSlackClient({
+        (CHAN_1, parent_ts): [
+            {"user": BUYER_1, "ts": parent_ts, "text": "Нужен прокси",
+             "reactions": [{"name": "white_check_mark", "users": [WORKER_1]}]},
+            {"user": WORKER_1, "ts": "1700003210.000000", "text": "смотрю сейчас"},
+        ]
+    })
+    assert sr.handle_message(
+        _msg_event(CHAN_1, "1700003210.000000", WORKER_1, "смотрю сейчас", thread_ts=parent_ts),
+        client=client, db=db,
+    ) == "resolved"
+
+    row = db.get(AccountRequest, (CHAN_1, parent_ts))
+    assert row.resolved_by == "reaction"
+    assert row.handler_id == WORKER_1
+    assert row.resolved_at == pytest.approx(1700003210.0)
+    # Only the parent lookup; full thread / LLM are skipped.
+    assert client.calls == [{"channel": CHAN_1, "ts": parent_ts, "limit": 1, "inclusive": True, "cursor": None}]
+
+    follow_up = _msg_event(CHAN_1, "1700003220.000000", WORKER_2, "ещё комментарий", thread_ts=parent_ts)
+    assert sr.handle_message(follow_up, client=client, db=db) == "ignored"
+    assert len(client.calls) == 1
+
+
+def test_catch_up_and_backfill_prefer_checkmark_over_thread_replies(db, monkeypatch):
+    _no_llm(monkeypatch)
+    now = 1_800_000_000.0
+    open_ts = f"{now - 1000:.6f}"
+    new_ts = f"{now - 200:.6f}"
+
+    db.add(AccountRequest(channel_id=CHAN_1, ts=open_ts, requester_id=BUYER_1, text="Нужен бан",
+                          created_at=float(open_ts)))
+    db.commit()
+
+    client = FakeSlackClient(
+        channels=[{"id": CHAN_1, "is_member": True}],
+        histories={
+            CHAN_1: [
+                {"user": BUYER_1, "ts": new_ts, "text": "Нужен прокси", "reply_count": 1,
+                 "reactions": [{"name": "white_check_mark", "users": [WORKER_1]}]},
+            ]
+        },
+        threads={
+            (CHAN_1, open_ts): [
+                {"user": BUYER_1, "ts": open_ts, "text": "Нужен бан",
+                 "reactions": [{"name": "white_check_mark", "users": [WORKER_2]}]},
+                {"user": WORKER_1, "ts": f"{float(open_ts) + 30:.6f}", "text": "смотрю"},
+            ],
+            (CHAN_1, new_ts): [
+                {"user": BUYER_1, "ts": new_ts, "text": "Нужен прокси",
+                 "reactions": [{"name": "white_check_mark", "users": [WORKER_1]}]},
+                {"user": WORKER_2, "ts": f"{float(new_ts) + 20:.6f}", "text": "смотрю"},
+            ],
+        },
+    )
+
+    summary = sr.backfill_recent_history(client, db=db, days=30, now=now)
+    assert summary["saved"] == 1
+    assert summary["resolved"] == 1
+    new_row = db.get(AccountRequest, (CHAN_1, new_ts))
+    assert new_row.resolved_by == "reaction"
+    assert new_row.handler_id == WORKER_1
+    # Check mark on the history message skips thread fetch during backfill.
+    assert client.calls == []
+
+    assert sr.catch_up_open_requests(client, db=db, skip_keys=summary["checked_keys"]) == 1
+    old_row = db.get(AccountRequest, (CHAN_1, open_ts))
+    assert old_row.resolved_by == "reaction"
+    assert old_row.handler_id == WORKER_2
+    assert old_row.resolved_at == pytest.approx(float(open_ts))
+    # Catch-up only needs the parent message to see the check mark.
+    assert client.calls == [{"channel": CHAN_1, "ts": open_ts, "limit": 1, "inclusive": True, "cursor": None}]
 
 
 
