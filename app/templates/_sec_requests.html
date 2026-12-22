@@ -195,6 +195,7 @@
             <th>Автор</th>
             <th>Сотрудник</th>
             <th>Запрос</th>
+            <th>Почему не решено</th>
           </tr>
         </thead>
         <tbody>
@@ -206,6 +207,7 @@
             <td class="req-nowrap">{{ r.requester_name }}</td>
             <td class="req-nowrap">{{ r.handler_name }}</td>
             <td class="req-text-cell">{{ r.text }}</td>
+            <td class="req-text-cell">{{ r.open_reason or "—" }}</td>
           </tr>
         {% endfor %}
         </tbody>
@@ -228,6 +230,7 @@
             <th class="num">Ответ</th>
             <th class="num">Решение</th>
             <th>Статус</th>
+            <th>Почему не решено</th>
           </tr>
         </thead>
         <tbody>
@@ -242,6 +245,7 @@
             <td class="req-nowrap">
               <span class="vstate {{ 'vstate-good' if r.status == 'resolved' else 'vstate-warn' }}">{{ 'Решено' if r.status == 'resolved' else 'В работе' }}</span>
             </td>
+            <td class="req-text-cell">{{ r.open_reason if r.status != 'resolved' and r.open_reason else "—" }}</td>
           </tr>
         {% endfor %}
         </tbody>

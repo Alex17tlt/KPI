@@ -15,8 +15,9 @@ import threading
 import time
 from collections import defaultdict
 from datetime import date, datetime, timedelta
-from typing import Any, Iterable, Literal
+from typing import Any, Iterable, Literal, NamedTuple
 
+from pydantic import BaseModel, model_validator
 from sqlalchemy import delete, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
@@ -24,7 +25,7 @@ from sqlalchemy.orm import Session
 from app.config import settings
 from app.db import SessionLocal
 from app.engine.calendar import first_date, last_date, local_date, month_name, shift_month, tz, utcnow
-from app.llm.client import LLMError, ask
+from app.llm.client import LLMError, ask, call_json
 from app.models import AccountRequest, SlackChannelSync
 
 log = logging.getLogger("kpi.slack")
@@ -32,6 +33,8 @@ log = logging.getLogger("kpi.slack")
 _ALLOWED_SUBTYPES = (None, "message_changed")
 _IGNORED_CHANNEL_TYPES = frozenset({"im", "mpim"})
 _YES_RE = re.compile(r"^\s*yes\b", re.IGNORECASE)
+_NO_WORKER_REASON = "Сотрудник ещё не ответил в треде"
+_LLM_FAIL_REASON = "LLM не смог оценить тред"
 
 _lock = threading.Lock()
 _handler: Any = None
@@ -100,6 +103,7 @@ def _mark_resolved(
     req.resolved_at = resolved_at
     req.handler_id = handler_id
     req.resolved_by = resolved_by
+    req.open_reason = None
 
 
 def _parse_ts(ts: Any) -> float | None:
@@ -167,42 +171,73 @@ def _format_thread(request_text: str, replies: list[dict[str, Any]]) -> str:
     return "\n".join(lines)
 
 
+class ThreadResolution(BaseModel):
+    resolved: bool
+    reason: str
+
+    @model_validator(mode="after")
+    def _reason_required_when_open(self) -> ThreadResolution:
+        if not self.resolved and not (self.reason or "").strip():
+            raise ValueError("reason is required when resolved is false")
+        return self
+
+
+class ResolutionCheck(NamedTuple):
+    method: Literal["phrase", "llm"] | None
+    reason: str | None = None
+
+
 def is_resolved(
     request_text: str,
     replies: list[dict[str, Any]] | None,
     latest_reply_text: str,
     *,
     check_phrases: bool = True,
-) -> Literal["phrase", "llm"] | None:
-    """Return 'phrase', 'llm', or None if the request does not appear resolved yet."""
+) -> ResolutionCheck:
+    """Return whether the thread looks resolved, plus a reason when it does not."""
     if (
         check_phrases
         and settings.SLACK_RESOLUTION_PHRASES
         and _matches_phrase(latest_reply_text, settings.SLACK_RESOLUTION_PHRASES)
     ):
-        return "phrase"
+        return ResolutionCheck("phrase")
 
     if replies is None:
-        return None
+        return ResolutionCheck(None)
 
     transcript = _format_thread(request_text, replies)
     prompt = (
         "Below is an account request from a Slack channel and its thread replies.\n"
         "Has the initial [requester] request been fulfilled/resolved?\n"
-        'Answer "yes" ONLY if the request is actually completed (done, sent, replaced, issued, fixed, etc.).\n'
+        "resolved=true ONLY if the request is actually completed (done, sent, replaced, issued, fixed, etc.).\n"
         'A [requester] confirmation such as "Спасибо", "Отлично", or "Работает, спасибо" after a [worker] result '
         "also means the request is done.\n"
-        'Answer "no" if the worker is only acknowledging, checking, asking a follow-up question, '
-        "saying it is in progress, or if the outcome is still unclear.\n\n"
-        f"{transcript}\n\n"
-        'Reply with "yes" or "no" only. No other text.'
+        "Resolved example:\n"
+        "[requester] @Анастасия попроси пожалуйста кинуть линку на эту почту. не ищет по домену.\n"
+        "[worker] https://inboxes.com/\n"
+        "[requester] Спасибо\n"
+        "This is resolved: the worker sent the requested link and the requester confirmed.\n"
+        "resolved=false if the worker is only acknowledging, checking, asking a follow-up question, "
+        "saying it is in progress, or if the outcome is still unclear.\n"
+        "Return JSON only, with this schema:\n"
+        '{"resolved": true|false, "reason": "short Russian explanation"}\n'
+        "If resolved is false, reason is required and must explain why the request is not done yet.\n"
+        "If resolved is true, reason may be a short confirmation.\n\n"
+        f"{transcript}"
     )
     try:
-        raw = ask(prompt, model=_llm_model(), temperature=0.0)
+        verdict = call_json(
+            [{"role": "user", "content": prompt}],
+            ThreadResolution,
+            model=_llm_model(),
+            temperature=0.0,
+        )
     except LLMError as exc:
         log.warning("slack is_resolved LLM failed: %s", exc)
-        return None
-    return "llm" if _reply_is_yes(raw) else None
+        return ResolutionCheck(None, _LLM_FAIL_REASON)
+    if verdict.resolved:
+        return ResolutionCheck("llm")
+    return ResolutionCheck(None, verdict.reason.strip())
 
 
 # ── Slack Web API helpers ────────────────────────────────────────────────────
@@ -465,33 +500,36 @@ def _handle_thread_reply(
         first_response_set = True
 
     # Phrase check first — skips both Slack history fetch and LLM call when matched.
-    method = None
+    check = ResolutionCheck(None)
     if is_worker:
-        method = is_resolved(req.text, replies=None, latest_reply_text=text)
-    if method is None:
+        check = is_resolved(req.text, replies=None, latest_reply_text=text)
+    if check.method is None:
         raw_thread = fetch_thread_replies(client, channel_id, thread_ts)
         replies = _replies_without_parent(raw_thread, thread_ts)
         if not any(m.get("ts") == ts for m in replies):
             replies.append({"user": user_id, "ts": ts, "text": text})
             replies.sort(key=lambda m: _parse_ts(m.get("ts")) or 0.0)
-        method = is_resolved(
+        check = is_resolved(
             req.text,
             replies=replies,
             latest_reply_text=text,
             check_phrases=is_worker,
         )
 
-    if method is not None:
+    if check.method is not None:
         handler_id = user_id if is_worker else (req.handler_id or user_id)
         req.resolved_at = ts_float
         req.handler_id = handler_id
-        req.resolved_by = method
+        req.resolved_by = check.method
+        req.open_reason = None
         session.commit()
-        log.info("slack request resolved channel=%s ts=%s by=%s via=%s", channel_id, thread_ts, handler_id, method)
+        log.info("slack request resolved channel=%s ts=%s by=%s via=%s", channel_id, thread_ts, handler_id, check.method)
         return "resolved"
 
+    if check.reason:
+        req.open_reason = check.reason
+    session.commit()
     if first_response_set:
-        session.commit()
         return "first_response"
     return "still_open"
 
@@ -647,6 +685,9 @@ def _evaluate_thread_replies(
         return True
 
     if not worker_replies:
+        if req.open_reason != _NO_WORKER_REASON:
+            req.open_reason = _NO_WORKER_REASON
+            session.commit()
         return False
 
     changed = False
@@ -663,10 +704,12 @@ def _evaluate_thread_replies(
         for m in replies
         if prev_first is None or (_parse_ts(m.get("ts")) or 0.0) > prev_first
     ]
-    unseen_worker_replies = [
-        m for m in unseen_replies if m.get("user") in settings.SLACK_WORKER_IDS
+    # Re-check already-seen threads when the open reason is still missing, so the UI can show it.
+    replies_to_check = unseen_replies or (replies if not req.open_reason else [])
+    worker_replies_to_check = [
+        m for m in replies_to_check if m.get("user") in settings.SLACK_WORKER_IDS
     ]
-    if not unseen_replies:
+    if not replies_to_check:
         if changed:
             session.commit()
         return False
@@ -675,8 +718,9 @@ def _evaluate_thread_replies(
     resolved_msg: dict[str, Any] | None = None
     method: str | None = None
     handler_id: str | None = None
+    open_reason: str | None = None
     if settings.SLACK_RESOLUTION_PHRASES:
-        for m in unseen_worker_replies:
+        for m in worker_replies_to_check:
             if _matches_phrase(m.get("text") or "", settings.SLACK_RESOLUTION_PHRASES):
                 resolved_msg = m
                 handler_id = str(m.get("user"))
@@ -685,14 +729,16 @@ def _evaluate_thread_replies(
 
     # 2. Fallback: ask LLM once with the full thread, including requester follow-ups.
     if method is None:
-        latest_reply = unseen_replies[-1]
+        latest_reply = replies_to_check[-1]
         latest_is_worker = latest_reply.get("user") in settings.SLACK_WORKER_IDS
-        method = is_resolved(
+        check = is_resolved(
             req.text,
             replies=replies,
             latest_reply_text=(latest_reply.get("text") or "").strip(),
             check_phrases=latest_is_worker,
         )
+        method = check.method
+        open_reason = check.reason
         if method is not None:
             resolved_msg = latest_reply
             handler_id = (
@@ -708,12 +754,16 @@ def _evaluate_thread_replies(
             req.resolved_at = resolved_ts
             req.handler_id = handler_id
             req.resolved_by = method
+            req.open_reason = None
             changed = True
             newly_resolved = True
             log.info(
                 "slack catch-up resolved channel=%s ts=%s by=%s via=%s",
                 req.channel_id, req.ts, req.handler_id, method,
             )
+    elif open_reason and req.open_reason != open_reason:
+        req.open_reason = open_reason
+        changed = True
 
     if changed:
         session.commit()
@@ -1560,6 +1610,7 @@ def build_requests_view(
             "first_response_seconds": first_resp,
             "resolution_seconds": res_dur,
             "status": "resolved" if r.resolved_at is not None else "open",
+            "open_reason": (r.open_reason or "").strip() if r.resolved_at is None else "",
         })
 
     open_requests = []
@@ -1576,6 +1627,7 @@ def build_requests_view(
             "requester_name": user_names.get(r.requester_id, r.requester_id),
             "handler_name": user_names.get(r.handler_id, r.handler_id) if r.handler_id else "—",
             "text": text,
+            "open_reason": (r.open_reason or "").strip(),
         })
 
     channels = sorted(

@@ -58,7 +58,8 @@ def ui_env(monkeypatch):
                        text="Нужен бан", created_at=t_week, first_response_at=t_week + 300,
                        resolved_at=t_week + 3600, resolved_by="llm"),
         AccountRequest(channel_id="C1", ts="3", requester_id="UB1", handler_id=None,
-                       text="Селфи по аккаунту", created_at=t_month, resolved_at=None),
+                       text="Селфи по аккаунту", created_at=t_month, resolved_at=None,
+                       open_reason="Сотрудник ещё не ответил в треде"),
     ])
     s.commit()
 
@@ -191,6 +192,11 @@ def test_requests_panel_endpoint_and_unresolved_block(ui_env):
     unresolved_html = body.split('id="unresolved-requests"', 1)[1].split('id="recent-requests"', 1)[0]
     assert "Селфи по аккаунту" in unresolved_html
     assert "Замените прокси" not in unresolved_html  # already resolved
+    assert "Почему не решено" in unresolved_html
+    assert "Сотрудник ещё не ответил в треде" in unresolved_html
+    recent_html = body.split('id="recent-requests"', 1)[1]
+    assert "Почему не решено" in recent_html
+    assert "Сотрудник ещё не ответил в треде" in recent_html
 
 
 def test_modern_month_picker_renders_on_department_page(ui_env):

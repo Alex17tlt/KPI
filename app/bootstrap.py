@@ -100,6 +100,16 @@ def bootstrap(db: Session) -> None:
         db.rollback()
 
     try:
+        req_cols = {row[1] for row in db.execute(text("PRAGMA table_info(account_requests)"))}
+        if req_cols and "open_reason" not in req_cols:
+            db.execute(text("ALTER TABLE account_requests ADD COLUMN open_reason TEXT"))
+            log.info("Добавлена колонка open_reason в account_requests")
+        db.commit()
+    except Exception as e:
+        log.warning("Миграция колонок account_requests: %s", e)
+        db.rollback()
+
+    try:
         custom_cols = {row[1] for row in db.execute(text("PRAGMA table_info(custom_tasks)"))}
         if custom_cols and "attachment_url" not in custom_cols:
             db.execute(text("ALTER TABLE custom_tasks ADD COLUMN attachment_url VARCHAR(1000)"))

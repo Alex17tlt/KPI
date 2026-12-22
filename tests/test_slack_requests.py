@@ -114,8 +114,26 @@ def _no_llm(monkeypatch):
         calls.append(prompt)
         raise AssertionError("LLM should not have been called")
 
+    def fail_json(*a, **kw):
+        raise AssertionError("LLM JSON should not have been called")
+
     monkeypatch.setattr(sr, "ask", fail)
+    monkeypatch.setattr(sr, "call_json", fail_json)
     return calls
+
+
+def _patch_resolution(monkeypatch, answers):
+    """Feed successive ThreadResolution verdicts. `answers` is an iterable of (resolved, reason)."""
+    prompts: list[str] = []
+    verdicts = iter(answers)
+
+    def fake_call_json(messages, schema, **kw):
+        prompts.append(messages[0]["content"])
+        resolved, reason = next(verdicts)
+        return schema(resolved=resolved, reason=reason)
+
+    monkeypatch.setattr(sr, "call_json", fake_call_json)
+    return prompts
 
 
 # ── Top-level messages ───────────────────────────────────────────────────────
@@ -214,14 +232,10 @@ def test_requester_thanks_after_worker_reply_resolves_with_full_thread(db, monke
             worker_reply,
         ]
     })
-    prompts: list[str] = []
-    answers = iter(["no", "yes"])
-
-    def fake_ask(prompt, **kw):
-        prompts.append(prompt)
-        return next(answers)
-
-    monkeypatch.setattr(sr, "ask", fake_ask)
+    prompts = _patch_resolution(monkeypatch, [
+        (False, "Сотрудник только прислал ссылку, подтверждения ещё нет"),
+        (True, "Заявитель подтвердил получение ссылки"),
+    ])
 
     assert sr.handle_message(
         _msg_event(CHAN_1, worker_reply["ts"], WORKER_1, worker_reply["text"], thread_ts=parent_ts),
@@ -245,6 +259,7 @@ def test_requester_thanks_after_worker_reply_resolves_with_full_thread(db, monke
     assert row.resolved_at == pytest.approx(1700000370.0)
     assert row.handler_id == WORKER_1
     assert row.resolved_by == "llm"
+    assert row.open_reason is None
 
 
 def test_worker_reply_phrase_resolves_without_history_or_llm(db, monkeypatch):
@@ -279,14 +294,10 @@ def test_worker_reply_llm_fallback_checks_full_thread(db, monkeypatch):
     client = FakeSlackClient({
         (CHAN_1, parent_ts): [{"user": BUYER_1, "ts": parent_ts, "text": "Нужен прокси"}, r1]
     })
-    prompts: list[str] = []
-    answers = iter(["no", "yes"])
-
-    def fake_ask(prompt, **kw):
-        prompts.append(prompt)
-        return next(answers)
-
-    monkeypatch.setattr(sr, "ask", fake_ask)
+    prompts = _patch_resolution(monkeypatch, [
+        (False, "Сотрудник только смотрит заявку"),
+        (True, "Сотрудник поднял новый доступ"),
+    ])
 
     # First worker reply: LLM says no -> sets first_response_at, stays open
     assert sr.handle_message(
@@ -297,6 +308,7 @@ def test_worker_reply_llm_fallback_checks_full_thread(db, monkeypatch):
     assert row.first_response_at == pytest.approx(1700000460.0)
     assert row.resolved_at is None
     assert row.handler_id == WORKER_1
+    assert row.open_reason == "Сотрудник только смотрит заявку"
 
     # Second worker reply: LLM gets full transcript and resolves
     client.threads[(CHAN_1, parent_ts)] = [
@@ -315,6 +327,7 @@ def test_worker_reply_llm_fallback_checks_full_thread(db, monkeypatch):
     assert row.resolved_at == pytest.approx(1700000520.0)
     assert row.handler_id == WORKER_2
     assert row.resolved_by == "llm"
+    assert row.open_reason is None
 
 
 def test_backfills_missing_parent_message_on_worker_reply(db, monkeypatch):
@@ -336,6 +349,7 @@ def test_backfills_missing_parent_message_on_worker_reply(db, monkeypatch):
     other_ts = f"{now_ts - 120:.6f}"
     client.threads[(CHAN_1, other_ts)] = [{"user": BUYER_1, "ts": other_ts, "text": "Привет!"}]
     monkeypatch.setattr(sr, "ask", lambda *a, **kw: "no")
+    monkeypatch.setattr(sr, "call_json", lambda *a, **kw: (_ for _ in ()).throw(AssertionError("no resolution")))
     assert sr.handle_message(
         _msg_event(CHAN_1, reply_ts, WORKER_1, "готово", thread_ts=other_ts),
         client=client, db=db,
@@ -363,7 +377,7 @@ def test_catch_up_open_requests_resolves_missed_replies(db, monkeypatch):
             {"user": WORKER_1, "ts": "1700001150.000000", "text": "уточняю"},
         ],
     })
-    monkeypatch.setattr(sr, "ask", lambda *a, **kw: "no")
+    _patch_resolution(monkeypatch, [(False, "Сотрудник только уточняет детали")])
 
     assert sr.catch_up_open_requests(client, db=db) == 1
     r1 = db.get(AccountRequest, (CHAN_1, p1))
@@ -375,6 +389,7 @@ def test_catch_up_open_requests_resolves_missed_replies(db, monkeypatch):
     r2 = db.get(AccountRequest, (CHAN_1, p2))
     assert r2.first_response_at == pytest.approx(1700001150.0)
     assert r2.resolved_at is None
+    assert r2.open_reason == "Сотрудник только уточняет детали"
 
 
 def test_catch_up_resolves_when_requester_thanks_after_worker_link(db, monkeypatch):
@@ -389,20 +404,14 @@ def test_catch_up_resolves_when_requester_thanks_after_worker_link(db, monkeypat
             worker_reply,
         ],
     })
-    monkeypatch.setattr(sr, "ask", lambda *a, **kw: "no")
+    _patch_resolution(monkeypatch, [(False, "Сотрудник только прислал ссылку")])
     assert sr.handle_message(
         _msg_event(CHAN_1, worker_reply["ts"], WORKER_1, worker_reply["text"], thread_ts=parent_ts),
         client=client, db=db,
     ) == "first_response"
 
     client.threads[(CHAN_1, parent_ts)].append(thanks)
-    prompts: list[str] = []
-
-    def fake_ask(prompt, **kw):
-        prompts.append(prompt)
-        return "yes"
-
-    monkeypatch.setattr(sr, "ask", fake_ask)
+    prompts = _patch_resolution(monkeypatch, [(True, "Заявитель подтвердил получение ссылки")])
 
     assert sr.catch_up_open_requests(client, db=db) == 1
     assert "[worker] https://example.com/new-proxy" in prompts[0]
@@ -545,9 +554,14 @@ def test_backfill_discovers_channels_scans_month_and_skips_reclassifying(db, mon
             return "no"
         if "Поставьте пиксель" in prompt and "смотрю" not in prompt:
             return "yes"
-        return "no"  # thread resolution check on m_open
+        return "no"
+
+    def fake_call_json(messages, schema, **kw):
+        llm_calls.append(messages[0]["content"])
+        return schema(resolved=False, reason="Сотрудник только смотрит заявку")
 
     monkeypatch.setattr(sr, "ask", fake_ask)
+    monkeypatch.setattr(sr, "call_json", fake_call_json)
 
     summary = sr.backfill_recent_history(client, db=db, days=30, now=now)
     assert summary["channels"] == 1
@@ -564,6 +578,7 @@ def test_backfill_discovers_channels_scans_month_and_skips_reclassifying(db, mon
     open_row = db.get(AccountRequest, (CHAN_1, m_open))
     assert open_row.resolved_at is None
     assert open_row.first_response_at == pytest.approx(float(m_open) + 60)
+    assert open_row.open_reason == "Сотрудник только смотрит заявку"
 
     sync = db.get(SlackChannelSync, CHAN_1)
     assert sync is not None

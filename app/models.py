@@ -300,6 +300,7 @@ class AccountRequest(Base):
     first_response_at: Mapped[float | None] = mapped_column(Float, nullable=True)
     resolved_at: Mapped[float | None] = mapped_column(Float, nullable=True, index=True)
     resolved_by: Mapped[str | None] = mapped_column(String(20), nullable=True)  # phrase | llm
+    open_reason: Mapped[str | None] = mapped_column(Text, nullable=True)
 
 
 class SlackChannelSync(Base):
