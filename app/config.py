@@ -36,6 +36,34 @@ class Settings:
 
     TELEGRAM_BOT_TOKEN: str = os.getenv("TELEGRAM_BOT_TOKEN", "").strip()
 
+    SLACK_BOT_TOKEN: str = os.getenv("SLACK_BOT_TOKEN", "").strip()
+    SLACK_APP_TOKEN: str = os.getenv("SLACK_APP_TOKEN", "").strip()
+    SLACK_WORKER_IDS: frozenset[str] = frozenset({"U0CEW4B7SQ0", "U09TJG72TH6"})
+    SLACK_REQUEST_PHRASES: list[str] = [
+        "бан",
+        "выдай",
+        "продли",
+        "отправь",
+        "запроси",
+        "ban",
+        "селфи",
+        "swift",
+        "прокси",
+        "проксю",
+    ]
+    SLACK_RESOLUTION_PHRASES: list[str] = [
+        # "готово",
+        # "сделано",
+        # "выдал",
+        # "выдала",
+        # "заменил",
+        # "заменила",
+    ]
+    SLACK_LLM_MODEL: str = "deepseek/deepseek-v4.1-flash-1214"
+    SLACK_RETENTION_DAYS: int = 180
+    SLACK_BACKFILL_DAYS: int = 60
+    SLACK_CHANNEL_IDS: list[str] = []
+
     SPREADSHEET_CREDS_FILE: str = os.getenv(
         "SPREADSHEET_CREDS_FILE", str(BASE_DIR / "spreadsheet_creds.json"))
     SPEND_SHEET_URL: str = os.getenv("SPEND_SHEET_URL", "").strip()

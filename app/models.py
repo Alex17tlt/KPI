@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import uuid
 
-from sqlalchemy import JSON, Boolean, ForeignKey, Integer, String, Text, UniqueConstraint
+from sqlalchemy import JSON, Boolean, Float, ForeignKey, Index, Integer, String, Text, UniqueConstraint
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from app.db import Base
@@ -282,3 +282,30 @@ class ChatMessage(Base):
     content: Mapped[str] = mapped_column(Text)
     meta: Mapped[dict] = mapped_column(JSON, default=dict)
     created_at: Mapped[str] = mapped_column(String(30), default=now_iso)
+
+
+class AccountRequest(Base):
+    """Account request posted in a tracked Slack group and resolved in its thread."""
+    __tablename__ = "account_requests"
+    __table_args__ = (
+        Index("idx_account_requests_channel_time", "channel_id", "created_at"),
+        Index("idx_account_requests_handler_resolved", "handler_id", "resolved_at"),
+    )
+    channel_id: Mapped[str] = mapped_column(String(32), primary_key=True)
+    ts: Mapped[str] = mapped_column(String(32), primary_key=True)
+    requester_id: Mapped[str] = mapped_column(String(32))
+    handler_id: Mapped[str | None] = mapped_column(String(32), nullable=True)
+    text: Mapped[str] = mapped_column(Text, default="")
+    created_at: Mapped[float] = mapped_column(Float, index=True)
+    first_response_at: Mapped[float | None] = mapped_column(Float, nullable=True)
+    resolved_at: Mapped[float | None] = mapped_column(Float, nullable=True, index=True)
+    resolved_by: Mapped[str | None] = mapped_column(String(20), nullable=True)  # phrase | llm
+
+
+class SlackChannelSync(Base):
+    """Per-channel history scan watermark so restarts don't re-classify old messages."""
+    __tablename__ = "slack_channel_sync"
+    channel_id: Mapped[str] = mapped_column(String(32), primary_key=True)
+    last_scanned_ts: Mapped[float] = mapped_column(Float)
+    updated_at: Mapped[str] = mapped_column(String(30), default=now_iso, onupdate=now_iso)
+

@@ -15,6 +15,7 @@ from app.config import settings
 from app.db import Base, SessionLocal, engine
 from app.routers import admin, admin_departments, auth, chat, dashboard, departments, notifications, pages, workspace
 from app.security import Forbidden, LoginRequired, PasswordChangeRequired
+from app.services.slack_requests import start_listening, stop_listening
 from app.services.telegram import start_polling, stop_polling
 from app.web import render
 
@@ -27,9 +28,11 @@ async def lifespan(_app: FastAPI):
     with SessionLocal() as db:
         bootstrap(db)
     start_polling()
+    start_listening()
     try:
         yield
     finally:
+        await stop_listening()
         await stop_polling()
 
 
