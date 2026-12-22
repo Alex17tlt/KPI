@@ -104,7 +104,7 @@ def _classify_request(text: str) -> bool | None:
         'Reply with "yes" for a request, or "no" in any other case. No other text.'
     )
     try:
-        raw = ask(prompt, model=_llm_model(), temperature=0.0, max_tokens=10)
+        raw = ask(prompt, model=_llm_model(), temperature=0.0)
     except LLMError as exc:
         log.warning("slack is_request LLM failed: %s", exc)
         return None
@@ -152,7 +152,7 @@ def is_resolved(
         'Reply with "yes" or "no" only. No other text.'
     )
     try:
-        raw = ask(prompt, model=_llm_model(), temperature=0.0, max_tokens=10)
+        raw = ask(prompt, model=_llm_model(), temperature=0.0)
     except LLMError as exc:
         log.warning("slack is_resolved LLM failed: %s", exc)
         return None
