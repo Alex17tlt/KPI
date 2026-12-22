@@ -171,10 +171,14 @@ def is_resolved(
     request_text: str,
     replies: list[dict[str, Any]] | None,
     latest_reply_text: str,
+    *,
+    check_phrases: bool = True,
 ) -> Literal["phrase", "llm"] | None:
     """Return 'phrase', 'llm', or None if the request does not appear resolved yet."""
-    if settings.SLACK_RESOLUTION_PHRASES and _matches_phrase(
-        latest_reply_text, settings.SLACK_RESOLUTION_PHRASES
+    if (
+        check_phrases
+        and settings.SLACK_RESOLUTION_PHRASES
+        and _matches_phrase(latest_reply_text, settings.SLACK_RESOLUTION_PHRASES)
     ):
         return "phrase"
 
@@ -184,8 +188,10 @@ def is_resolved(
     transcript = _format_thread(request_text, replies)
     prompt = (
         "Below is an account request from a Slack channel and its thread replies.\n"
-        "Has a [worker] fulfilled/resolved the initial [requester] request?\n"
+        "Has the initial [requester] request been fulfilled/resolved?\n"
         'Answer "yes" ONLY if the request is actually completed (done, sent, replaced, issued, fixed, etc.).\n'
+        'A [requester] confirmation such as "Спасибо", "Отлично", or "Работает, спасибо" after a [worker] result '
+        "also means the request is done.\n"
         'Answer "no" if the worker is only acknowledging, checking, asking a follow-up question, '
         "saying it is in progress, or if the outcome is still unclear.\n\n"
         f"{transcript}\n\n"
@@ -436,11 +442,11 @@ def _handle_thread_reply(
     user_id: str,
     text: str,
 ) -> str:
-    if user_id not in settings.SLACK_WORKER_IDS:
-        return "ignored"
-
+    is_worker = user_id in settings.SLACK_WORKER_IDS
     req = session.get(AccountRequest, (channel_id, thread_ts))
     if req is None:
+        if not is_worker:
+            return "ignored"
         req = _backfill_parent(session, client, channel_id, thread_ts)
         if req is None:
             return "ignored"
@@ -448,28 +454,40 @@ def _handle_thread_reply(
     if req.resolved_at is not None:
         return "ignored"
 
+    # Requester follow-ups can confirm completion, but only after a worker has already replied.
+    if not is_worker and req.first_response_at is None:
+        return "ignored"
+
     first_response_set = False
-    if req.first_response_at is None:
+    if is_worker and req.first_response_at is None:
         req.first_response_at = ts_float
         req.handler_id = user_id
         first_response_set = True
 
     # Phrase check first — skips both Slack history fetch and LLM call when matched.
-    method = is_resolved(req.text, replies=None, latest_reply_text=text)
+    method = None
+    if is_worker:
+        method = is_resolved(req.text, replies=None, latest_reply_text=text)
     if method is None:
         raw_thread = fetch_thread_replies(client, channel_id, thread_ts)
         replies = _replies_without_parent(raw_thread, thread_ts)
         if not any(m.get("ts") == ts for m in replies):
             replies.append({"user": user_id, "ts": ts, "text": text})
             replies.sort(key=lambda m: _parse_ts(m.get("ts")) or 0.0)
-        method = is_resolved(req.text, replies=replies, latest_reply_text=text)
+        method = is_resolved(
+            req.text,
+            replies=replies,
+            latest_reply_text=text,
+            check_phrases=is_worker,
+        )
 
     if method is not None:
+        handler_id = user_id if is_worker else (req.handler_id or user_id)
         req.resolved_at = ts_float
-        req.handler_id = user_id
+        req.handler_id = handler_id
         req.resolved_by = method
         session.commit()
-        log.info("slack request resolved channel=%s ts=%s by=%s via=%s", channel_id, thread_ts, user_id, method)
+        log.info("slack request resolved channel=%s ts=%s by=%s via=%s", channel_id, thread_ts, handler_id, method)
         return "resolved"
 
     if first_response_set:
@@ -640,12 +658,15 @@ def _evaluate_thread_replies(
         req.handler_id = str(earliest.get("user"))
         changed = True
 
-    unseen_worker_replies = [
+    unseen_replies = [
         m
-        for m in worker_replies
+        for m in replies
         if prev_first is None or (_parse_ts(m.get("ts")) or 0.0) > prev_first
     ]
-    if not unseen_worker_replies:
+    unseen_worker_replies = [
+        m for m in unseen_replies if m.get("user") in settings.SLACK_WORKER_IDS
+    ]
+    if not unseen_replies:
         if changed:
             session.commit()
         return False
@@ -653,30 +674,39 @@ def _evaluate_thread_replies(
     # 1. Check resolution phrases across unseen worker replies (cheap, no LLM).
     resolved_msg: dict[str, Any] | None = None
     method: str | None = None
+    handler_id: str | None = None
     if settings.SLACK_RESOLUTION_PHRASES:
         for m in unseen_worker_replies:
             if _matches_phrase(m.get("text") or "", settings.SLACK_RESOLUTION_PHRASES):
                 resolved_msg = m
+                handler_id = str(m.get("user"))
                 method = "phrase"
                 break
 
-    # 2. Fallback: ask LLM once with the full thread up to the latest worker reply.
+    # 2. Fallback: ask LLM once with the full thread, including requester follow-ups.
     if method is None:
-        latest_worker = unseen_worker_replies[-1]
+        latest_reply = unseen_replies[-1]
+        latest_is_worker = latest_reply.get("user") in settings.SLACK_WORKER_IDS
         method = is_resolved(
             req.text,
             replies=replies,
-            latest_reply_text=(latest_worker.get("text") or "").strip(),
+            latest_reply_text=(latest_reply.get("text") or "").strip(),
+            check_phrases=latest_is_worker,
         )
         if method is not None:
-            resolved_msg = latest_worker
+            resolved_msg = latest_reply
+            handler_id = (
+                str(latest_reply.get("user"))
+                if latest_is_worker
+                else str(worker_replies[-1].get("user"))
+            )
 
     newly_resolved = False
-    if method is not None and resolved_msg is not None:
+    if method is not None and resolved_msg is not None and handler_id is not None:
         resolved_ts = _parse_ts(resolved_msg.get("ts"))
         if resolved_ts is not None:
             req.resolved_at = resolved_ts
-            req.handler_id = str(resolved_msg.get("user"))
+            req.handler_id = handler_id
             req.resolved_by = method
             changed = True
             newly_resolved = True

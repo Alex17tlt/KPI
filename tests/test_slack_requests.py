@@ -202,6 +202,51 @@ def test_non_worker_thread_reply_never_creates_or_resolves_request(db, monkeypat
     assert rows[0].first_response_at is None
 
 
+def test_requester_thanks_after_worker_reply_resolves_with_full_thread(db, monkeypatch):
+    parent_ts = "1700000350.000000"
+    sr.handle_message(_msg_event(CHAN_1, parent_ts, BUYER_1, "Нужен прокси"), db=db)
+
+    worker_reply = {"user": WORKER_1, "ts": "1700000360.000000", "text": "https://example.com/new-proxy"}
+    thanks = {"user": BUYER_1, "ts": "1700000370.000000", "text": "Спасибо"}
+    client = FakeSlackClient({
+        (CHAN_1, parent_ts): [
+            {"user": BUYER_1, "ts": parent_ts, "text": "Нужен прокси"},
+            worker_reply,
+        ]
+    })
+    prompts: list[str] = []
+    answers = iter(["no", "yes"])
+
+    def fake_ask(prompt, **kw):
+        prompts.append(prompt)
+        return next(answers)
+
+    monkeypatch.setattr(sr, "ask", fake_ask)
+
+    assert sr.handle_message(
+        _msg_event(CHAN_1, worker_reply["ts"], WORKER_1, worker_reply["text"], thread_ts=parent_ts),
+        client=client, db=db,
+    ) == "first_response"
+
+    client.threads[(CHAN_1, parent_ts)] = [
+        {"user": BUYER_1, "ts": parent_ts, "text": "Нужен прокси"},
+        worker_reply,
+        thanks,
+    ]
+    assert sr.handle_message(
+        _msg_event(CHAN_1, thanks["ts"], BUYER_1, thanks["text"], thread_ts=parent_ts),
+        client=client, db=db,
+    ) == "resolved"
+    assert "[worker] https://example.com/new-proxy" in prompts[1]
+    assert "[requester] Спасибо" in prompts[1]
+
+    row = db.get(AccountRequest, (CHAN_1, parent_ts))
+    assert row.first_response_at == pytest.approx(1700000360.0)
+    assert row.resolved_at == pytest.approx(1700000370.0)
+    assert row.handler_id == WORKER_1
+    assert row.resolved_by == "llm"
+
+
 def test_worker_reply_phrase_resolves_without_history_or_llm(db, monkeypatch):
     _no_llm(monkeypatch)
     client = FakeSlackClient()
@@ -330,6 +375,44 @@ def test_catch_up_open_requests_resolves_missed_replies(db, monkeypatch):
     r2 = db.get(AccountRequest, (CHAN_1, p2))
     assert r2.first_response_at == pytest.approx(1700001150.0)
     assert r2.resolved_at is None
+
+
+def test_catch_up_resolves_when_requester_thanks_after_worker_link(db, monkeypatch):
+    parent_ts = "1700001200.000000"
+    sr.handle_message(_msg_event(CHAN_1, parent_ts, BUYER_1, "Нужен прокси"), db=db)
+
+    worker_reply = {"user": WORKER_1, "ts": "1700001210.000000", "text": "https://example.com/new-proxy"}
+    thanks = {"user": BUYER_1, "ts": "1700001220.000000", "text": "Спасибо"}
+    client = FakeSlackClient({
+        (CHAN_1, parent_ts): [
+            {"user": BUYER_1, "ts": parent_ts, "text": "Нужен прокси"},
+            worker_reply,
+        ],
+    })
+    monkeypatch.setattr(sr, "ask", lambda *a, **kw: "no")
+    assert sr.handle_message(
+        _msg_event(CHAN_1, worker_reply["ts"], WORKER_1, worker_reply["text"], thread_ts=parent_ts),
+        client=client, db=db,
+    ) == "first_response"
+
+    client.threads[(CHAN_1, parent_ts)].append(thanks)
+    prompts: list[str] = []
+
+    def fake_ask(prompt, **kw):
+        prompts.append(prompt)
+        return "yes"
+
+    monkeypatch.setattr(sr, "ask", fake_ask)
+
+    assert sr.catch_up_open_requests(client, db=db) == 1
+    assert "[worker] https://example.com/new-proxy" in prompts[0]
+    assert "[requester] Спасибо" in prompts[0]
+
+    row = db.get(AccountRequest, (CHAN_1, parent_ts))
+    assert row.first_response_at == pytest.approx(1700001210.0)
+    assert row.resolved_at == pytest.approx(1700001220.0)
+    assert row.handler_id == WORKER_1
+    assert row.resolved_by == "llm"
 
 
 def test_prune_old_requests_keeps_open_and_recent_rows(db):
