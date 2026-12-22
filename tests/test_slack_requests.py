@@ -566,6 +566,11 @@ def test_stats_for_period_and_breakdowns(db):
     assert week["avg_resolution_seconds"] == pytest.approx(1200.0)
     assert week["median_resolution_seconds"] == pytest.approx(1200.0)
 
+    card = sr.month_fulfilment_card(db, "2026-12")
+    assert card["label"] == "Выполнение заявок баинга"
+    assert card["value"] == pytest.approx(75.0)
+    assert card["unit"] == "%"
+
     month = sr.stats_for_period(db, "month", now=now)
     assert month["created_count"] == 4
     assert month["resolved_count"] == 3

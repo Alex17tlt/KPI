@@ -23,7 +23,7 @@ from app.services.daily import overdue_custom_tasks, today_view
 from app.services.departments import department_rules
 from app.services.months import current_month, find_month, month_list, review_state, rules_of, safe_calc
 from app.services.rules_edit import diff_rules, format_errors, parse_edits
-from app.services.slack_requests import build_requests_view
+from app.services.slack_requests import build_requests_view, month_fulfilment_card
 from app.services.task_calendar import task_calendar
 from app.services.visuals import attention, metric_cards, overview
 from app.web import flash, form_dict, form_int, read_task_form, remember_admin_view, render, run_action, run_with_attachment
@@ -81,6 +81,7 @@ def department_month(request: Request, slug: str, month: str | None = None, stat
         ctx["metric_cards"] = [c for c in metric_cards(rules, calc) if c["key"] != "fulfilment_percent"]
         ctx["default_pane"] = "tasks"
         if calc.variable_bonus:
+            ctx["metric_cards"].append(month_fulfilment_card(db, month))
             ctx["requests_view"] = build_requests_view(
                 db, period=req_period, ref_date=req_date,
                 channel_id=req_channel, handler_id=req_handler, month_hint=month,

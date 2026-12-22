@@ -282,7 +282,7 @@ def test_accounting_department_end_to_end(client, db, admin, monkeypatch):
     assert 'data-pane="forecast"' not in page.text
     assert "Подтверждённый коммерческий спенд" in page.text
     assert "Заявки баинга" in page.text
-    assert "Выполнение заявок баинга" not in page.text
+    assert "Выполнение заявок баинга" in page.text
     assert "300 000" in page.text and "750" in page.text and "80 000" in page.text
     dept_id = s.scalar(select(Department.id).where(Department.slug == "akkaunting"))
     s.expire_all()
@@ -307,7 +307,7 @@ def test_accounting_department_end_to_end(client, db, admin, monkeypatch):
     ws = client.get("/w/akkaunting")
     assert ws.status_code == 200 and "750" in ws.text and "Ввод показателей" not in ws.text
     assert "Заявки баинга" in ws.text
-    assert "Выполнение заявок баинга" not in ws.text
+    assert "Выполнение заявок баинга" in ws.text
     assert 'data-pane="forecast"' not in ws.text
     client.cookies.clear()
     _login(client, "a@x.io")

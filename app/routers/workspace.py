@@ -20,7 +20,7 @@ from app.services.attachments import AttachmentHistory, attachment_upload, is_do
 from app.services.daily import open_custom_tasks, overdue_custom_tasks
 from app.services.departments import department_rules, list_departments
 from app.services.months import current_month, find_month, month_list, review_state, rules_of, safe_calc
-from app.services.slack_requests import build_requests_view
+from app.services.slack_requests import build_requests_view, month_fulfilment_card
 from app.services.visuals import metric_cards
 from app.web import (flash, form_dict, form_int, read_task_form, remember_admin_view, render,
                      run_action, run_with_attachment)
@@ -136,6 +136,7 @@ def workspace(
         ctx["metric_cards"] = [c for c in metric_cards(rules, calc) if c["key"] != "fulfilment_percent"]
         ctx["default_pane"] = "tasks"
         if calc.variable_bonus:
+            ctx["metric_cards"].append(month_fulfilment_card(db, month))
             ctx["requests_view"] = build_requests_view(
                 db, period=req_period, ref_date=req_date,
                 channel_id=req_channel, handler_id=req_handler, month_hint=month,

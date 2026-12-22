@@ -1556,13 +1556,18 @@ def _parse_period_bounds(
     return norm_period, start_day, end_day, start_day.isoformat(), prev_ref, next_ref, label, "date"
 
 
-def month_requests_summary(db: Session, month: str) -> dict[str, Any]:
-    """Compact request counts & avg resolution time for a YYYY-MM month (for /dashboard)."""
+def _month_bounds_ts(month: str) -> tuple[float, float]:
     zone = tz(settings.TIMEZONE)
     start_d = first_date(month)
     end_d = last_date(month) + timedelta(days=1)
     start_ts = datetime(start_d.year, start_d.month, start_d.day, tzinfo=zone).timestamp()
     end_ts = datetime(end_d.year, end_d.month, end_d.day, tzinfo=zone).timestamp()
+    return start_ts, end_ts
+
+
+def month_requests_summary(db: Session, month: str) -> dict[str, Any]:
+    """Compact request counts & avg resolution time for a YYYY-MM month (for /dashboard)."""
+    start_ts, end_ts = _month_bounds_ts(month)
     stats = get_request_stats(db, start_ts=start_ts, end_ts=end_ts)
     return {
         "month": month,
@@ -1570,6 +1575,44 @@ def month_requests_summary(db: Session, month: str) -> dict[str, Any]:
         "resolved_count": stats["resolved_count"],
         "open_count": stats["open_count"],
         "avg_resolution_seconds": stats["avg_resolution_seconds"],
+    }
+
+
+def month_fulfilment_card(db: Session, month: str) -> dict[str, Any]:
+    """Metric tile: share of requests created in `month` that are now resolved."""
+    start_ts, end_ts = _month_bounds_ts(month)
+    created_rows = list(
+        db.scalars(
+            select(AccountRequest).where(
+                AccountRequest.created_at >= start_ts,
+                AccountRequest.created_at < end_ts,
+            )
+        )
+    )
+    fulfilled = sum(1 for r in created_rows if r.resolved_at is not None)
+    value = None if not created_rows else round(100.0 * fulfilled / len(created_rows), 1)
+    target = 100.0
+    status, label_text, hint, pct = "idle", "Нет данных", "", None
+    if value is not None:
+        ok = value >= target
+        status, label_text = ("good", "В норме") if ok else ("bad", "Вне норматива")
+        pct = min(100.0, value)
+        hint = f"Решено {fulfilled} из {len(created_rows)} заявок за месяц."
+    else:
+        hint = "Нет заявок за выбранный месяц."
+    return {
+        "key": "requests_fulfilment",
+        "label": "Выполнение заявок баинга",
+        "unit": "%",
+        "value": value,
+        "target": target,
+        "direction": "higher",
+        "status": status,
+        "label_text": label_text,
+        "hint": hint,
+        "pct": pct,
+        "weight": 0,
+        "derived": True,
     }
 
 
