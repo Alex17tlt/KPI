@@ -233,6 +233,7 @@
             <th class="num">Решение</th>
             <th>Статус</th>
             <th>Почему не решено</th>
+            <th>Slack</th>
           </tr>
         </thead>
         <tbody>
@@ -248,6 +249,11 @@
               <span class="vstate {{ 'vstate-good' if r.status == 'resolved' else 'vstate-warn' }}">{{ 'Решено' if r.status == 'resolved' else 'В работе' }}</span>
             </td>
             <td class="req-text-cell">{{ r.open_reason if r.status != 'resolved' and r.open_reason else "—" }}</td>
+            <td class="req-nowrap">
+              {% if r.status != 'resolved' and r.slack_url %}
+                <a href="{{ r.slack_url }}" target="_blank" rel="noopener">Открыть</a>
+              {% else %}—{% endif %}
+            </td>
           </tr>
         {% endfor %}
         </tbody>

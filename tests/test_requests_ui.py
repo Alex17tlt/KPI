@@ -199,6 +199,8 @@ def test_requests_panel_endpoint_and_unresolved_block(ui_env):
     recent_html = body.split('id="recent-requests"', 1)[1]
     assert "Почему не решено" in recent_html
     assert "Сотрудник ещё не ответил в треде" in recent_html
+    assert 'href="slack://channel?team=T09T15BDACQ&amp;id=C1&amp;message=3"' in recent_html
+    assert "Открыть" in recent_html
 
 
 def test_modern_month_picker_renders_on_department_page(ui_env):

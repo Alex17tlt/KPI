@@ -1616,6 +1616,7 @@ def build_requests_view(
             "resolution_seconds": res_dur,
             "status": "resolved" if r.resolved_at is not None else "open",
             "open_reason": (r.open_reason or "").strip() if r.resolved_at is None else "",
+            "slack_url": slack_message_url(r.channel_id, r.ts) if r.resolved_at is None else "",
         })
 
     open_requests = []
