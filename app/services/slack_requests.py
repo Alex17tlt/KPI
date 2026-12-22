@@ -201,12 +201,41 @@ def is_resolved(
 
 # ── Slack Web API helpers ────────────────────────────────────────────────────
 
+def _slack_call(fn, /, **kwargs):
+    """Call a Slack Web API method, honoring HTTP 429 Retry-After headers."""
+    max_attempts = 5
+    for attempt in range(max_attempts):
+        try:
+            return fn(**kwargs)
+        except Exception as exc:
+            resp = getattr(exc, "response", None)
+            status = getattr(resp, "status_code", None)
+            getter = getattr(resp, "get", None)
+            err = getter("error") if callable(getter) else None
+            if status == 429 or err == "ratelimited":
+                headers = getattr(resp, "headers", None) or {}
+                retry_after = headers.get("Retry-After") or headers.get("retry-after")
+                try:
+                    delay = max(1.0, min(float(retry_after), 60.0))
+                except (TypeError, ValueError):
+                    delay = min(2.0 * (attempt + 1), 30.0)
+                if attempt + 1 < max_attempts:
+                    log.warning(
+                        "slack rate limited on %s; retrying in %.1fs (attempt %d/%d)",
+                        getattr(fn, "__name__", "call"), delay, attempt + 1, max_attempts,
+                    )
+                    time.sleep(delay)
+                    continue
+            raise
+
+
 def fetch_parent_message(client: Any, channel_id: str, thread_ts: str) -> dict[str, Any] | None:
     if client is None:
         return None
     try:
-        resp = client.conversations_replies(
-            channel=channel_id, ts=thread_ts, limit=1, inclusive=True
+        resp = _slack_call(
+            client.conversations_replies,
+            channel=channel_id, ts=thread_ts, limit=1, inclusive=True,
         )
     except Exception:
         log.exception("conversations_replies (parent) failed for %s/%s", channel_id, thread_ts)
@@ -231,7 +260,7 @@ def fetch_thread_replies(client: Any, channel_id: str, thread_ts: str) -> list[d
             }
             if cursor:
                 kwargs["cursor"] = cursor
-            resp = client.conversations_replies(**kwargs)
+            resp = _slack_call(client.conversations_replies, **kwargs)
             messages.extend(resp.get("messages") or [])
             if not resp.get("has_more"):
                 break
@@ -262,7 +291,7 @@ def list_bot_channels(client: Any) -> list[str]:
             }
             if cursor:
                 kwargs["cursor"] = cursor
-            resp = client.conversations_list(**kwargs)
+            resp = _slack_call(client.conversations_list, **kwargs)
             for ch in resp.get("channels") or []:
                 cid = ch.get("id")
                 if cid and ch.get("is_member"):
@@ -296,7 +325,7 @@ def fetch_channel_history(
             }
             if cursor:
                 kwargs["cursor"] = cursor
-            resp = client.conversations_history(**kwargs)
+            resp = _slack_call(client.conversations_history, **kwargs)
             messages.extend(resp.get("messages") or [])
             if not resp.get("has_more"):
                 break

@@ -605,3 +605,31 @@ def test_catch_up_and_backfill_resolve_reaction_only_requests(db, monkeypatch):
     assert old_row.resolved_at == pytest.approx(float(open_ts))
 
 
+def test_slack_call_retries_on_429(monkeypatch):
+    slept: list[float] = []
+    monkeypatch.setattr(sr.time, "sleep", lambda s: slept.append(s))
+
+    class RateResp:
+        status_code = 429
+        headers = {"Retry-After": "3"}
+
+        def get(self, k, d=None):
+            return "ratelimited" if k == "error" else d
+
+    class RateErr(Exception):
+        response = RateResp()
+
+    attempts = {"n": 0}
+
+    def flaky(channel=None):
+        attempts["n"] += 1
+        if attempts["n"] < 2:
+            raise RateErr("ratelimited")
+        return {"ok": True, "channel": channel}
+
+    assert sr._slack_call(flaky, channel=CHAN_1) == {"ok": True, "channel": CHAN_1}
+    assert attempts["n"] == 2
+    assert slept == [3.0]
+
+
+
