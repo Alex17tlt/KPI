@@ -224,7 +224,9 @@ def _classify_request(text: str, preceding: list[str] | None = None) -> bool | N
         "- И чет с аккаунтами сейчас опять 0, давайте хотя бы у основных агентов минимум по 5рк держать в руках, если есть возможность. ТЗ +3 или -7, лучше миксовать. (This is a general comment, not a specific request to do something on a specific account.)"
         "- И напомните мне пж вообще какие у нас есть агенты и какие у них условия (just a question)\n"
         "- да да, я тоже вспомнил... (this is a requester just sending a follow-up message in the group. It's not a request to do anything)\n"
-        "- another requester suggesting a fix for the request above (helping in the chat, not a new request)\n\n"
+        "- another requester suggesting a fix for the request above (helping in the chat, not a new request). Example:"
+        "'замените соц пожалуйста. на арабаском анрил сидеть. соц не дает язык поменять и переводчик браузера не справляется.' - it's a real request."
+        "Then, another requester sends: 'в адс павере задай язык' - this is not a new request. It's just a different requester trying to help out with advice.\n\n"
         'Reply with "yes" for a request, or "no" in any other case. No other text.'
     )
     try:

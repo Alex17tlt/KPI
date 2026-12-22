@@ -1391,8 +1391,9 @@ textarea.vauto { width: 100%; min-height: 38px; resize: none; overflow: hidden; 
   --req-series-hover: #1b64be;
   --req-grid: #ebe5e2;
 }
-.req-head h2 { margin: 0 0 2px; font-size: 18px; }
-.req-head p { margin: 0; }
+.req-panel > summary.h2 { margin: 0; }
+.req-range { margin: 0; }
+.tab-pane > details.card.req-panel[open] > summary.h2 { display: list-item; }
 .req-filters { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 10px; }
 .req-filters select, .req-filters input[type="date"], .req-filters input[type="month"] { width: auto; min-width: 140px; padding: 6px 10px; font-size: 13px; }
 .req-period-tabs { display: inline-flex; padding: 2px; background: var(--neutral-bg); border-radius: 9px; gap: 2px; }

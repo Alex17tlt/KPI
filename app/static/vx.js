@@ -475,6 +475,7 @@
     var apiUrl = '/requests/panel?' + params.toString();
 
     var openIds = {};
+    var panelWasOpen = panel.open;
     panel.querySelectorAll('details[id][open]').forEach(function (d) { openIds[d.id] = true; });
 
     var mySeq = ++reqSeq;
@@ -485,6 +486,7 @@
       var doc = new DOMParser().parseFromString(html, 'text/html');
       var next = doc.getElementById('buying-requests');
       if (!next) { location.href = pageUrl; return; }
+      if (panelWasOpen) next.open = true;
       Object.keys(openIds).forEach(function (id) {
         var target = next.querySelector('#' + CSS.escape(id));
         if (target) target.open = true;

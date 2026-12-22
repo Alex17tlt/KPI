@@ -112,6 +112,8 @@ def test_requests_page_requires_login_and_works_for_other_dept_employee(ui_env):
     assert resp.status_code == 200
     body = resp.text
     assert "Заявки баинга" in body
+    assert "Подробная статистика по заявкам" in body
+    assert '<details class="card req-panel" id="buying-requests"' in body
     assert "#группа-nzd" in body and "#группа-rdp" in body
     assert "Олеся" in body and "Иван" in body
     assert "80 000" not in body and "0,25%" not in body
@@ -187,6 +189,8 @@ def test_requests_panel_endpoint_and_unresolved_block(ui_env):
     body = resp.text
     assert "<!doctype html>" not in body.lower()  # fragment only
     assert 'data-req-base="/requests"' in body   # unsafe base sanitized
+    assert "Подробная статистика по заявкам" in body
+    assert '<details class="card req-panel" id="buying-requests"' in body
     assert 'id="unresolved-requests"' in body
     assert "Нерешенные задачи" in body
     unresolved_html = body.split('id="unresolved-requests"', 1)[1].split('id="recent-requests"', 1)[0]
