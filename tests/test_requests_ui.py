@@ -194,6 +194,8 @@ def test_requests_panel_endpoint_and_unresolved_block(ui_env):
     assert "Замените прокси" not in unresolved_html  # already resolved
     assert "Почему не решено" in unresolved_html
     assert "Сотрудник ещё не ответил в треде" in unresolved_html
+    assert 'href="slack://channel?team=T09T15BDACQ&amp;id=C1&amp;message=3"' in unresolved_html
+    assert "Открыть" in unresolved_html
     recent_html = body.split('id="recent-requests"', 1)[1]
     assert "Почему не решено" in recent_html
     assert "Сотрудник ещё не ответил в треде" in recent_html

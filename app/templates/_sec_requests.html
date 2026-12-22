@@ -196,6 +196,7 @@
             <th>Сотрудник</th>
             <th>Запрос</th>
             <th>Почему не решено</th>
+            <th>Slack</th>
           </tr>
         </thead>
         <tbody>
@@ -208,6 +209,7 @@
             <td class="req-nowrap">{{ r.handler_name }}</td>
             <td class="req-text-cell">{{ r.text }}</td>
             <td class="req-text-cell">{{ r.open_reason or "—" }}</td>
+            <td class="req-nowrap"><a href="{{ r.slack_url }}" target="_blank" rel="noopener">Открыть</a></td>
           </tr>
         {% endfor %}
         </tbody>

@@ -730,4 +730,38 @@ def test_slack_call_retries_on_429(monkeypatch):
     assert slept == [3.0]
 
 
+def test_startup_catch_up_respects_recheck_flag(monkeypatch):
+    calls = {"catch_up": 0, "backfill": 0}
+
+    class DummySession:
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *args):
+            return False
+
+    monkeypatch.setattr(sr, "SessionLocal", DummySession)
+    monkeypatch.setattr(sr, "prune_old_requests", lambda *a, **kw: 0)
+    monkeypatch.setattr(sr, "catch_up_open_requests", lambda *a, **kw: calls.__setitem__("catch_up", calls["catch_up"] + 1) or 0)
+    monkeypatch.setattr(
+        sr,
+        "backfill_recent_history",
+        lambda *a, **kw: calls.__setitem__("backfill", calls["backfill"] + 1) or {"channels": 0, "saved": 0, "resolved": 0},
+    )
+
+    monkeypatch.setattr(settings, "SLACK_RECHECK_OPEN_ON_STARTUP", False)
+    sr._run_startup_tasks(object())
+    assert calls == {"catch_up": 0, "backfill": 1}
+
+    monkeypatch.setattr(settings, "SLACK_RECHECK_OPEN_ON_STARTUP", True)
+    sr._run_startup_tasks(object())
+    assert calls == {"catch_up": 1, "backfill": 2}
+
+
+def test_slack_message_url_points_at_exact_message():
+    assert sr.slack_message_url("C1", "1700000001.000100") == (
+        "slack://channel?team=T09T15BDACQ&id=C1&message=1700000001.000100"
+    )
+
+
 

@@ -106,6 +106,11 @@ def _mark_resolved(
     req.open_reason = None
 
 
+def slack_message_url(channel_id: str, ts: str) -> str:
+    """Deep link that opens this exact Slack message in the desktop app."""
+    return f"slack://channel?team={settings.SLACK_TEAM_ID}&id={channel_id}&message={ts}"
+
+
 def _parse_ts(ts: Any) -> float | None:
     try:
         return float(ts)
@@ -1628,6 +1633,7 @@ def build_requests_view(
             "handler_name": user_names.get(r.handler_id, r.handler_id) if r.handler_id else "—",
             "text": text,
             "open_reason": (r.open_reason or "").strip(),
+            "slack_url": slack_message_url(r.channel_id, r.ts),
         })
 
     channels = sorted(
@@ -1674,10 +1680,13 @@ def _run_startup_tasks(client: Any) -> None:
 
     # Re-check already-open requests first so ✅ reactions close immediately on launch
     # without waiting for the full multi-channel history backfill.
-    try:
-        catch_up_open_requests(client)
-    except Exception:
-        log.exception("slack startup catch-up failed")
+    if settings.SLACK_RECHECK_OPEN_ON_STARTUP:
+        try:
+            catch_up_open_requests(client)
+        except Exception:
+            log.exception("slack startup catch-up failed")
+    else:
+        log.info("slack startup catch-up skipped (SLACK_RECHECK_OPEN_ON_STARTUP=false)")
 
     try:
         summary = backfill_recent_history(client)

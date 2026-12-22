@@ -38,6 +38,9 @@ class Settings:
 
     SLACK_BOT_TOKEN: str = os.getenv("SLACK_BOT_TOKEN", "").strip()
     SLACK_APP_TOKEN: str = os.getenv("SLACK_APP_TOKEN", "").strip()
+    SLACK_RECHECK_OPEN_ON_STARTUP: bool = _bool("SLACK_RECHECK_OPEN_ON_STARTUP", False)
+    SLACK_TEAM_ID: str = "T09T15BDACQ"
+    SLACK_WORKSPACE_URL: str = "https://seven-group-talk.slack.com"
     SLACK_WORKER_IDS: frozenset[str] = frozenset({"U0CEW4B7SQ0", "U09TJG72TH6"})
     SLACK_REQUEST_PHRASES: list[str] = [
         "бан",
