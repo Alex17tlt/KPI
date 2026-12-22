@@ -68,7 +68,7 @@ class Settings:
     ]
     SLACK_LLM_MODEL: str = "deepseek/deepseek-v4.1-flash-1214"
     SLACK_RETENTION_DAYS: int = 180
-    SLACK_BACKFILL_DAYS: int = 60
+    SLACK_BACKFILL_DAYS: int = 20
     SLACK_CHANNEL_IDS: list[str] = []
 
     SPREADSHEET_CREDS_FILE: str = os.getenv(

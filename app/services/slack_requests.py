@@ -294,7 +294,8 @@ def is_resolved(
         "[requester] Спасибо\n"
         "This is resolved: the worker sent the requested link and the requester confirmed.\n"
         "resolved=false if the worker is only acknowledging, checking, asking a follow-up question, "
-        "saying it is in progress, or if the outcome is still unclear.\n"
+        "saying it is in progress.\n"
+        "If [worker] provides a solution (new proxies, for example), but the requester has not reacted or confirmed it - consider it resolved=true."
         "Return JSON only, with this schema:\n"
         '{"resolved": true|false, "reason": "short Russian explanation"}\n'
         "If resolved is false, reason is required and must explain why the request is not done yet.\n"
