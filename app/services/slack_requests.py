@@ -563,7 +563,7 @@ def _backfill_parent(
     parent_ts_float = _parse_ts(parent.get("ts") or thread_ts)
     if parent_ts_float is None:
         return None
-    cutoff = time.time() - settings.SLACK_RETENTION_DAYS * 86400
+    cutoff = time.time() - settings.SLACK_BACKFILL_DAYS * 86400
     if parent_ts_float < cutoff:
         return None
     parent_text = (parent.get("text") or "").strip()
@@ -741,15 +741,16 @@ def handle_reaction_added(event: dict[str, Any], client: Any = None, db: Session
 
 # ── Startup catch-up & retention ─────────────────────────────────────────────
 
+def _request_window_cutoff(*, days: int | None = None, now: float | None = None) -> float:
+    lookback_days = settings.SLACK_BACKFILL_DAYS if days is None else days
+    return (time.time() if now is None else now) - lookback_days * 86400
+
+
 def prune_old_requests(db: Session, retention_days: int | None = None, *, now: float | None = None) -> int:
-    """Delete resolved requests older than `retention_days`. Returns deleted row count."""
-    days = settings.SLACK_RETENTION_DAYS if retention_days is None else retention_days
-    cutoff = (time.time() if now is None else now) - days * 86400
+    """Delete requests created before the backfill window. Returns deleted row count."""
+    cutoff = _request_window_cutoff(days=retention_days, now=now)
     result = db.execute(
-        delete(AccountRequest).where(
-            AccountRequest.resolved_at.is_not(None),
-            AccountRequest.resolved_at < cutoff,
-        )
+        delete(AccountRequest).where(AccountRequest.created_at < cutoff)
     )
     db.commit()
     return int(result.rowcount or 0)
@@ -902,6 +903,7 @@ def backfill_recent_history(
     summary["channels"] = len(channels)
 
     def apply(session: Session) -> dict[str, Any]:
+        prune_old_requests(session, retention_days=lookback_days, now=now)
         for channel_id in channels:
             sync = session.get(SlackChannelSync, channel_id)
             oldest_ts = max(cutoff_ts, sync.last_scanned_ts) if sync is not None else cutoff_ts
@@ -1788,7 +1790,7 @@ def _run_startup_tasks(client: Any) -> None:
         with SessionLocal() as session:
             pruned = prune_old_requests(session)
             if pruned:
-                log.info("slack retention pruned %d old resolved requests", pruned)
+                log.info("slack window pruned %d requests older than %d days", pruned, settings.SLACK_BACKFILL_DAYS)
     except Exception:
         log.exception("slack retention pruning failed")
 

@@ -106,7 +106,6 @@ def _slack_cfg(monkeypatch):
     monkeypatch.setattr(settings, "SLACK_WORKER_IDS", frozenset({WORKER_1, WORKER_2}))
     monkeypatch.setattr(settings, "SLACK_REQUEST_PHRASES", ["бан", "прокси", "swift"])
     monkeypatch.setattr(settings, "SLACK_RESOLUTION_PHRASES", ["готово", "сделано", "выдал"])
-    monkeypatch.setattr(settings, "SLACK_RETENTION_DAYS", 180)
     monkeypatch.setattr(settings, "SLACK_BACKFILL_DAYS", 30)
     monkeypatch.setattr(settings, "SLACK_CHANNEL_IDS", [])
 
@@ -447,9 +446,9 @@ def test_catch_up_resolves_when_requester_thanks_after_worker_link(db, monkeypat
     assert row.resolved_by == "llm"
 
 
-def test_prune_old_requests_keeps_open_and_recent_rows(db):
+def test_prune_old_requests_drops_anything_outside_backfill_window(db):
     now = 1_800_000_000.0
-    old_ts = now - 200 * 86400
+    old_ts = now - 40 * 86400
     recent_ts = now - 10 * 86400
 
     db.add_all([
@@ -459,12 +458,36 @@ def test_prune_old_requests_keeps_open_and_recent_rows(db):
                        created_at=old_ts - 100, resolved_at=None),
         AccountRequest(channel_id=CHAN_1, ts="3", requester_id=BUYER_1, text="recent resolved",
                        created_at=recent_ts - 100, resolved_at=recent_ts, resolved_by="llm"),
+        AccountRequest(channel_id=CHAN_1, ts="4", requester_id=BUYER_1, text="recent open",
+                       created_at=recent_ts, resolved_at=None),
     ])
     db.commit()
 
-    assert sr.prune_old_requests(db, retention_days=180, now=now) == 1
+    assert sr.prune_old_requests(db, retention_days=30, now=now) == 2
     remaining = {r.ts for r in db.scalars(select(AccountRequest))}
-    assert remaining == {"2", "3"}
+    assert remaining == {"3", "4"}
+
+
+def test_backfill_prunes_requests_older_than_window(db, monkeypatch):
+    _no_llm(monkeypatch)
+    now = 1_800_000_000.0
+    old_ts = f"{now - 40 * 86400:.6f}"
+    recent_ts = f"{now - 2 * 86400:.6f}"
+    db.add_all([
+        AccountRequest(channel_id=CHAN_1, ts=old_ts, requester_id=BUYER_1, text="Нужен бан",
+                       created_at=float(old_ts)),
+        AccountRequest(channel_id=CHAN_1, ts=recent_ts, requester_id=BUYER_1, text="Нужен прокси",
+                       created_at=float(recent_ts)),
+    ])
+    db.commit()
+
+    client = FakeSlackClient(
+        channels=[{"id": CHAN_1, "is_member": True}],
+        histories={CHAN_1: []},
+    )
+    sr.backfill_recent_history(client, db=db, days=20, now=now)
+    assert db.get(AccountRequest, (CHAN_1, old_ts)) is None
+    assert db.get(AccountRequest, (CHAN_1, recent_ts)) is not None
 
 
 def test_stats_for_period_and_breakdowns(db):
