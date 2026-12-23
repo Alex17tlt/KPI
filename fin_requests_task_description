@@ -1,0 +1,9 @@
+Two bots - one on Telegram, one on Slack.
+The goal of the bots is to make requests to financial department digitized and to have one point of contact if employees want to send a request to the financial department.
+The flow is the user fills out the form in the bot, thus they create a request. The bot notifies the associated employee of the fin dept and sends the request row to the google sheet. the fin employee can hit the "принять в работу" button in the bot in the request card and the status of the request changes in the google sheet, in the bot request card on botn ends - for the employee and the requester. Then once the request has been done, the fin dept employee hits "Завершить" and the status is updated everywhere, the requester gets a notification, task closed.
+The bots should only accept requests and allow registration from users with specific ids - user_id in tg and ids in slack. I'll populate the list later.
+The telegram bot should have an admin panel where we can create / edit / delete departments and categories of requests. Each request must have a category (selected by the requester).
+Important - employees can create a request via both tg bot and slack bot, but workers of the financial dept can handle those only in the telegram bot. The slack one is only to accept requests.
+The request creation form should have a mandatory comment, mandatory category of request. May need to change later.
+The form for fin dept employee when the request is in progress and they want to submit it (Завершить) - I'll tell you later, idk now.
+Also important - as I mentioned, this system will need to naturally migrate into the KPI tracking app later, not now.
