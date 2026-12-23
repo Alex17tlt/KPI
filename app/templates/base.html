@@ -38,7 +38,7 @@
       });
     })();
   </script>
-  <link rel="stylesheet" href="/static/app.css?v=20261223-4">
+  <link rel="stylesheet" href="/static/app.css?v=20261223-5">
 </head>
 <body>
 {% if impersonating and user %}
@@ -120,7 +120,7 @@
       var pane = el && el.closest('.tab-pane');
       if (panes.length) {
         showPane(pane ? pane.dataset.pane : (document.querySelector('main').dataset.defaultPane || 'tasks'));
-        panes.forEach(function (p) { p.querySelectorAll(':scope > details.card').forEach(function (d) { d.open = true; }); });
+        panes.forEach(function (p) { p.querySelectorAll(':scope > details.card:not([data-keep-fold])').forEach(function (d) { d.open = true; }); });
       }
       if (el && el.tagName === 'DETAILS') el.open = true;
       if (el) {

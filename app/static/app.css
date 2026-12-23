@@ -1229,6 +1229,7 @@ details.sub-fold > summary + * { margin-top: var(--sp-4); }
 .tab-pane { display: none; }
 .tab-pane.on { display: block; }
 .tab-pane > details.card[open] > summary.h2, .tab-pane > details.card[data-pinned] > summary.h2 { display: none; }
+.tab-pane > details.card[data-keep-fold][open] > summary.h2 { display: list-item; }
 .tab-pane details.card[open] > summary + * { margin-top: 0; }
 
 /* ══ card views (scoped under .vx) ══ */

@@ -265,3 +265,31 @@ def test_modern_month_picker_renders_on_department_page(ui_env):
     assert "data-fast-month" in page
     assert "Декабрь 2026" in page
 
+
+def test_kanban_work_board_folded_when_empty(ui_env):
+    client, _s = ui_env
+    _login(client, "admin@x.io")
+    assert client.post("/d/akkaunting/months", data={"month": "2026-12", "start_date": "2026-12-01"},
+                       follow_redirects=False).status_code == 303
+
+    # Empty: folded on both /d/akkaunting and /w/akkaunting, protected by data-keep-fold
+    founder_empty = client.get("/d/akkaunting?month=2026-12").text
+    assert '<details class="card vsec" id="work" data-keep-fold>' in founder_empty
+    assert ":scope > details.card:not([data-keep-fold])" in founder_empty
+
+    ws_empty = client.get("/w/akkaunting?month=2026-12").text
+    assert '<details class="card vsec" id="work" data-keep-fold>' in ws_empty
+
+    # With a task: unfolded on both /d/akkaunting and /w/akkaunting
+    assert client.post(
+        "/w/akkaunting/work",
+        data={"title": "Проверить баланс", "detail": "Сверить по счетам"},
+        follow_redirects=False,
+    ).status_code == 303
+
+    founder_with_task = client.get("/d/akkaunting?month=2026-12").text
+    assert '<details class="card vsec" id="work" open data-keep-fold>' in founder_with_task
+
+    ws_with_task = client.get("/w/akkaunting?month=2026-12").text
+    assert '<details class="card vsec" id="work" open data-keep-fold>' in ws_with_task
+
