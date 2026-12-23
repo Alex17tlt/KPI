@@ -66,7 +66,10 @@
       {% if emp_assigned %}
         {% if t.status in ('todo', 'in_progress') %}
         <form method="post" action="{{ work_base }}/work/{{ t.id }}/status" class="vreview">
-          <textarea class="vauto" name="comment" rows="1" maxlength="4000" placeholder="Комментарий (необязательно)" aria-label="Комментарий"></textarea>
+          <details class="vcomment-fold">
+            <summary>Комментарий (необязательно)</summary>
+            <textarea class="vauto" name="comment" rows="3" maxlength="4000" placeholder="Комментарий (необязательно)" aria-label="Комментарий"></textarea>
+          </details>
           <div class="vactions">
             {% if t.status == 'todo' %}
             <button class="vbtn-sm" type="submit" name="status" value="in_progress" formnovalidate>Начать</button>
@@ -110,14 +113,14 @@
         <details class="vmore-det"><summary>Комментарий</summary>
           <form method="post" action="{{ work_base }}/work/{{ t.id }}/review" class="vreview">
             <input type="hidden" name="decision" value="comment">
-            <textarea class="vauto" name="comment" rows="2" maxlength="2000" placeholder="Комментарий (необязательно)" aria-label="Комментарий фаундера">{{ t.review_comment }}</textarea>
+            <textarea class="vauto" name="comment" rows="3" maxlength="2000" placeholder="Комментарий (необязательно)" aria-label="Комментарий фаундера">{{ t.review_comment }}</textarea>
             <div class="vactions"><button class="vbtn-sm">Сохранить комментарий</button></div>
           </form>
         </details>
         <details class="vmore-det"><summary>Вернуть в работу</summary>
           <form method="post" action="{{ work_base }}/work/{{ t.id }}/review" class="vreview">
             <input type="hidden" name="decision" value="decline">
-            <textarea class="vauto" name="comment" rows="2" maxlength="2000" placeholder="Причина возврата" aria-label="Причина возврата" required></textarea>
+            <textarea class="vauto" name="comment" rows="3" maxlength="2000" placeholder="Причина возврата" aria-label="Причина возврата" required></textarea>
             <div class="vactions"><button class="vghost-danger">Вернуть в работу</button></div>
           </form>
         </details>

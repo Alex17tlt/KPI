@@ -1361,6 +1361,11 @@ textarea.vauto { width: 100%; min-height: 38px; resize: none; overflow: hidden; 
 .vmore-det { border-top: 1px dashed var(--line); padding-top: 8px; font-size: 13px; }
 .vmore-det > summary { cursor: pointer; color: var(--primary); font-weight: 600; font-size: 12.5px; }
 .vmore-det[open] > summary { margin-bottom: 8px; }
+.vcomment-fold { margin: 0; }
+.vcomment-fold > summary { cursor: pointer; color: var(--primary); font-weight: 600; font-size: 12.5px; }
+.vcomment-fold[open] > summary { margin-bottom: 8px; }
+.vcomment-fold textarea.vauto,
+.vmore-det textarea[name="comment"] { min-height: 88px; }
 .vcomment-form { display: flex; gap: 8px; align-items: flex-end; margin-top: 8px; }
 .vcomment-form textarea { flex: 1; }
 .vcard .comments { margin: 0; }

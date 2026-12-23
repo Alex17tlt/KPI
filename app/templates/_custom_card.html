@@ -31,7 +31,10 @@
 
   {% if emp and t.status in ('todo', 'in_progress', 'declined') %}
   <form method="post" action="/w/{{ dept.slug }}/custom/{{ t.id }}/submit" class="vreview">
-    <textarea class="vauto" name="comment" rows="1" maxlength="4000" placeholder="Комментарий (необязательно)" aria-label="Комментарий"></textarea>
+    <details class="vcomment-fold">
+      <summary>Комментарий (необязательно)</summary>
+      <textarea class="vauto" name="comment" rows="3" maxlength="4000" placeholder="Комментарий (необязательно)" aria-label="Комментарий"></textarea>
+    </details>
     <div class="vactions">
       {% if t.status in ('todo', 'declined') %}
       <button class="vbtn-sm" type="submit" formaction="/w/{{ dept.slug }}/custom/{{ t.id }}/start" formnovalidate>Взять в работу</button>
@@ -47,7 +50,7 @@
       <input type="hidden" name="from" value="{{ card_from|default('assigned') }}">
       <input type="hidden" name="queue_month" value="{{ month|default('') }}">
       <input type="hidden" name="decision" value="comment">
-      <textarea class="vauto" name="comment" rows="2" maxlength="2000" placeholder="Комментарий (необязательно)" aria-label="Комментарий фаундера">{{ t.review_comment }}</textarea>
+      <textarea class="vauto" name="comment" rows="3" maxlength="2000" placeholder="Комментарий (необязательно)" aria-label="Комментарий фаундера">{{ t.review_comment }}</textarea>
       <div class="vactions"><button class="vbtn-sm">Сохранить комментарий</button></div>
     </form>
   </details>
@@ -56,7 +59,7 @@
       <input type="hidden" name="from" value="{{ card_from|default('assigned') }}">
       <input type="hidden" name="queue_month" value="{{ month|default('') }}">
       <input type="hidden" name="decision" value="decline">
-      <textarea class="vauto" name="comment" rows="2" maxlength="2000" placeholder="Причина возврата" aria-label="Причина возврата" required></textarea>
+      <textarea class="vauto" name="comment" rows="3" maxlength="2000" placeholder="Причина возврата" aria-label="Причина возврата" required></textarea>
       <div class="vactions"><button class="vghost-danger">Вернуть в работу</button></div>
     </form>
   </details>
