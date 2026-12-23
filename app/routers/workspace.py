@@ -261,13 +261,8 @@ def custom_submit(request: Request, slug: str, task_id: str, form: dict = Depend
                   user: User = Depends(current_user), db: Session = Depends(get_db)):
     dept = get_department(db, slug)
     ensure(can_submit_work(user, dept))
-    result: dict[str, str] = {}
-    ok = run_action(request, db, lambda: result.update(
-        status=submit_custom_task(db, dept, user, task_id, form.get("comment", ""))), "")
-    if ok:  # run_action flashed an empty ok message; swap it for the right one
-        request.session["flash"] = request.session.get("flash", [])[:-1]
-        flash(request, "Задача сдана и ждёт проверки фаундера." if result["status"] == "submitted"
-              else "Задача выполнена.")
+    run_action(request, db, lambda: submit_custom_task(db, dept, user, task_id, form.get("comment", "")),
+               "Задача выполнена.")
     return RedirectResponse(f"/w/{slug}#work", status_code=303)
 
 
@@ -331,8 +326,10 @@ def work_status(request: Request, slug: str, item_id: str, form: dict = Depends(
                 user: User = Depends(current_user), db: Session = Depends(get_db)):
     dept = get_department(db, slug)
     ensure(can_submit_work(user, dept))
-    run_action(request, db, lambda: set_work_status(db, dept, user, item_id, form.get("status", ""),
-                                                    as_employee=True), "Статус обновлён.")
+    status = form.get("status", "")
+    run_action(request, db, lambda: set_work_status(db, dept, user, item_id, status,
+                                                    as_employee=True, comment=form.get("comment", "")),
+               "Задача выполнена." if status == "done" else "Статус обновлён.")
     return _work_redirect(slug)
 
 

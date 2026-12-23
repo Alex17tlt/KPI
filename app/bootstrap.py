@@ -94,6 +94,18 @@ def bootstrap(db: Session) -> None:
             db.execute(text("UPDATE work_items SET assigned = 1 WHERE created_by_id IN "
                             "(SELECT id FROM users WHERE role IN ('admin', 'founder'))"))
             log.info("Добавлена колонка assigned в work_items")
+        work_cols = {row[1] for row in db.execute(text("PRAGMA table_info(work_items)"))}
+        for col, ddl in (
+            ("submitted_at", "ALTER TABLE work_items ADD COLUMN submitted_at VARCHAR(30)"),
+            ("submitted_by", "ALTER TABLE work_items ADD COLUMN submitted_by VARCHAR(200) NOT NULL DEFAULT ''"),
+            ("employee_comment", "ALTER TABLE work_items ADD COLUMN employee_comment TEXT NOT NULL DEFAULT ''"),
+            ("review_comment", "ALTER TABLE work_items ADD COLUMN review_comment TEXT NOT NULL DEFAULT ''"),
+            ("reviewed_at", "ALTER TABLE work_items ADD COLUMN reviewed_at VARCHAR(30)"),
+            ("reviewed_by", "ALTER TABLE work_items ADD COLUMN reviewed_by VARCHAR(200) NOT NULL DEFAULT ''"),
+        ):
+            if work_cols and col not in work_cols:
+                db.execute(text(ddl))
+                log.info("Добавлена колонка %s в work_items", col)
         db.commit()
     except Exception as e:
         log.warning("Миграция колонок work_items: %s", e)
@@ -118,6 +130,9 @@ def bootstrap(db: Session) -> None:
             db.execute(text("ALTER TABLE custom_tasks ADD COLUMN attachment_url VARCHAR(1000)"))
             db.execute(text("ALTER TABLE custom_tasks ADD COLUMN attachment_name VARCHAR(300)"))
             log.info("Добавлены колонки вложения в custom_tasks")
+        if custom_cols:
+            db.execute(text("UPDATE custom_tasks SET status = 'accepted' WHERE status = 'submitted'"))
+            db.execute(text("UPDATE custom_tasks SET status = 'in_progress' WHERE status = 'declined'"))
         db.commit()
     except Exception as e:
         log.warning("Миграция колонок custom_tasks: %s", e)

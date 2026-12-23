@@ -3,8 +3,8 @@
 {% for t in work_items %}{% if t.status in board %}{% set _ = board[t.status].append(t) %}{% endif %}{% endfor %}
 {% set cust_map = {
   'todo': custom_tasks|default([])|selectattr('status', 'equalto', 'todo')|list,
-  'in_progress': custom_tasks|default([])|selectattr('status', 'in', ['in_progress', 'declined', 'submitted'])|list,
-  'done': custom_tasks|default([])|selectattr('status', 'equalto', 'accepted')|list
+  'in_progress': custom_tasks|default([])|selectattr('status', 'in', ['in_progress', 'declined'])|list,
+  'done': custom_tasks|default([])|selectattr('status', 'in', ['accepted', 'submitted'])|list
 } %}
 
 {% if show_add|default(false) %}
@@ -39,12 +39,17 @@
     <div class="work-col-body">
     {% for t in cust_map[key] %}{% set card_from = 'work' %}{% include "_custom_card.html" %}{% endfor %}
     {% for t in board[key] %}
-    {% set may_change = can_manage_work and (work_base.startswith('/d/') or (not t.assigned and t.created_by_id == user.id)) %}
+    {% set own_change = can_manage_work and (work_base.startswith('/d/') or (not t.assigned and t.created_by_id == user.id)) and not t.assigned %}
+    {% set emp_assigned = t.assigned and can_submit|default(false) and not closed|default(false) and work_base.startswith('/w/') %}
+    {% set fnd_assigned = t.assigned and can_manage_work and work_base.startswith('/d/') and not closed|default(false) %}
+    {% set returned = t.assigned and t.status == 'in_progress' and t.reviewed_by and t.review_comment %}
     <article class="vcard vitem" data-status="{{ t.status }}">
       <div class="vcard-top">
         <span class="vdot vdot-{{ 'done' if t.status == 'done' else ('pending' if t.status == 'todo' else 'awaiting') }}" aria-hidden="true"></span>
         <b class="vcard-title">{{ t.title }}</b>
         <span class="vstate{{ ' vstate-warn' if t.assigned else '' }}">{{ 'От фаундера' if t.assigned else 'Своя' }}</span>
+        {% if returned %}<span class="vstate vstate-bad">Возвращена</span>
+        {% elif t.assigned and t.status == 'done' %}<span class="vstate vstate-good">{{ 'Принято' if t.reviewed_by else 'Выполнено' }}</span>{% endif %}
       </div>
       <div class="vcard-meta">
         {% if t.deadline %}<span class="vmeta{{ ' vmeta-bad' if t.status != 'done' and t.deadline < work_today }}">Дедлайн: {{ t.deadline }}</span>{% endif %}
@@ -52,7 +57,85 @@
       </div>
       <div class="pre">{{ t.detail }}</div>
       {% include "_attachment_pill.html" %}
-      {% if may_change %}
+      {% if returned and t.review_comment %}
+      <div class="vnote">Фаундер: «{{ t.review_comment }}» — доработайте и сдайте снова.</div>
+      {% endif %}
+      {% if t.assigned and t.status == 'done' and t.submitted_at %}
+      <div class="vsub">{% if t.reviewed_by %}Принял {{ t.reviewed_by }}{% else %}Принято автоматически · сдал(а) {{ t.submitted_by }}{% endif %} · {{ (t.reviewed_at or t.submitted_at)|msk }}{% if t.review_comment %}<br>«{{ t.review_comment }}»{% endif %}{% if t.employee_comment %}<br>«{{ t.employee_comment }}»{% endif %}</div>
+      {% endif %}
+      {% if emp_assigned %}
+        {% if t.status in ('todo', 'in_progress') %}
+        <form method="post" action="{{ work_base }}/work/{{ t.id }}/status" class="vreview">
+          <textarea class="vauto" name="comment" rows="1" maxlength="4000" placeholder="Комментарий (необязательно)" aria-label="Комментарий"></textarea>
+          <div class="vactions">
+            {% if t.status == 'todo' %}
+            <button class="vbtn-sm" type="submit" name="status" value="in_progress" formnovalidate>Начать</button>
+            {% endif %}
+            <button class="primary" type="submit" name="status" value="done">Сдать</button>
+          </div>
+        </form>
+        {% endif %}
+      {% elif own_change %}
+      <div class="vrow-actions">
+        {% if t.status == 'todo' %}
+        <form method="post" action="{{ work_base }}/work/{{ t.id }}/status">
+          <input type="hidden" name="status" value="in_progress"><button class="vbtn-sm primary">Начать</button>
+        </form>
+        {% elif t.status == 'in_progress' %}
+        <form method="post" action="{{ work_base }}/work/{{ t.id }}/status">
+          <input type="hidden" name="status" value="done"><button class="vbtn-sm primary">Сделано</button>
+        </form>
+        <form method="post" action="{{ work_base }}/work/{{ t.id }}/status">
+          <input type="hidden" name="status" value="todo"><button class="vbtn-sm">В «Новые»</button>
+        </form>
+        {% else %}
+        <form method="post" action="{{ work_base }}/work/{{ t.id }}/status">
+          <input type="hidden" name="status" value="in_progress"><button class="vbtn-sm">Снова в работе</button>
+        </form>
+        {% endif %}
+        <form method="post" action="{{ work_base }}/work/{{ t.id }}/delete">
+          <button class="vbtn-sm vbtn-quiet">Удалить</button>
+        </form>
+      </div>
+      <details class="vmore-det"><summary>Изменить</summary>
+        <form method="post" action="{{ work_base }}/work/{{ t.id }}/edit" class="stack">
+          <label>Название<input name="title" value="{{ t.title }}" maxlength="300" required></label>
+          <label>Дедлайн<input type="date" name="deadline" value="{{ t.deadline or '' }}"></label>
+          <label>Описание<textarea class="vauto" name="detail" rows="3" maxlength="4000" required>{{ t.detail }}</textarea></label>
+          <div class="row"><button>Сохранить</button></div>
+        </form>
+      </details>
+      {% elif fnd_assigned %}
+        {% if t.status == 'done' %}
+        <details class="vmore-det"><summary>Комментарий</summary>
+          <form method="post" action="{{ work_base }}/work/{{ t.id }}/review" class="vreview">
+            <input type="hidden" name="decision" value="comment">
+            <textarea class="vauto" name="comment" rows="2" maxlength="2000" placeholder="Комментарий (необязательно)" aria-label="Комментарий фаундера">{{ t.review_comment }}</textarea>
+            <div class="vactions"><button class="vbtn-sm">Сохранить комментарий</button></div>
+          </form>
+        </details>
+        <details class="vmore-det"><summary>Вернуть в работу</summary>
+          <form method="post" action="{{ work_base }}/work/{{ t.id }}/review" class="vreview">
+            <input type="hidden" name="decision" value="decline">
+            <textarea class="vauto" name="comment" rows="2" maxlength="2000" placeholder="Причина возврата" aria-label="Причина возврата" required></textarea>
+            <div class="vactions"><button class="vghost-danger">Вернуть в работу</button></div>
+          </form>
+        </details>
+        {% endif %}
+        <div class="vrow-actions">
+          <form method="post" action="{{ work_base }}/work/{{ t.id }}/delete">
+            <button class="vbtn-sm vbtn-quiet">Удалить</button>
+          </form>
+        </div>
+        <details class="vmore-det"><summary>Изменить</summary>
+          <form method="post" action="{{ work_base }}/work/{{ t.id }}/edit" class="stack">
+            <label>Название<input name="title" value="{{ t.title }}" maxlength="300" required></label>
+            <label>Дедлайн<input type="date" name="deadline" value="{{ t.deadline or '' }}"></label>
+            <label>Описание<textarea class="vauto" name="detail" rows="3" maxlength="4000" required>{{ t.detail }}</textarea></label>
+            <div class="row"><button>Сохранить</button></div>
+          </form>
+        </details>
+      {% elif can_manage_work and work_base.startswith('/d/') and not t.assigned %}
       <div class="vrow-actions">
         {% if t.status == 'todo' %}
         <form method="post" action="{{ work_base }}/work/{{ t.id }}/status">

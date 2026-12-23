@@ -3,29 +3,30 @@
 {% set late = t.id in overdue_custom_ids|default([]) %}
 {% set emp = can_submit|default(false) and not closed|default(false) %}
 {% set fnd = user.is_founder and not can_submit|default(false) and not closed|default(false) %}
+{% set done = t.status in ('accepted', 'submitted') %}
+{% set returned = t.status == 'declined' or (t.status in ('todo', 'in_progress') and t.reviewed_by and t.review_comment) %}
 <article class="vcard vitem{{ ' vcard-overdue' if late }}" data-status="{{ t.status }}"{% if late %} data-overdue="1"{% endif %}>
   <div class="vcard-top">
-    <span class="vdot vdot-{{ 'done' if t.status == 'accepted' else ('awaiting' if t.status == 'submitted' else ('overdue' if t.status == 'declined' or late else 'pending')) }}" aria-hidden="true"></span>
+    <span class="vdot vdot-{{ 'done' if done else ('overdue' if returned or late else 'pending') }}" aria-hidden="true"></span>
     <b class="vcard-title">{{ t.title }}</b>
     <span class="vstate vstate-warn">От фаундера</span>
     {% if late %}<span class="vstate vstate-bad">{{ icons.i('alert') }} Просрочено</span>{% endif %}
-    {% if t.status == 'declined' %}<span class="vstate vstate-bad">Возвращена</span>
-    {% elif t.status == 'submitted' %}<span class="vstate vstate-warn">На проверке</span>
-    {% elif t.status == 'accepted' %}<span class="vstate vstate-good">{{ 'Принято' if t.reviewed_by else 'Выполнено' }}</span>{% endif %}
+    {% if returned %}<span class="vstate vstate-bad">Возвращена</span>
+    {% elif done %}<span class="vstate vstate-good">{{ 'Принято' if t.reviewed_by else 'Выполнено' }}</span>{% endif %}
   </div>
   <div class="vcard-meta">
-    <span class="vmeta{{ ' vmeta-bad' if late or (t.status != 'accepted' and t.due_date < work_today|default('')) }}">Дедлайн: {{ t.due_date }} {{ t.due_time }}</span>
+    <span class="vmeta{{ ' vmeta-bad' if late or (not done and t.due_date < work_today|default('')) }}">Дедлайн: {{ t.due_date }} {{ t.due_time }}</span>
     {% if t.kpi_impact %}<span class="vmeta">KPI: +{{ t.bonus_amount|num }}{% if t.penalty_amount %} / −{{ t.penalty_amount|num }}{% endif %}</span>{% endif %}
   </div>
   {% if t.detail %}<div class="pre">{{ t.detail }}</div>{% endif %}
   {% include "_attachment_pill.html" %}
-  {% if t.status == 'declined' and t.review_comment %}
+  {% if returned and t.review_comment %}
   <div class="vnote">Фаундер: «{{ t.review_comment }}» — доработайте и сдайте снова.</div>
   {% endif %}
-  {% if t.status == 'submitted' and t.submitted_at %}
-  <div class="vsub">Сдано {{ t.submitted_at|msk }} ({{ t.submitted_by }}){% if t.employee_comment %}<br>«{{ t.employee_comment }}»{% endif %}</div>
-  {% elif t.status == 'accepted' and t.reviewed_at %}
-  <div class="vsub">{% if t.reviewed_by %}Принял {{ t.reviewed_by }}{% else %}Принято автоматически · сдал(а) {{ t.submitted_by }}{% endif %} · {{ t.reviewed_at|msk }}{% if t.review_comment %}<br>«{{ t.review_comment }}»{% endif %}{% if not t.reviewed_by and t.employee_comment %}<br>«{{ t.employee_comment }}»{% endif %}</div>
+  {% if done and t.submitted_at %}
+  <div class="vsub">{% if t.reviewed_by %}Принял {{ t.reviewed_by }}{% else %}Принято автоматически · сдал(а) {{ t.submitted_by }}{% endif %} · {{ (t.reviewed_at or t.submitted_at)|msk }}{% if t.review_comment %}<br>«{{ t.review_comment }}»{% endif %}{% if t.employee_comment %}<br>«{{ t.employee_comment }}»{% endif %}</div>
+  {% elif t.status == 'in_progress' and t.employee_comment %}
+  <div class="vsub">«{{ t.employee_comment }}»</div>
   {% endif %}
 
   {% if emp and t.status in ('todo', 'in_progress', 'declined') %}
@@ -40,18 +41,17 @@
   </form>
   {% endif %}
 
-  {% if fnd and t.status in ('submitted', 'accepted') %}
-  <div class="vrow-actions">
-    {% if t.status == 'submitted' %}
-    <form method="post" action="/d/{{ dept.slug }}/custom-tasks/{{ t.id }}/review">
+  {% if fnd and done %}
+  <details class="vmore-det"><summary>Комментарий</summary>
+    <form method="post" action="/d/{{ dept.slug }}/custom-tasks/{{ t.id }}/review" class="vreview">
       <input type="hidden" name="from" value="{{ card_from|default('assigned') }}">
       <input type="hidden" name="queue_month" value="{{ month|default('') }}">
-      <input type="hidden" name="decision" value="accept">
-      <button class="vbtn-sm primary">Принять</button>
+      <input type="hidden" name="decision" value="comment">
+      <textarea class="vauto" name="comment" rows="2" maxlength="2000" placeholder="Комментарий (необязательно)" aria-label="Комментарий фаундера">{{ t.review_comment }}</textarea>
+      <div class="vactions"><button class="vbtn-sm">Сохранить комментарий</button></div>
     </form>
-    {% endif %}
-  </div>
-  <details class="vmore-det"><summary>{{ 'Вернуть' if t.status == 'submitted' else 'Вернуть в работу' }}</summary>
+  </details>
+  <details class="vmore-det"><summary>Вернуть в работу</summary>
     <form method="post" action="/d/{{ dept.slug }}/custom-tasks/{{ t.id }}/review" class="vreview">
       <input type="hidden" name="from" value="{{ card_from|default('assigned') }}">
       <input type="hidden" name="queue_month" value="{{ month|default('') }}">

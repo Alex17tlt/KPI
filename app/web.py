@@ -31,12 +31,16 @@ ACTION_LABELS = {
     "review_accept": "Задача принята", "review_decline": "Задача возвращена сотруднику",
     "custom_task_add": "Задача фаундера создана", "custom_task_edit": "Задача фаундера изменена",
     "custom_task_delete": "Задача фаундера удалена", "custom_task_submit": "Задача фаундера сдана",
+    "custom_task_autoaccept": "Задача фаундера сдана", "custom_task_start": "Задача фаундера взята в работу",
     "custom_task_accept": "Задача фаундера принята", "custom_task_decline": "Задача фаундера возвращена",
+    "custom_task_comment": "Комментарий фаундера к задаче",
     "strategic_add": "Стратегическая задача создана", "strategic_edit": "Стратегическая задача изменена",
     "strategic_delete": "Стратегическая задача удалена", "strategic_status": "Статус стратегической задачи",
     "strategic_comment": "Комментарий к стратегической задаче",
     "work_item_add": "Сотрудник описал текущую работу", "work_item_edit": "Описание работы изменено",
     "work_item_status": "Статус своей задачи", "work_item_delete": "Своя задача удалена",
+    "work_item_assign": "Задача фаундера поставлена", "work_item_submit": "Задача фаундера сдана",
+    "work_item_decline": "Задача фаундера возвращена", "work_item_comment": "Комментарий фаундера к задаче",
 }
 
 

@@ -162,11 +162,11 @@ def test_founder_sees_overdue_under_today(client, db, monkeypatch):
             "title": title, "due_date": due.isoformat(), "due_time": time,
         }, follow_redirects=False).status_code == 303
     s.expire_all()
-    for title, status in (("Отправленный на проверку", "submitted"), ("Принятый реестр", "accepted")):
+    for title, status in (("Отправленный на проверку", "accepted"), ("Принятый реестр", "accepted")):
         task = s.scalar(select(CustomTask).where(CustomTask.title == title))
         task.status = status
-        if status == "accepted":
-            task.reviewed_at = iso(now - timedelta(days=1))
+        task.reviewed_at = iso(now - timedelta(days=1) if title == "Принятый реестр" else now)
+        task.submitted_at = task.reviewed_at
     s.commit()
 
     calc, error = safe_calc(s, rec)
@@ -174,8 +174,8 @@ def test_founder_sees_overdue_under_today(client, db, monkeypatch):
     tv = today_view(s, dept, rec, calc, rules, now=now)
     assert {i["id"] for i in tv["items"] if i["kind"] == "task" and i["due"] < shown} == past_ids
     assert [(i["title"], i["status"]) for i in tv["items"] if i["kind"] == "custom"] == [
-        ("Отправленный на проверку", "awaiting"), ("Вчерашний реестр", "overdue"),
-        ("Утренний реестр", "overdue"), ("Сегодняшний реестр", "pending"),
+        ("Вчерашний реестр", "overdue"), ("Утренний реестр", "overdue"),
+        ("Сегодняшний реестр", "pending"), ("Отправленный на проверку", "done"),
     ]
 
     page = client.get(f"/d/finance?month={rec.month}")
@@ -192,7 +192,7 @@ def test_founder_sees_overdue_under_today(client, db, monkeypatch):
     done = board.split('data-col="done"', 1)[1]
     assert "Вчерашний реестр" in new and "Утренний реестр" in new and "Сегодняшний реестр" in new
     assert "Ожидается завтра" in new
-    assert "Отправленный на проверку" in active and "Принять" in active
+    assert "Отправленный на проверку" in done and "Принять" not in board
     assert "Принятый реестр" in done
 
     dash_html = client.get("/dashboard").text
@@ -236,7 +236,7 @@ def test_queue_review_controls_follow_role_and_month_closure(client, db):
     s, dept, rec, maker = db
     s.add(User(email="v@x.io", password_hash=hash_password("pass-word-1"), role="viewer", status="active"))
     s.add(CustomTask(department_id=dept.id, title="Реестр на проверке", due_date=f"{rec.month}-01",
-                     status="submitted", submitted_at=iso(utcnow())))
+                     status="accepted", submitted_at=iso(utcnow()), reviewed_at=iso(utcnow())))
     s.commit()
 
     _login(client, "v@x.io")
@@ -399,41 +399,47 @@ def test_custom_task_review_flow(client, db):
                    follow_redirects=False)
     assert r.status_code == 303
     s.expire_all()
-    assert s.get(CustomTask, task.id).status == "submitted"
+    submitted = s.get(CustomTask, task.id)
+    assert submitted.status == "accepted" and not submitted.reviewed_by
+    page = client.get("/w/finance").text
+    board = page.split('id="self-work"', 1)[1]
+    done = board.split('data-col="done"', 1)[1]
+    assert "Сверка с банком" in done
 
     _login(client, "f@x.io")
     blank = client.post(f"/d/finance/custom-tasks/{task.id}/review",
-                        data={"decision": "decline", "comment": "", "queue_month": month},
+                        data={"decision": "decline", "comment": "", "from": "work"},
                         follow_redirects=False)
     assert blank.status_code == 303
     s.expire_all()
-    assert s.get(CustomTask, task.id).status == "submitted"
+    assert s.get(CustomTask, task.id).status == "accepted"
     assert "Комментарий: заполните поле." in client.get(blank.headers["location"]).text
+    commented = client.post(f"/d/finance/custom-tasks/{task.id}/review",
+                            data={"decision": "comment", "comment": "можно лучше", "from": "work"},
+                            follow_redirects=False)
+    assert commented.status_code == 303
+    s.expire_all()
+    kept = s.get(CustomTask, task.id)
+    assert kept.status == "accepted" and kept.review_comment == "можно лучше"
     r = client.post(f"/d/finance/custom-tasks/{task.id}/review",
-                   data={"decision": "decline", "comment": "не полный реестр", "queue_month": month},
+                   data={"decision": "decline", "comment": "не полный реестр", "from": "work"},
                    follow_redirects=False)
     assert r.status_code == 303
-    assert r.headers["location"] == f"/d/finance?month={month}#today"
     s.expire_all()
-    assert s.get(CustomTask, task.id).status == "declined"
+    assert s.get(CustomTask, task.id).status == "in_progress"
 
     _login(client, "e@x.io")
-    assert "не полный реестр" in client.get("/w/finance").text
-
-    _login(client, "f@x.io")
-    _login(client, "e@x.io")
+    returned = client.get("/w/finance").text
+    assert "не полный реестр" in returned
+    active = returned.split('id="self-work"', 1)[1].split('data-col="in_progress"', 1)[1].split('data-col="done"', 1)[0]
+    assert "Сверка с банком" in active
     client.post(f"/w/finance/custom/{task.id}/submit", data={"comment": ""}, follow_redirects=False)
-    _login(client, "f@x.io")
-    accepted = client.post(f"/d/finance/custom-tasks/{task.id}/review",
-                           data={"decision": "accept", "comment": "", "queue_month": month},
-                           follow_redirects=False)
-    assert accepted.headers["location"] == f"/d/finance?month={month}#today"
     s.expire_all()
     assert s.get(CustomTask, task.id).status == "accepted"
-    page = client.get(accepted.headers["location"])
-    assert [item["status"] for item in page.context["today"]["items"] if item["id"] == task.id] == ["done"]
-    assert 'data-status="accepted"' in page.text  # custom tasks live on the assigned board, not the queue
-    assert "Вернуть в работу" in page.text  # accepted tasks can still be returned by the founder
+    _login(client, "f@x.io")
+    page = client.get(f"/d/finance?month={month}")
+    assert 'data-status="accepted"' in page.text
+    assert "Вернуть в работу" in page.text
 
 
 def test_custom_task_start_and_auto_accept(client, db):
@@ -468,7 +474,7 @@ def test_custom_task_start_and_auto_accept(client, db):
     assert s.get(CustomTask, task.id).status == "accepted"
     client.post(url, data={"decision": "decline", "comment": "переделать", "from": "assigned"}, follow_redirects=False)
     s.expire_all()
-    assert s.get(CustomTask, task.id).status == "declined"
+    assert s.get(CustomTask, task.id).status == "in_progress"
     # employee can resubmit the returned task
     _login(client, "e@x.io")
     assert "переделать" in client.get("/w/finance").text
@@ -919,6 +925,6 @@ def test_overdue_custom_task_marked_and_listed_for_employee(client, db):
     assert 'data-overdue="1"' in page.text and 'id="overdue"' in page.text
     overdue_block = page.text.split('id="overdue"', 1)[1].split('class="vprog"', 1)[0]
     assert "Старая задача" in overdue_block
-    # once submitted (KPI) or accepted it is no longer overdue
+    # once submitted it is accepted by default and no longer overdue
     client.post(f"/w/finance/custom/{task.id}/submit", data={"comment": ""}, follow_redirects=False)
     assert 'data-overdue="1"' not in client.get("/w/finance").text

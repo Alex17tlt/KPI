@@ -122,7 +122,7 @@ def start_custom_task(db: Session, dept: Department, user: User, task_id: str) -
     task = _custom_task(db, dept, task_id)
     if task.status not in ("todo", "declined"):
         raise ActionError("Задача уже в работе." if task.status == "in_progress"
-                          else "Задача уже сдана." if task.status == "submitted" else "Задача уже выполнена.")
+                          else "Задача уже выполнена.")
     task.status = "in_progress"
     task.updated_at = now_iso()
     log_action(db, "custom_task_start", user, department_id=dept.id, details={
@@ -131,28 +131,22 @@ def start_custom_task(db: Session, dept: Department, user: User, task_id: str) -
 
 
 def submit_custom_task(db: Session, dept: Department, user: User, task_id: str, comment: str) -> str:
-    """Returns the resulting status: 'accepted' (auto, no KPI) or 'submitted' (KPI, awaits founder)."""
+    """Submit a founder task. It is accepted by default and lands in Сделано."""
     task = _custom_task(db, dept, task_id)
     if task.status not in ("todo", "in_progress", "declined"):
-        raise ActionError("Задача уже сдана и ждёт проверки фаундера." if task.status == "submitted"
-                          else "Задача уже выполнена.")
+        raise ActionError("Задача уже выполнена.")
     comment = _text(comment, "Комментарий", 4000, required=False)
     now = now_iso()
     task.submitted_at = now
     task.submitted_by = user.display_name
     task.employee_comment = comment
     task.updated_at = now
-    if task.kpi_impact:
-        task.status = "submitted"
-        action = "custom_task_submit"
-    else:
-        task.status = "accepted"
-        task.reviewed_at = now
-        task.reviewed_by = ""
-        task.review_comment = ""
-        action = "custom_task_autoaccept"
-    log_action(db, action, user, department_id=dept.id, details={
-        "task_id": task.id, "title": task.title, "comment": comment})
+    task.status = "accepted"
+    task.reviewed_at = now
+    task.reviewed_by = ""
+    task.review_comment = ""
+    log_action(db, "custom_task_autoaccept", user, department_id=dept.id, details={
+        "task_id": task.id, "title": task.title, "comment": comment, "due": f"{task.due_date} {task.due_time}"})
     db.commit()
     return task.status
 
@@ -160,12 +154,14 @@ def submit_custom_task(db: Session, dept: Department, user: User, task_id: str, 
 def review_custom_task(db: Session, dept: Department, user: User, task_id: str,
                        decision: str, comment: str) -> None:
     task = _custom_task(db, dept, task_id)
-    if decision not in ("accept", "decline"):
-        raise ActionError("Укажите решение: принять или отклонить.")
-    allowed = ("submitted",) if decision == "accept" else ("submitted", "accepted")
-    if task.status not in allowed:
-        raise ActionError("Задача не сдана — принимать нечего." if task.status in ("todo", "in_progress", "declined")
-                          else "Задача уже принята.")
+    if decision not in ("accept", "decline", "comment"):
+        raise ActionError("Укажите решение: принять, отклонить или оставить комментарий.")
+    done = task.status in ("submitted", "accepted")
+    if decision == "accept":
+        if task.status != "submitted":
+            raise ActionError("Задача не сдана — принимать нечего." if not done else "Задача уже принята.")
+    elif not done:
+        raise ActionError("Задача ещё не сдана.")
     comment = _text(comment, "Комментарий", 2000, required=decision == "decline")
     task.review_comment = comment
     task.reviewed_at = now_iso()
@@ -173,9 +169,13 @@ def review_custom_task(db: Session, dept: Department, user: User, task_id: str,
     if decision == "accept":
         task.status = "accepted"
         action = "custom_task_accept"
-    else:
-        task.status = "declined"
+    elif decision == "decline":
+        task.status = "in_progress"
         action = "custom_task_decline"
+    else:
+        if task.status == "submitted":
+            task.status = "accepted"
+        action = "custom_task_comment"
     task.updated_at = now_iso()
     log_action(db, action, user, department_id=dept.id, details={
         "task_id": task.id, "title": task.title, "comment": comment})
@@ -301,6 +301,15 @@ def _ensure_employee_may_change(item: WorkItem, user: User, as_employee: bool) -
         raise ActionError("Сотрудник может изменить только свою задачу.")
 
 
+def _ensure_employee_may_progress(item: WorkItem, user: User, as_employee: bool) -> None:
+    if not as_employee:
+        return
+    if item.assigned:
+        return
+    if item.created_by_id != user.id:
+        raise ActionError("Сотрудник может изменить только свою задачу.")
+
+
 def update_work_item(db: Session, dept: Department, user: User, item_id: str, form: dict, *,
                      as_employee: bool = False) -> None:
     item = _work_item(db, dept, item_id)
@@ -316,16 +325,61 @@ def update_work_item(db: Session, dept: Department, user: User, item_id: str, fo
 
 
 def set_work_status(db: Session, dept: Department, user: User, item_id: str, status: str, *,
-                    as_employee: bool = False) -> None:
+                    as_employee: bool = False, comment: str = "") -> None:
     item = _work_item(db, dept, item_id)
-    _ensure_employee_may_change(item, user, as_employee)
+    _ensure_employee_may_progress(item, user, as_employee)
     if status not in ("todo", "in_progress", "done"):
         raise ActionError("Неизвестный статус.")
+    if item.assigned and not as_employee:
+        raise ActionError("Статус задачи фаундера меняет сотрудник. После сдачи задачу можно вернуть в работу.")
     before = item.status
+    now = now_iso()
+    if as_employee and item.assigned:
+        if status == "in_progress":
+            if item.status != "todo":
+                raise ActionError("Задача уже в работе." if item.status == "in_progress" else "Задача уже выполнена.")
+        elif status == "done":
+            if item.status not in ("todo", "in_progress"):
+                raise ActionError("Задача уже выполнена.")
+            item.employee_comment = _text(comment, "Комментарий", 4000, required=False)
+            item.submitted_at = now
+            item.submitted_by = user.display_name
+            item.reviewed_at = now
+            item.reviewed_by = ""
+            item.review_comment = ""
+        else:
+            raise ActionError("Задачу фаундера нельзя вернуть в «Новые».")
     item.status = status
-    item.updated_at = now_iso()
-    log_action(db, "work_item_status", user, department_id=dept.id, details={
-        "task_id": item.id, "title": item.title, "detail": item.detail, "before": before, "after": status})
+    item.updated_at = now
+    action = "work_item_submit" if item.assigned and status == "done" else "work_item_status"
+    log_action(db, action, user, department_id=dept.id, details={
+        "task_id": item.id, "title": item.title, "detail": item.detail, "before": before, "after": status,
+        "comment": item.employee_comment if action == "work_item_submit" else ""})
+    db.commit()
+
+
+def review_work_item(db: Session, dept: Department, user: User, item_id: str,
+                     decision: str, comment: str) -> None:
+    item = _work_item(db, dept, item_id)
+    if not item.assigned:
+        raise ActionError("Проверять можно только задачу, которую поставил фаундер.")
+    if decision not in ("decline", "comment"):
+        raise ActionError("Укажите решение: отклонить или оставить комментарий.")
+    if item.status != "done":
+        raise ActionError("Задача ещё не сдана.")
+    comment = _text(comment, "Комментарий", 2000, required=decision == "decline")
+    now = now_iso()
+    item.review_comment = comment
+    item.reviewed_at = now
+    item.reviewed_by = user.display_name
+    item.updated_at = now
+    if decision == "decline":
+        item.status = "in_progress"
+        action = "work_item_decline"
+    else:
+        action = "work_item_comment"
+    log_action(db, action, user, department_id=dept.id, details={
+        "task_id": item.id, "title": item.title, "comment": comment})
     db.commit()
 
 

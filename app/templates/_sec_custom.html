@@ -1,5 +1,5 @@
 {% from "_v_lists.html" import tools, list_start, list_end with context %}
-{% set cust_labels = {'todo': 'К выполнению', 'in_progress': 'В работе', 'submitted': 'На проверке', 'accepted': 'Принято', 'declined': 'Возвращена'} %}
+{% set cust_labels = {'todo': 'К выполнению', 'in_progress': 'В работе', 'submitted': 'Сделано', 'accepted': 'Сделано', 'declined': 'Возвращена'} %}
 <details class="card vsec" id="custom" {{ 'open' if custom_tasks|selectattr('status', 'equalto', 'submitted')|list else '' }}>
   <summary class="h2">Задачи от фаундера <span class="muted">({{ custom_tasks|length }})</span></summary>
   {% if user.is_founder and not closed %}
@@ -20,14 +20,12 @@
 
   {% if custom_tasks %}
   {{ tools([('todo', 'К выполнению', custom_tasks|selectattr('status', 'equalto', 'todo')|list|length),
-            ('in_progress', 'В работе', custom_tasks|selectattr('status', 'equalto', 'in_progress')|list|length),
-            ('submitted', 'На проверке', custom_tasks|selectattr('status', 'equalto', 'submitted')|list|length),
-            ('accepted', 'Принято', custom_tasks|selectattr('status', 'equalto', 'accepted')|list|length),
-            ('declined', 'Возвращена', custom_tasks|selectattr('status', 'equalto', 'declined')|list|length)]) }}
+            ('in_progress', 'В работе', custom_tasks|selectattr('status', 'in', ['in_progress', 'declined'])|list|length),
+            ('accepted', 'Сделано', custom_tasks|selectattr('status', 'in', ['accepted', 'submitted'])|list|length)]) }}
   {% endif %}
   {{ list_start() }}
   {% for t in custom_tasks %}
-  {% set tone = 'done' if t.status == 'accepted' else ('awaiting' if t.status == 'submitted' else 'pending') %}
+  {% set tone = 'done' if t.status in ('accepted', 'submitted') else 'pending' %}
   <article class="vcard vitem" data-status="{{ t.status }}" data-text="{{ (t.title ~ ' ' ~ (t.detail or ''))|lower }}">
     <div class="vcard-top">
       <span class="vdot vdot-{{ tone }}" aria-hidden="true"></span>
@@ -46,7 +44,6 @@
       {% if t.review_comment %}<br>Фаундер: «{{ t.review_comment }}»{% endif %}</div>
     {% endif %}
     {% if user.is_founder %}
-      {% if t.status == 'submitted' %}<a class="vlink" href="#review-queue" data-goto-tab="tasks">Перейти к проверке →</a>{% endif %}
       {% if not closed %}
       <div class="vrow-actions">
         <form method="post" action="/d/{{ dept.slug }}/custom-tasks/{{ t.id }}/delete"><button class="vbtn-sm vbtn-quiet">Удалить</button></form>

@@ -78,9 +78,9 @@ def dashboard(request: Request, user: User = Depends(current_user), db: Session 
                     place(t.title, t.deadline, t.detail, working=t.status == "in_progress")
             for t in db.scalars(select(CustomTask).where(
                     CustomTask.department_id == dept.id,
-                    CustomTask.status.in_(("todo", "declined", "in_progress", "submitted")))
+                    CustomTask.status.in_(("todo", "declined", "in_progress")))
                     .order_by(CustomTask.due_date, CustomTask.due_time)):
-                place(t.title, t.due_date, t.detail, working=t.status in ("in_progress", "submitted"))
+                place(t.title, t.due_date, t.detail, working=t.status == "in_progress")
             work = {"overdue": overdue, "active": active, "anchor": "work", "show_empty": True}
         else:
             overdue, active = [], []

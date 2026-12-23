@@ -772,8 +772,13 @@ def test_founder_assigns_work_with_deadline_and_dashboard_shows_in_progress(clie
     s.expire_all()
     items = {i.title: i for i in s.scalars(select(WorkItem))}
     assert items["Новая А"].status == "todo" and items["Новая А"].deadline == "2030-01-05"
-    client.post(f"/d/razrabotka/work/{items['Идёт Б'].id}/status", data={"status": "in_progress"})
-    client.post(f"/d/razrabotka/work/{items['Готово В'].id}/status", data={"status": "done"})
+    client.cookies.clear()
+    _login(client, "d@x.io")
+    client.post(f"/w/razrabotka/work/{items['Идёт Б'].id}/status", data={"status": "in_progress"})
+    client.post(f"/w/razrabotka/work/{items['Готово В'].id}/status", data={"status": "in_progress"})
+    client.post(f"/w/razrabotka/work/{items['Готово В'].id}/status", data={"status": "done"})
+    client.cookies.clear()
+    _login(client, "a@x.io")
 
     def card():
         text = client.get("/dashboard").text
@@ -1004,19 +1009,46 @@ def test_employee_cannot_edit_or_delete_founder_assigned_work_item(client, db, a
         page = client.get("/w/razrabotka").text
         assert f"/w/razrabotka/work/{item.id}/delete" not in page
         assert f"/w/razrabotka/work/{item.id}/edit" not in page
-        assert f"/w/razrabotka/work/{item.id}/status" not in page
+        assert f"/w/razrabotka/work/{item.id}/status" in page
         client.post(f"/w/razrabotka/work/{item.id}/delete", follow_redirects=False)
         client.post(f"/w/razrabotka/work/{item.id}/edit", data={"title": "x", "detail": "y"}, follow_redirects=False)
-        client.post(f"/w/razrabotka/work/{item.id}/status", data={"status": "in_progress"}, follow_redirects=False)
         s.expire_all()
         assert s.get(WorkItem, item.id).title == "От фаундера"
         assert s.get(WorkItem, item.id).status == "todo"
 
     client.cookies.clear()
+    _login(client, "d@x.io")
+    started = client.post(f"/w/razrabotka/work/{item.id}/status", data={"status": "in_progress"}, follow_redirects=False)
+    assert started.status_code == 303
+    s.expire_all()
+    assert s.get(WorkItem, item.id).status == "in_progress"
+    submitted = client.post(f"/w/razrabotka/work/{item.id}/status",
+                            data={"status": "done", "comment": "готово"}, follow_redirects=False)
+    assert submitted.status_code == 303
+    s.expire_all()
+    done_item = s.get(WorkItem, item.id)
+    assert done_item.status == "done" and done_item.employee_comment == "готово" and not done_item.reviewed_by
+
+    client.cookies.clear()
     _login(client, "a@x.io")
     founder_page = client.get("/d/razrabotka").text
     assert f"/d/razrabotka/work/{item.id}/delete" in founder_page
-    assert f"/d/razrabotka/work/{item.id}/status" in founder_page
-    client.post(f"/d/razrabotka/work/{item.id}/status", data={"status": "in_progress"}, follow_redirects=False)
+    assert f"/d/razrabotka/work/{item.id}/status" not in founder_page
+    assert f"/d/razrabotka/work/{item.id}/review" in founder_page
+    blank = client.post(f"/d/razrabotka/work/{item.id}/review",
+                        data={"decision": "decline", "comment": ""}, follow_redirects=False)
+    assert blank.status_code == 303
+    s.expire_all()
+    assert s.get(WorkItem, item.id).status == "done"
+    client.post(f"/d/razrabotka/work/{item.id}/review",
+                data={"decision": "comment", "comment": "ок, но проверьте цифры"}, follow_redirects=False)
+    s.expire_all()
+    commented = s.get(WorkItem, item.id)
+    assert commented.status == "done" and commented.review_comment == "ок, но проверьте цифры"
+    client.post(f"/d/razrabotka/work/{item.id}/review",
+                data={"decision": "decline", "comment": "переделать"}, follow_redirects=False)
+    s.expire_all()
+    assert s.get(WorkItem, item.id).status == "in_progress"
+    client.post(f"/d/razrabotka/work/{item.id}/status", data={"status": "todo"}, follow_redirects=False)
     s.expire_all()
     assert s.get(WorkItem, item.id).status == "in_progress"

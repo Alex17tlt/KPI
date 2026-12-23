@@ -16,7 +16,7 @@ from app.services.actions import (add_issue, build_preview, close_month, confirm
 from app.services.assignments import (add_strategic_comment, create_custom_task, create_strategic_task,
                                       create_work_item, delete_custom_task, delete_strategic_task,
                                       delete_work_item, has_scheduled_tasks, list_work_items, logs_own_work,
-                                      review_custom_task,
+                                      review_custom_task, review_work_item,
                                       set_strategic_status, set_work_status, update_custom_task,
                                       update_strategic_task, update_work_item)
 from app.services.daily import overdue_custom_tasks, today_view
@@ -182,9 +182,10 @@ def custom_review(request: Request, slug: str, task_id: str, form: dict = Depend
     queue_month = form.get("queue_month")
     if queue_month:
         queue_month = month_param(queue_month, current_month())
+    decision = form.get("decision", "")
     run_action(request, db, lambda: review_custom_task(db, dept, user, task_id,
-                                                       form.get("decision", ""), form.get("comment", "")),
-               "Решение по задаче сохранено.")
+                                                       decision, form.get("comment", "")),
+               "Комментарий сохранён." if decision == "comment" else "Решение по задаче сохранено.")
     if form.get("from") in ("assigned", "work"):
         return _redirect(slug, form["from"], queue_month)
     return _redirect(slug, "today", queue_month) if queue_month else _redirect(slug, "custom")
@@ -264,6 +265,16 @@ def work_delete(request: Request, slug: str, item_id: str,
                 user: User = Depends(require_founder), db: Session = Depends(get_db)):
     dept = get_department(db, slug)
     run_action(request, db, lambda: delete_work_item(db, dept, user, item_id), "Задача удалена.")
+    return _redirect(slug, "work")
+
+
+@router.post("/d/{slug}/work/{item_id}/review")
+def work_review(request: Request, slug: str, item_id: str, form: dict = Depends(form_dict),
+                user: User = Depends(require_founder), db: Session = Depends(get_db)):
+    dept = get_department(db, slug)
+    decision = form.get("decision", "")
+    run_action(request, db, lambda: review_work_item(db, dept, user, item_id, decision, form.get("comment", "")),
+               "Комментарий сохранён." if decision == "comment" else "Задача возвращена в работу.")
     return _redirect(slug, "work")
 
 

@@ -18,7 +18,7 @@ STATUS_RU = {"pending": "ожидается", "overdue": "просрочено, 
 CUSTOM_STATUS_RU = {
     "todo": "к выполнению",
     "in_progress": "в работе",
-    "submitted": "сдана (ожидает проверки фаундера)",
+    "submitted": "выполнена",
     "accepted": "принята",
     "declined": "возвращена на доработку",
 }

@@ -63,19 +63,19 @@ def today_view(db: Session, dept: Department, rec: MonthRecord, calc, rules, *, 
     for t in db.scalars(customs):
         due = parse_date(t.due_date)
         deadline = at_local(due, t.due_time, custom_tz)
-        if t.status == "submitted":
-            status = "awaiting"
-        elif t.status == "accepted":
-            if not accepted_for_day(due, t.reviewed_at, custom_today, custom_tz):
+        if t.status in ("submitted", "accepted"):
+            if not accepted_for_day(due, t.reviewed_at or t.submitted_at, custom_today, custom_tz):
                 continue
             status = "done"
         else:
             status = open_status(deadline, due, custom_today)
         if status is None:
             continue
+        returned = t.status == "declined" or (
+            t.status in ("todo", "in_progress") and bool(t.reviewed_by) and bool(t.review_comment))
         items.append(dict(kind="custom", id=t.id, title=t.title, time=t.due_time, due=due,
                           deadline=deadline, detail=t.detail or "", status=status, sub=t,
-                          emp_comment=t.employee_comment, returned=t.status == "declined",
+                          emp_comment=t.employee_comment, returned=returned,
                           review_comment=t.review_comment))
 
     priority = {"awaiting": 0, "overdue": 1, "pending": 2, "done": 3}

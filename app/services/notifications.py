@@ -138,10 +138,10 @@ def _dispatch(db, action, actor, department_id, month, reason, d):
     elif action == "custom_task_edit":
         emp("task", f"Задача изменена: {d.get('title', '')}",
             _join(f"Срок: {d.get('due', '')}" if d.get("due") else ""), work + "#work")
-    elif action == "custom_task_submit":
-        fnd("submit", f"{dept.name}: сдана задача фаундера — требуется приёмка — {d.get('title', '')}",
-            _join(f"Комментарий: {d['comment']}" if d.get("comment") else "Примите или отклоните задачу.",
-                  f"Срок: {d.get('due', '')}"), over + "#work")
+    elif action in ("custom_task_submit", "custom_task_autoaccept"):
+        fnd("submit", f"{dept.name}: сдана задача фаундера — {d.get('title', '')}",
+            _join(f"Комментарий: {d['comment']}" if d.get("comment") else "Задача принята по умолчанию.",
+                  f"Срок: {d.get('due', '')}" if d.get("due") else ""), over + "#work")
     elif action == "custom_task_accept":
         emp("review", f"Задача фаундера принята: {d.get('title', '')}",
             _join(f"Комментарий: {d['comment']}" if d.get("comment") else ""), work + "#work")
@@ -149,6 +149,9 @@ def _dispatch(db, action, actor, department_id, month, reason, d):
         emp("review", f"Задача фаундера возвращена: {d.get('title', '')}",
             _join(f"Комментарий: {d['comment']}" if d.get("comment") else "Сдайте задачу снова.",
                   "Задача снова в работе."), work + "#work")
+    elif action == "custom_task_comment":
+        emp("review", f"Комментарий фаундера к задаче: {d.get('title', '')}",
+            _join(f"Комментарий: {d['comment']}" if d.get("comment") else ""), work + "#work")
     elif action == "custom_task_delete":
         emp("task", f"Задача фаундера удалена: {d.get('title', '')}", "", work + "#work")
     elif action == "strategic_add":
@@ -175,3 +178,14 @@ def _dispatch(db, action, actor, department_id, month, reason, d):
     elif action == "work_item_status" and d.get("after") == "done":
         fnd("work", f"{dept.name}: задача сотрудника сделана — {d.get('title', '')}",
             d.get("detail", ""), over + "#work")
+    elif action == "work_item_submit":
+        fnd("work", f"{dept.name}: сдана задача фаундера — {d.get('title', '')}",
+            _join(f"Комментарий: {d['comment']}" if d.get("comment") else "Задача принята по умолчанию.",
+                  d.get("detail", "")), over + "#work")
+    elif action == "work_item_decline":
+        emp("review", f"Задача фаундера возвращена: {d.get('title', '')}",
+            _join(f"Комментарий: {d['comment']}" if d.get("comment") else "Сдайте задачу снова.",
+                  "Задача снова в работе."), work + "#work")
+    elif action == "work_item_comment":
+        emp("review", f"Комментарий фаундера к задаче: {d.get('title', '')}",
+            _join(f"Комментарий: {d['comment']}" if d.get("comment") else ""), work + "#work")
