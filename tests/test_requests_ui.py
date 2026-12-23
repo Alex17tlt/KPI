@@ -120,6 +120,13 @@ def test_requests_page_requires_login_and_works_for_other_dept_employee(ui_env):
     assert 'href="#unresolved-requests"' in body
     assert "Сейчас в работе" in body
     assert "#группа-nzd" in body and "#группа-rdp" in body
+    chats_html = body.split("Кол-во заявок по чатам", 1)[1].split("Нерешенные задачи", 1)[0]
+    assert "решено" not in chats_html
+    assert "1 в работе" in chats_html
+    nzd_row = chats_html.split("#группа-nzd", 1)[1].split("</li>", 1)[0]
+    rdp_row = chats_html.split("#группа-rdp", 1)[1].split("</li>", 1)[0]
+    assert "1 в работе" in nzd_row
+    assert "в работе" not in rdp_row
     assert "Олеся" in body and "Иван" in body
     assert "80 000" not in body and "0,25%" not in body
     assert "Выполнение заявок баинга" not in body

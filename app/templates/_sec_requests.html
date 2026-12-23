@@ -138,19 +138,19 @@
         <div class="req-tooltip" role="status" aria-live="polite" hidden></div>
         {% if not sc.has_data %}<p class="req-empty-note muted small">Нет решённых заявок за выбранный период.</p>{% endif %}
       </div>
-      <details class="req-table-fold">
-        <summary>Таблица</summary>
-        <div class="scroll">
-          <table class="req-table">
-            <thead><tr><th>Период</th><th class="num">Решено</th><th class="num">Среднее</th></tr></thead>
-            <tbody>
-            {% for b in rv.buckets %}
-              <tr><td>{{ b.full_label }}</td><td class="num">{{ b.resolved_count }}</td><td class="num">{{ b.avg_resolution_seconds | dur }}</td></tr>
-            {% endfor %}
-            </tbody>
-          </table>
-        </div>
-      </details>
+<!--      <details class="req-table-fold">-->
+<!--        <summary>Таблица</summary>-->
+<!--        <div class="scroll">-->
+<!--          <table class="req-table">-->
+<!--            <thead><tr><th>Период</th><th class="num">Решено</th><th class="num">Среднее</th></tr></thead>-->
+<!--            <tbody>-->
+<!--            {% for b in rv.buckets %}-->
+<!--              <tr><td>{{ b.full_label }}</td><td class="num">{{ b.resolved_count }}</td><td class="num">{{ b.avg_resolution_seconds | dur }}</td></tr>-->
+<!--            {% endfor %}-->
+<!--            </tbody>-->
+<!--          </table>-->
+<!--        </div>-->
+<!--      </details>-->
     </figure>
   </div>
 
@@ -173,14 +173,14 @@
     </div>
 
     <div class="req-breakdown-card">
-      <h3>По чатам</h3>
+      <h3>Кол-во заявок по чатам</h3>
       {% if rv.by_channel %}
       <ul class="req-meter-list">
         {% for c in rv.by_channel %}
         <li>
           <div class="req-meter-top">
             <span class="req-meter-name">{{ c.name }}</span>
-            <span class="req-meter-val"><b>{{ c.created_count }}</b> <span class="muted small">· решено {{ c.resolved_count }}{% if c.open_count %} · в работе {{ c.open_count }}{% endif %}</span></span>
+            <span class="req-meter-val"><b>{{ c.created_count }}</b>{% if c.open_count %} <span class="muted small">· {{ c.open_count }} в работе</span>{% endif %}</span>
           </div>
           <div class="req-meter-track"><span class="req-meter-fill" style="width: {{ c.bar_pct }}%"></span></div>
         </li>
