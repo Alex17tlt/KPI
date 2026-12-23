@@ -71,41 +71,39 @@
 </a>
 {% endmacro %}
 
-{% macro month_picker(action, month, months) %}
-{% set all_months = (months if month in months else ([month] + (months | list))) | sort(reverse=true) %}
-{% set asc = all_months | sort %}
-{% set idx = asc.index(month) %}
-{% set prev_m = asc[idx - 1] if idx > 0 else none %}
-{% set next_m = asc[idx + 1] if idx + 1 < asc|length else none %}
-<div class="pk-month-nav" role="group" aria-label="Выбор месяца">
-  {% if prev_m %}
-    <a class="pk-nav-btn" href="{{ action }}?month={{ prev_m }}" data-fast-month aria-label="Предыдущий месяц ({{ prev_m | month_name }} {{ prev_m[:4] }})">‹</a>
-  {% else %}
-    <span class="pk-nav-btn is-disabled" aria-hidden="true">‹</span>
-  {% endif %}
-  <details class="pk-month-dd">
-    <summary class="pk-month-trigger" aria-label="Месяц: {{ month | month_name }} {{ month[:4] }}">
-      <svg class="pk-ico" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-        <rect x="2" y="3" width="12" height="11" rx="2"/><path d="M2 6.5h12M5.5 1.5v3M10.5 1.5v3"/>
-      </svg>
-      <span class="pk-month-text">{{ month | month_name }} {{ month[:4] }}</span>
+{% macro month_picker(action, month, months, picker=none) %}
+{% set p = picker or {
+  'date_from': month ~ '-01',
+  'date_to': month ~ '-01',
+  'range_label': (month | month_name) ~ ' ' ~ month[:4],
+  'prev_from': '',
+  'prev_to': '',
+  'next_from': '',
+  'next_to': ''
+} %}
+{% set prev_month = p.prev_from[:7] if p.prev_from else month %}
+{% set next_month = p.next_from[:7] if p.next_from else month %}
+<div class="pk-month-nav" role="group" aria-label="Выбор периода"
+     data-range-picker data-range-nav="page" data-range-action="{{ action }}">
+  <a class="pk-nav-btn" href="{{ action }}?month={{ prev_month }}&amp;req_from={{ p.prev_from }}&amp;req_to={{ p.prev_to }}"
+     data-fast-range aria-label="Предыдущий период">‹</a>
+  <div class="pk-wrap">
+    <input type="hidden" name="req_from" value="{{ p.date_from }}">
+    <input type="hidden" name="req_to" value="{{ p.date_to }}">
+    <button type="button" class="pk-month-trigger pk-trigger" aria-haspopup="dialog" aria-expanded="false"
+            aria-label="Период: {{ p.range_label }}">
+      <span class="pk-trigger-main">
+        <svg class="pk-ico" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+          <rect x="2" y="3" width="12" height="11" rx="2"/><path d="M2 6.5h12M5.5 1.5v3M10.5 1.5v3"/>
+        </svg>
+        <span class="pk-month-text pk-trigger-text">{{ p.range_label }}</span>
+      </span>
       <svg class="pk-chev" viewBox="0 0 12 8" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M1 1.5 6 6.5 11 1.5"/></svg>
-    </summary>
-    <div class="pk-menu pk-menu-right" role="menu">
-      <div class="pk-menu-head">Месяц</div>
-      {% for mo in all_months %}
-      <a class="pk-opt{{ ' is-selected' if mo == month }}" href="{{ action }}?month={{ mo }}" data-fast-month role="menuitemradio" aria-checked="{{ 'true' if mo == month else 'false' }}">
-        <span class="pk-opt-label">{{ mo | month_name }} {{ mo[:4] }}</span>
-        <span class="pk-opt-check" aria-hidden="true">✓</span>
-      </a>
-      {% endfor %}
-    </div>
-  </details>
-  {% if next_m %}
-    <a class="pk-nav-btn" href="{{ action }}?month={{ next_m }}" data-fast-month aria-label="Следующий месяц ({{ next_m | month_name }} {{ next_m[:4] }})">›</a>
-  {% else %}
-    <span class="pk-nav-btn is-disabled" aria-hidden="true">›</span>
-  {% endif %}
+    </button>
+    <div class="pk-menu pk-cal pk-menu-right" role="dialog" hidden></div>
+  </div>
+  <a class="pk-nav-btn" href="{{ action }}?month={{ next_month }}&amp;req_from={{ p.next_from }}&amp;req_to={{ p.next_to }}"
+     data-fast-range aria-label="Следующий период">›</a>
 </div>
 {% endmacro %}
 

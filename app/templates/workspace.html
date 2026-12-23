@@ -9,7 +9,7 @@
     <h1>{{ dept.name }} <span class="muted">· рабочее место</span></h1>
   </div>
   <div class="row">
-    {{ m.month_picker("/w/" ~ dept.slug, month, months) }}
+    {{ m.month_picker("/w/" ~ dept.slug, month, months, picker) }}
     <a class="btn" href="/chat?dept={{ dept.slug }}">Спросить ассистента</a>
   </div>
 </div>

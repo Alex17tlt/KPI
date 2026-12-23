@@ -161,6 +161,28 @@ def test_requests_page_filters_by_period_channel_and_handler(ui_env):
     assert "Нужен бан" not in by_handler
 
 
+def test_speed_chart_and_handler_rows_show_median_as_average(ui_env):
+    client, s = ui_env
+    t_day = datetime(2026, 12, 16, 10, 0, tzinfo=timezone.utc).timestamp()
+    s.add_all([
+        AccountRequest(channel_id="C1", ts="4", requester_id="UB1", handler_id="UW1",
+                       text="Средняя заявка", created_at=t_day + 10, first_response_at=t_day + 70,
+                       resolved_at=t_day + 1510, resolved_by="llm"),
+        AccountRequest(channel_id="C1", ts="5", requester_id="UB1", handler_id="UW1",
+                       text="Долгая заявка", created_at=t_day + 20, first_response_at=t_day + 80,
+                       resolved_at=t_day + 3020, resolved_by="llm"),
+    ])
+    s.commit()
+    _login(client, "admin@x.io")
+
+    body = client.get("/requests?req_period=day&req_date=2026-12-16").text
+    assert 'data-tip-val="25 мин"' in body
+    assert 'class="req-val">25 мин</text>' in body
+    handler_html = body.split("Кто выполняет сколько заявок", 1)[1].split("Кол-во заявок по чатам", 1)[0]
+    assert "ср. 25 мин" in handler_html
+    assert "ср. 30 мин" not in handler_html
+
+
 def test_user_name_lookup_handles_missing_scope_gracefully(monkeypatch):
     class MissingScopeResp:
         def get(self, key, default=None):
@@ -269,8 +291,12 @@ def test_modern_month_picker_renders_on_department_page(ui_env):
                        follow_redirects=False).status_code == 303
     page = client.get("/d/akkaunting?month=2026-12").text
     assert 'class="pk-month-nav"' in page
-    assert "data-fast-month" in page
+    assert "data-range-picker" in page
+    assert "data-fast-range" in page
     assert "Декабрь 2026" in page
+    ws = client.get("/w/akkaunting?month=2026-12").text
+    assert "data-range-picker" in ws
+    assert "Декабрь 2026" in ws
 
 
 def test_kanban_work_board_folded_when_empty(ui_env):
@@ -299,4 +325,46 @@ def test_kanban_work_board_folded_when_empty(ui_env):
 
     ws_with_task = client.get("/w/akkaunting?month=2026-12").text
     assert '<details class="card vsec" id="work" open data-keep-fold>' in ws_with_task
+
+
+def test_requests_custom_range_and_legacy_period_params(ui_env):
+    client, _s = ui_env
+    _login(client, "admin@x.io")
+
+    custom = client.get("/requests?req_from=2026-12-14&req_to=2026-12-16").text
+    assert "Замените прокси" in custom
+    assert "Нужен бан" in custom
+    recent_html = custom.split('id="recent-requests"', 1)[1]
+    assert "Селфи по аккаунту" not in recent_html
+    assert "14.12 — 16.12.2026" in custom
+    assert 'name="req_from"' in custom and 'name="req_to"' in custom
+    assert "Сегодня" in custom and "Эта неделя" in custom and "Этот месяц" in custom
+
+    reversed_range = client.get("/requests?req_from=2026-12-16&req_to=2026-12-14").text
+    assert "Замените прокси" in reversed_range
+    assert "Нужен бан" in reversed_range
+
+    day = client.get("/requests?req_period=day&req_date=2026-12-16").text
+    assert "Замените прокси" in day
+    assert "Нужен бан" not in day
+
+    week = client.get("/requests?req_period=week&req_date=2026-12-16").text
+    assert "Замените прокси" in week
+    assert "Нужен бан" in week
+
+
+def test_cross_month_range_keeps_kpi_on_start_month(ui_env):
+    client, s = ui_env
+    _login(client, "admin@x.io")
+    assert client.post("/d/akkaunting/months", data={"month": "2026-11", "start_date": "2026-11-01"},
+                       follow_redirects=False).status_code == 303
+    assert client.post("/d/akkaunting/months", data={"month": "2026-12", "start_date": "2026-12-01"},
+                       follow_redirects=False).status_code == 303
+
+    page = client.get("/d/akkaunting?req_from=2026-11-20&req_to=2026-12-16").text
+    assert "Аккаунтинг · 2026-11" in page
+    assert "20.11 — 16.12.2026" in page
+    assert "Замените прокси" in page
+    assert "Селфи по аккаунту" in page
+    assert "data-range-picker" in page
 

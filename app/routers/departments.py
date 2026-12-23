@@ -8,7 +8,7 @@ from app.db import get_db
 from app.engine import local_date, utcnow
 from app.engine.calendar import last_date
 from app.models import AuditLog, CustomTask, Department, MonthRecord, StrategicTask, User
-from app.permissions import can_view_overview, ensure, get_department, month_param
+from app.permissions import can_view_overview, ensure, get_department, month_from_range, month_param
 from app.security import current_user, require_founder
 from app.services.actions import (add_issue, build_preview, close_month, confirm_rules, ensure_current_month,
                                   open_month, refresh_spend_from_sheet, reopen_month, review_task, save_rule_edits,
@@ -23,7 +23,7 @@ from app.services.daily import overdue_custom_tasks, today_view
 from app.services.departments import department_rules
 from app.services.months import current_month, find_month, month_list, review_state, rules_of, safe_calc
 from app.services.rules_edit import diff_rules, format_errors, parse_edits
-from app.services.slack_requests import build_requests_view, month_fulfilment_card
+from app.services.slack_requests import build_requests_view, month_fulfilment_card, month_picker_state
 from app.services.task_calendar import task_calendar
 from app.services.visuals import attention, metric_cards, overview
 from app.web import flash, form_dict, form_int, read_task_form, remember_admin_view, render, run_action, run_with_attachment
@@ -35,13 +35,14 @@ router = APIRouter()
 def department_month(request: Request, slug: str, month: str | None = None, status: str = "",
                      block: int | None = None, day: str | None = None,
                      req_period: str = "month", req_date: str | None = None,
+                     req_from: str | None = None, req_to: str | None = None,
                      req_channel: str = "", req_handler: str = "",
                      user: User = Depends(current_user), db: Session = Depends(get_db)):
     ensure(can_view_overview(user))
     remember_admin_view(request, user, "founder")
     dept = get_department(db, slug)
     cur = current_month()
-    month = month_param(month, cur)
+    month = month_from_range(month, req_from, cur)
     rec = ensure_current_month(db, dept, month) if user.is_founder else find_month(db, dept.id, month)
     months = month_list(db, dept.id)
     own_work = logs_own_work(dept)
@@ -53,7 +54,8 @@ def department_month(request: Request, slug: str, month: str | None = None, stat
            "can_edit_work": False, "can_manage_work": user.is_founder,
            "work_base": f"/d/{dept.slug}",
            "auto_metrics": any(m.key == "spend" for m in template_rules.metrics),
-           "spend_sync_error": None}
+           "spend_sync_error": None,
+           "picker": month_picker_state(month)}
     now = utcnow()
     today = local_date(now, department_rules(dept).timezone)
     ctx["work_today"] = today.isoformat()
@@ -84,8 +86,10 @@ def department_month(request: Request, slug: str, month: str | None = None, stat
             ctx["metric_cards"].append(month_fulfilment_card(db, month))
             ctx["requests_view"] = build_requests_view(
                 db, period=req_period, ref_date=req_date,
+                date_from=req_from, date_to=req_to,
                 channel_id=req_channel, handler_id=req_handler, month_hint=month,
             )
+            ctx["picker"] = month_picker_state(month, ctx["requests_view"])
         earlier = db.scalars(select(MonthRecord).where(MonthRecord.department_id == dept.id, MonthRecord.month < cur))
         ctx["attention"] = attention(calc, rules, [r.month for r in earlier if not r.closure_json])
     ctx["today_max"] = min(today, last_date(month)).isoformat()

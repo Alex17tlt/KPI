@@ -1,8 +1,8 @@
 {% set rv = requests_view %}
 {% set base = req_base | default('/requests') %}
 {% set st = rv.stats %}
-{% macro q_url(period=rv.period, ref=rv.input_value, ch=rv.channel_id, hd=rv.handler_id) -%}
-  {{- base -}}?{%- if req_month %}month={{ req_month | urlencode }}&amp;{% endif -%}req_period={{ period }}&amp;req_date={{ ref | urlencode }}{% if ch %}&amp;req_channel={{ ch | urlencode }}{% endif %}{% if hd %}&amp;req_handler={{ hd | urlencode }}{% endif %}
+{% macro q_url(date_from=rv.date_from, date_to=rv.date_to, ch=rv.channel_id, hd=rv.handler_id) -%}
+  {{- base -}}?{%- if req_month %}month={{ req_month | urlencode }}&amp;{% endif -%}req_from={{ date_from | urlencode }}&amp;req_to={{ date_to | urlencode }}{% if ch %}&amp;req_channel={{ ch | urlencode }}{% endif %}{% if hd %}&amp;req_handler={{ hd | urlencode }}{% endif %}
 {%- endmacro %}
 
 <details class="card req-panel" id="buying-requests" aria-labelledby="req-panel-title"
@@ -15,18 +15,29 @@
 
   <form method="get" action="{{ base }}" class="req-filters" aria-label="Фильтры заявок">
     {% if req_month %}<input type="hidden" name="month" value="{{ req_month }}">{% endif %}
-    <input type="hidden" name="req_period" value="{{ rv.period }}">
-
-    <div class="req-period-tabs" role="tablist" aria-label="Период">
-      <a href="{{ q_url(period='day', ref='') }}" class="req-tab{{ ' on' if rv.period == 'day' }}" role="tab" aria-selected="{{ 'true' if rv.period == 'day' else 'false' }}">День</a>
-      <a href="{{ q_url(period='week', ref='') }}" class="req-tab{{ ' on' if rv.period == 'week' }}" role="tab" aria-selected="{{ 'true' if rv.period == 'week' else 'false' }}">Неделя</a>
-      <a href="{{ q_url(period='month', ref=req_month or '') }}" class="req-tab{{ ' on' if rv.period == 'month' }}" role="tab" aria-selected="{{ 'true' if rv.period == 'month' else 'false' }}">Месяц</a>
-    </div>
 
     <div class="req-date-nav">
-      <a class="btn req-step" href="{{ q_url(ref=rv.prev_ref) }}" aria-label="Предыдущий период">←</a>
-      <input type="{{ rv.input_type }}" name="req_date" value="{{ rv.input_value }}" aria-label="Дата или месяц" onchange="this.form.submit()">
-      <a class="btn req-step" href="{{ q_url(ref=rv.next_ref) }}" aria-label="Следующий период">→</a>
+      <a class="btn req-step" href="{{ q_url(date_from=rv.prev_from, date_to=rv.prev_to) }}" aria-label="Предыдущий период">←</a>
+      <div class="pk-wrap pk-range" data-range-picker data-range-nav="panel">
+        <input type="hidden" name="req_from" value="{{ rv.date_from }}">
+        <input type="hidden" name="req_to" value="{{ rv.date_to }}">
+        <button type="button" class="pk-trigger" aria-haspopup="dialog" aria-expanded="false" aria-label="Период заявок">
+          <span class="pk-trigger-main">
+            <svg class="pk-ico" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <rect x="2" y="3" width="12" height="11" rx="2"/><path d="M2 6.5h12M5.5 1.5v3M10.5 1.5v3"/>
+            </svg>
+            <span class="pk-trigger-text">{{ rv.range_label }}</span>
+          </span>
+          <svg class="pk-chev" viewBox="0 0 12 8" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M1 1.5 6 6.5 11 1.5"/></svg>
+        </button>
+        <div class="pk-menu pk-cal" role="dialog" hidden></div>
+      </div>
+      <a class="btn req-step" href="{{ q_url(date_from=rv.next_from, date_to=rv.next_to) }}" aria-label="Следующий период">→</a>
+    </div>
+    <div class="req-range-shortcuts" aria-label="Быстрый период">
+      <a class="req-tab" href="{{ q_url(date_from=rv.today, date_to=rv.today) }}">Сегодня</a>
+      <a class="req-tab" href="{{ q_url(date_from=rv.week_from, date_to=rv.week_to) }}">Эта неделя</a>
+      <a class="req-tab" href="{{ q_url(date_from=rv.month_from, date_to=rv.month_to) }}">Этот месяц</a>
     </div>
 
     <select name="req_channel" aria-label="Чат" onchange="this.form.submit()">
@@ -65,7 +76,7 @@
           {% endif %}
         </span>
         <span class="req-chart-meta muted small">
-          {% if rv.recording_start_label %}<span class="req-start-badge">с {{ rv.recording_start_label }}</span> · {% endif %}по {{ 'часам' if rv.period == 'day' else 'дням' }}
+          {% if rv.recording_start_label %}<span class="req-start-badge">с {{ rv.recording_start_label }}</span> · {% endif %}по {{ 'часам' if rv.bucket_unit == 'hour' else ('неделям' if rv.bucket_unit == 'week' else 'дням') }}
         </span>
       </div>
       <div class="req-chart-wrap" data-req-chart>
@@ -96,19 +107,19 @@
         <div class="req-tooltip" role="status" aria-live="polite" hidden></div>
         {% if not vc.has_data %}<p class="req-empty-note muted small">Нет поступивших заявок за выбранный период.</p>{% endif %}
       </div>
-      <details class="req-table-fold">
-        <summary>Таблица</summary>
-        <div class="scroll">
-          <table class="req-table">
-            <thead><tr><th>Период</th><th class="num">Поступило</th><th class="num">Решено</th></tr></thead>
-            <tbody>
-            {% for b in rv.buckets %}
-              <tr><td>{{ b.full_label }}</td><td class="num">{{ b.created_count }}</td><td class="num">{{ b.resolved_count }}</td></tr>
-            {% endfor %}
-            </tbody>
-          </table>
-        </div>
-      </details>
+<!--      <details class="req-table-fold">-->
+<!--        <summary>Таблица</summary>-->
+<!--        <div class="scroll">-->
+<!--          <table class="req-table">-->
+<!--            <thead><tr><th>Период</th><th class="num">Поступило</th><th class="num">Решено</th></tr></thead>-->
+<!--            <tbody>-->
+<!--            {% for b in rv.buckets %}-->
+<!--              <tr><td>{{ b.full_label }}</td><td class="num">{{ b.created_count }}</td><td class="num">{{ b.resolved_count }}</td></tr>-->
+<!--            {% endfor %}-->
+<!--            </tbody>-->
+<!--          </table>-->
+<!--        </div>-->
+<!--      </details>-->
     </figure>
 
     {% set sc = rv.speed_chart %}
@@ -126,10 +137,10 @@
           {% for b in sc.bars %}
             <g class="req-bar-group" tabindex="0"
                data-tip-title="{{ b.full_label }}"
-               data-tip-val="{{ b.avg_resolution_seconds | dur }}"
+               data-tip-val="{{ b.median_resolution_seconds | dur }}"
                data-tip-sub="{% if b.resolved_count %}решено: {{ b.resolved_count }}{% else %}решений не было{% endif %}">
               {% if b.path %}<path d="{{ b.path }}" class="req-bar"/>{% endif %}
-              {% if b.show_peak %}<text x="{{ b.cx }}" y="{{ b.y - 6 }}" text-anchor="middle" class="req-val">{{ b.avg_resolution_seconds | dur }}</text>{% endif %}
+              {% if b.show_peak %}<text x="{{ b.cx }}" y="{{ b.y - 6 }}" text-anchor="middle" class="req-val">{{ b.median_resolution_seconds | dur }}</text>{% endif %}
               {% if b.show_x %}<text x="{{ b.cx }}" y="{{ sc.bottom + 18 }}" text-anchor="middle" class="req-axis">{{ b.label }}</text>{% endif %}
               <rect x="{{ b.hit_x }}" y="{{ sc.top }}" width="{{ b.hit_w }}" height="{{ sc.bottom - sc.top }}" class="req-hit"/>
             </g>
@@ -145,7 +156,7 @@
 <!--            <thead><tr><th>Период</th><th class="num">Решено</th><th class="num">Среднее</th></tr></thead>-->
 <!--            <tbody>-->
 <!--            {% for b in rv.buckets %}-->
-<!--              <tr><td>{{ b.full_label }}</td><td class="num">{{ b.resolved_count }}</td><td class="num">{{ b.avg_resolution_seconds | dur }}</td></tr>-->
+<!--              <tr><td>{{ b.full_label }}</td><td class="num">{{ b.resolved_count }}</td><td class="num">{{ b.median_resolution_seconds | dur }}</td></tr>-->
 <!--            {% endfor %}-->
 <!--            </tbody>-->
 <!--          </table>-->
@@ -163,7 +174,7 @@
         <li>
           <div class="req-meter-top">
             <span class="req-meter-name">{{ h.name }}</span>
-            <span class="req-meter-val"><b>{{ h.resolved_count }}</b> <span class="muted small">· ср. {{ h.avg_resolution_seconds | dur }}</span></span>
+            <span class="req-meter-val"><b>{{ h.resolved_count }}</b> <span class="muted small">· ср. {{ h.median_resolution_seconds | dur }}</span></span>
           </div>
           <div class="req-meter-track"><span class="req-meter-fill" style="width: {{ h.bar_pct }}%"></span></div>
         </li>

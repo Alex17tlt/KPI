@@ -5,7 +5,7 @@
 <div class="page-head">
   <h1>{{ dept.name }} {% if dept.kpi_holder %}<span class="muted">· {{ dept.kpi_holder }}</span>{% endif %}</h1>
   <div class="row">
-    {{ m.month_picker("/d/" ~ dept.slug, month, months) }}
+    {{ m.month_picker("/d/" ~ dept.slug, month, months, picker) }}
     {% if user.is_founder %}
       <a class="btn" href="/d/{{ dept.slug }}/rules?month={{ month }}">Веса и правила</a>
       <a class="btn" href="/chat?dept={{ dept.slug }}">Ассистент</a>

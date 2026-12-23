@@ -1200,14 +1200,102 @@ def test_backfilled_reactions_excluded_from_resolution_averages(db, monkeypatch)
     assert view["stats"]["median_resolution_seconds"] == pytest.approx(900.0)
     assert view["by_handler"][0]["resolved_count"] == 3
     assert view["by_handler"][0]["avg_resolution_seconds"] == pytest.approx(900.0)
+    assert view["by_handler"][0]["median_resolution_seconds"] == pytest.approx(900.0)
     bucket_13 = next(b for b in view["buckets"] if b["label"] == "13")
     assert bucket_13["resolved_count"] == 3
     assert bucket_13["avg_resolution_seconds"] == pytest.approx(900.0)
+    assert bucket_13["median_resolution_seconds"] == pytest.approx(900.0)
+    peak = next(b for b in view["speed_chart"]["bars"] if b["show_peak"])
+    assert peak["median_resolution_seconds"] == pytest.approx(900.0)
+    assert peak["val"] == pytest.approx(900.0)
 
     recent_by_text = {r["text"]: r for r in view["recent"]}
     assert recent_by_text["Backfilled check"]["resolution_seconds"] is None
     assert recent_by_text["Live check"]["resolution_seconds"] == pytest.approx(600.0)
     assert recent_by_text["Reply fix"]["resolution_seconds"] == pytest.approx(1200.0)
+
+
+def test_custom_range_bounds_and_week_buckets(db):
+    now = datetime(2026, 12, 20, 12, 0, tzinfo=timezone.utc)
+    view = sr.build_requests_view(
+        db, date_from="2026-12-16", date_to="2026-12-14", now=now,
+    )
+    assert view["date_from"] == "2026-12-14"
+    assert view["date_to"] == "2026-12-16"
+    assert view["range_label"] == "14.12 — 16.12.2026"
+    assert view["bucket_unit"] == "day"
+    assert view["period"] == "range"
+
+    long_view = sr.build_requests_view(
+        db, date_from="2026-10-01", date_to="2026-12-16", now=now,
+    )
+    assert long_view["bucket_unit"] == "week"
+    assert long_view["buckets"]
+    assert "—" in long_view["buckets"][0]["full_label"]
+
+    month_view = sr.build_requests_view(db, period="month", ref_date="2026-12", now=now)
+    assert month_view["date_from"] == "2026-12-01"
+    assert month_view["date_to"] == "2026-12-31"
+    assert month_view["range_label"] == "Декабрь 2026"
+    assert month_view["prev_from"] == "2026-11-01"
+    assert month_view["prev_to"] == "2026-11-30"
+
+
+def test_speed_chart_and_handler_breakdown_use_median(db, monkeypatch):
+    base_dt = datetime(2026, 12, 16, 10, 0, tzinfo=timezone.utc)
+    t0 = base_dt.timestamp()
+    monkeypatch.setattr(sr, "_channel_names_cache", {CHAN_1: "#chan-1"})
+    monkeypatch.setattr(sr, "_channel_names_expires", 9e12)
+    monkeypatch.setattr(sr, "_user_names_cache", {WORKER_1: "Олеся", BUYER_1: "Баер 1"})
+    monkeypatch.setattr(sr, "_user_names_expires", {WORKER_1: 9e12, BUYER_1: 9e12})
+
+    db.add_all([
+        AccountRequest(channel_id=CHAN_1, ts="m1", requester_id=BUYER_1, handler_id=WORKER_1,
+                       text="fast", created_at=t0, resolved_at=t0 + 300, resolved_by="llm"),
+        AccountRequest(channel_id=CHAN_1, ts="m2", requester_id=BUYER_1, handler_id=WORKER_1,
+                       text="mid", created_at=t0 + 10, resolved_at=t0 + 610, resolved_by="llm"),
+        AccountRequest(channel_id=CHAN_1, ts="m3", requester_id=BUYER_1, handler_id=WORKER_1,
+                       text="slow", created_at=t0 + 20, resolved_at=t0 + 1820, resolved_by="llm"),
+    ])
+    db.commit()
+
+    view = sr.build_requests_view(db, period="day", ref_date="2026-12-16", now=base_dt)
+    assert view["stats"]["avg_resolution_seconds"] == pytest.approx(900.0)
+    assert view["stats"]["median_resolution_seconds"] == pytest.approx(600.0)
+    assert view["by_handler"][0]["avg_resolution_seconds"] == pytest.approx(900.0)
+    assert view["by_handler"][0]["median_resolution_seconds"] == pytest.approx(600.0)
+    bucket_13 = next(b for b in view["buckets"] if b["label"] == "13")
+    assert bucket_13["avg_resolution_seconds"] == pytest.approx(900.0)
+    assert bucket_13["median_resolution_seconds"] == pytest.approx(600.0)
+    peak = next(b for b in view["speed_chart"]["bars"] if b["show_peak"])
+    assert peak["val"] == pytest.approx(600.0)
+    assert peak["median_resolution_seconds"] == pytest.approx(600.0)
+
+
+def test_custom_range_bounds_and_week_buckets(db):
+    now = datetime(2026, 12, 20, 12, 0, tzinfo=timezone.utc)
+    view = sr.build_requests_view(
+        db, date_from="2026-12-16", date_to="2026-12-14", now=now,
+    )
+    assert view["date_from"] == "2026-12-14"
+    assert view["date_to"] == "2026-12-16"
+    assert view["range_label"] == "14.12 — 16.12.2026"
+    assert view["bucket_unit"] == "day"
+    assert view["period"] == "range"
+
+    long_view = sr.build_requests_view(
+        db, date_from="2026-10-01", date_to="2026-12-16", now=now,
+    )
+    assert long_view["bucket_unit"] == "week"
+    assert long_view["buckets"]
+    assert "—" in long_view["buckets"][0]["full_label"]
+
+    month_view = sr.build_requests_view(db, period="month", ref_date="2026-12", now=now)
+    assert month_view["date_from"] == "2026-12-01"
+    assert month_view["date_to"] == "2026-12-31"
+    assert month_view["range_label"] == "Декабрь 2026"
+    assert month_view["prev_from"] == "2026-11-01"
+    assert month_view["prev_to"] == "2026-11-30"
 
 
 

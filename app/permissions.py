@@ -53,3 +53,16 @@ def month_param(value: str | None, default: str) -> str:
         return check_month(value)
     except ValueError:
         raise HTTPException(400, "Месяц должен быть в формате ГГГГ-ММ") from None
+
+
+def month_from_range(month: str | None, date_from: str | None, default: str) -> str:
+    """KPI pages stay monthly: use `month`, otherwise the start date's month."""
+    if month:
+        return month_param(month, default)
+    raw = (date_from or "").strip()
+    if len(raw) >= 7:
+        try:
+            return check_month(raw[:7])
+        except ValueError:
+            return default
+    return month_param(None, default)

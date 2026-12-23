@@ -400,9 +400,254 @@
     wrap.appendChild(menu);
   }
 
+  function isoFromDate(d) {
+    return fmtDateISO(d.getFullYear(), d.getMonth(), d.getDate());
+  }
+
+  function parseISO(iso) {
+    var p = (iso || '').split('-');
+    if (p.length !== 3) return null;
+    var d = new Date(+p[0], +p[1] - 1, +p[2]);
+    return isNaN(d.getTime()) ? null : d;
+  }
+
+  function addDaysISO(iso, days) {
+    var d = parseISO(iso);
+    if (!d) return iso;
+    d.setDate(d.getDate() + days);
+    return isoFromDate(d);
+  }
+
+  function mondayISO(iso) {
+    var d = parseISO(iso);
+    if (!d) return iso;
+    var wd = (d.getDay() + 6) % 7;
+    d.setDate(d.getDate() - wd);
+    return isoFromDate(d);
+  }
+
+  function monthStartISO(iso) {
+    var p = (iso || '').split('-');
+    return p.length >= 2 ? p[0] + '-' + p[1] + '-01' : iso;
+  }
+
+  function monthEndISO(iso) {
+    var d = parseISO(monthStartISO(iso));
+    if (!d) return iso;
+    d.setMonth(d.getMonth() + 1);
+    d.setDate(0);
+    return isoFromDate(d);
+  }
+
+  function fmtRangeRU(from, to) {
+    if (!from) return 'Выбрать период';
+    if (!to || from === to) return fmtDateRU(from);
+    if (from === monthStartISO(from) && to === monthEndISO(from) && from.slice(0, 7) === to.slice(0, 7)) {
+      return fmtMonthRU(from);
+    }
+    return fmtDateRU(from) + ' — ' + fmtDateRU(to);
+  }
+
+  function enhanceRangePicker(rootEl) {
+    if (!rootEl || rootEl.dataset.pkInit) return;
+    rootEl.dataset.pkInit = '1';
+    var wrap = rootEl.classList.contains('pk-wrap') ? rootEl : rootEl.querySelector('.pk-wrap');
+    if (!wrap) return;
+    var fromInput = wrap.querySelector('input[name="req_from"]');
+    var toInput = wrap.querySelector('input[name="req_to"]');
+    var trigger = wrap.querySelector('.pk-trigger');
+    var menu = wrap.querySelector('.pk-menu');
+    var textSpan = wrap.querySelector('.pk-trigger-text');
+    if (!fromInput || !toInput || !trigger || !menu || !textSpan) return;
+
+    var now = new Date();
+    var todayISO = isoFromDate(now);
+    var viewYear = now.getFullYear();
+    var viewMonth = now.getMonth();
+    var mode = 'day';
+    var pendingStart = '';
+    var hoverISO = '';
+
+    function currentFrom() { return fromInput.value || todayISO; }
+    function currentTo() { return toInput.value || currentFrom(); }
+
+    function syncLabel() {
+      textSpan.textContent = fmtRangeRU(fromInput.value, toInput.value);
+    }
+
+    function commit(from, to) {
+      if (from > to) { var tmp = from; from = to; to = tmp; }
+      fromInput.value = from;
+      toInput.value = to;
+      pendingStart = '';
+      hoverISO = '';
+      syncLabel();
+      closeAllPopovers(null);
+      trigger.focus();
+      if (rootEl.dataset.rangeNav === 'page') {
+        var action = rootEl.dataset.rangeAction || location.pathname;
+        var url = action + '?month=' + encodeURIComponent(from.slice(0, 7)) +
+          '&req_from=' + encodeURIComponent(from) + '&req_to=' + encodeURIComponent(to);
+        if (typeof loadPageFast === 'function') loadPageFast(url, true);
+        else location.href = url;
+      } else {
+        fromInput.dispatchEvent(new Event('change', { bubbles: true }));
+      }
+    }
+
+    function rangeEnds() {
+      if (pendingStart) {
+        var other = hoverISO || pendingStart;
+        return pendingStart < other ? [pendingStart, other] : [other, pendingStart];
+      }
+      return [currentFrom(), currentTo()];
+    }
+
+    function paintRange() {
+      var ends = rangeEnds();
+      menu.querySelectorAll('.pk-cal-grid .pk-cell').forEach(function (btn) {
+        var val = btn.dataset.iso;
+        btn.classList.toggle('is-selected', val === ends[0] || val === ends[1]);
+        btn.classList.toggle('is-in-range', val > ends[0] && val < ends[1]);
+        btn.classList.toggle('is-today', val === todayISO && val !== ends[0] && val !== ends[1] && !(val > ends[0] && val < ends[1]));
+      });
+      var hint = menu.querySelector('.pk-cal-hint');
+      if (hint) hint.textContent = pendingStart ? 'Выберите конечную дату' : 'Выберите начало и конец периода';
+    }
+
+    function renderMonthJump() {
+      while (menu.firstChild) menu.removeChild(menu.firstChild);
+      var head = el('div', 'pk-cal-head');
+      var prev = el('button', 'pk-cal-nav', '‹'); prev.type = 'button'; prev.setAttribute('aria-label', 'Предыдущий год');
+      var title = el('button', 'pk-cal-title pk-cal-title-btn', String(viewYear)); title.type = 'button';
+      var next = el('button', 'pk-cal-nav', '›'); next.type = 'button'; next.setAttribute('aria-label', 'Следующий год');
+      prev.addEventListener('click', function () { viewYear--; renderMonthJump(); });
+      next.addEventListener('click', function () { viewYear++; renderMonthJump(); });
+      title.addEventListener('click', function () { mode = 'day'; renderDayGrid(); });
+      head.appendChild(prev); head.appendChild(title); head.appendChild(next);
+      menu.appendChild(head);
+
+      var grid = el('div', 'pk-month-grid');
+      MONTHS_SHORT.forEach(function (label, mIdx) {
+        var cls = 'pk-cell';
+        if (viewYear === now.getFullYear() && mIdx === now.getMonth()) cls += ' is-today';
+        var btn = el('button', cls, label);
+        btn.type = 'button';
+        btn.addEventListener('click', function () {
+          viewMonth = mIdx;
+          mode = 'day';
+          renderDayGrid();
+        });
+        grid.appendChild(btn);
+      });
+      menu.appendChild(grid);
+    }
+
+    function renderDayGrid() {
+      while (menu.firstChild) menu.removeChild(menu.firstChild);
+      var head = el('div', 'pk-cal-head');
+      var prev = el('button', 'pk-cal-nav', '‹'); prev.type = 'button'; prev.setAttribute('aria-label', 'Предыдущий месяц');
+      var title = el('button', 'pk-cal-title pk-cal-title-btn', MONTHS_NOM[viewMonth] + ' ' + viewYear);
+      title.type = 'button';
+      title.setAttribute('aria-label', 'Выбрать месяц и год');
+      var next = el('button', 'pk-cal-nav', '›'); next.type = 'button'; next.setAttribute('aria-label', 'Следующий месяц');
+      prev.addEventListener('click', function () {
+        viewMonth--; if (viewMonth < 0) { viewMonth = 11; viewYear--; }
+        renderDayGrid();
+      });
+      next.addEventListener('click', function () {
+        viewMonth++; if (viewMonth > 11) { viewMonth = 0; viewYear++; }
+        renderDayGrid();
+      });
+      title.addEventListener('click', function () { mode = 'month'; renderMonthJump(); });
+      head.appendChild(prev); head.appendChild(title); head.appendChild(next);
+      menu.appendChild(head);
+
+      var hint = el('div', 'pk-cal-hint', pendingStart ? 'Выберите конечную дату' : 'Выберите начало и конец периода');
+      menu.appendChild(hint);
+
+      var dowRow = el('div', 'pk-cal-dow');
+      DOW.forEach(function (d) { dowRow.appendChild(el('span', null, d)); });
+      menu.appendChild(dowRow);
+
+      var grid = el('div', 'pk-cal-grid');
+      var first = new Date(viewYear, viewMonth, 1);
+      var lead = (first.getDay() + 6) % 7;
+      var daysInMonth = new Date(viewYear, viewMonth + 1, 0).getDate();
+      var prevMonthDays = new Date(viewYear, viewMonth, 0).getDate();
+
+      function addDay(y, m, d, muted) {
+        var val = fmtDateISO(y, m, d);
+        var cls = 'pk-cell';
+        if (muted) cls += ' is-muted';
+        var btn = el('button', cls, String(d));
+        btn.type = 'button';
+        btn.dataset.iso = val;
+        btn.addEventListener('mouseenter', function () {
+          if (!pendingStart) return;
+          hoverISO = val;
+          paintRange();
+        });
+        btn.addEventListener('click', function () {
+          if (!pendingStart) {
+            pendingStart = val;
+            hoverISO = val;
+            paintRange();
+            return;
+          }
+          commit(pendingStart, val);
+        });
+        grid.appendChild(btn);
+      }
+
+      var pm = viewMonth === 0 ? 11 : viewMonth - 1;
+      var py = viewMonth === 0 ? viewYear - 1 : viewYear;
+      for (var i = lead - 1; i >= 0; i--) addDay(py, pm, prevMonthDays - i, true);
+      for (var d = 1; d <= daysInMonth; d++) addDay(viewYear, viewMonth, d, false);
+      var total = lead + daysInMonth;
+      var trail = (7 - (total % 7)) % 7;
+      var nm = viewMonth === 11 ? 0 : viewMonth + 1;
+      var ny = viewMonth === 11 ? viewYear + 1 : viewYear;
+      for (var t = 1; t <= trail; t++) addDay(ny, nm, t, true);
+      menu.appendChild(grid);
+      paintRange();
+
+      var foot = el('div', 'pk-cal-foot pk-cal-foot-range');
+      [['Сегодня', todayISO, todayISO],
+       ['Неделя', mondayISO(todayISO), addDaysISO(mondayISO(todayISO), 6)],
+       ['Месяц', monthStartISO(todayISO), monthEndISO(todayISO)]].forEach(function (item) {
+        var btn = el('button', 'pk-cal-link', item[0]);
+        btn.type = 'button';
+        btn.addEventListener('click', function () { commit(item[1], item[2]); });
+        foot.appendChild(btn);
+      });
+      menu.appendChild(foot);
+    }
+
+    trigger.addEventListener('click', function () {
+      var opening = menu.hidden;
+      closeAllPopovers(wrap);
+      if (!opening) return;
+      var anchor = parseISO(currentFrom()) || now;
+      viewYear = anchor.getFullYear();
+      viewMonth = anchor.getMonth();
+      pendingStart = '';
+      hoverISO = '';
+      mode = 'day';
+      renderDayGrid();
+      menu.hidden = false;
+      wrap.classList.add('is-open');
+      trigger.setAttribute('aria-expanded', 'true');
+      positionMenu(wrap, menu);
+    });
+
+    syncLabel();
+  }
+
   function initPickers(root) {
     (root || document).querySelectorAll('select').forEach(enhanceSelect);
     (root || document).querySelectorAll('input[type="date"], input[type="month"]').forEach(enhanceDateInput);
+    (root || document).querySelectorAll('[data-range-picker]').forEach(enhanceRangePicker);
   }
 
   // ── SVG bar chart tooltips ─────────────────────────────────────────────────
@@ -504,7 +749,7 @@
   }
 
   document.addEventListener('click', function (e) {
-    var link = e.target.closest && e.target.closest('#buying-requests .req-period-tabs a, #buying-requests .req-step');
+    var link = e.target.closest && e.target.closest('#buying-requests .req-range-shortcuts a, #buying-requests .req-step');
     if (!link || e.metaKey || e.ctrlKey || e.shiftKey || e.altKey || e.button !== 0) return;
     var panel = link.closest('#buying-requests');
     if (!panel) return;
@@ -588,14 +833,14 @@
   }
 
   document.addEventListener('click', function (e) {
-    var link = e.target.closest && e.target.closest('a[data-fast-month]');
+    var link = e.target.closest && e.target.closest('a[data-fast-month], a[data-fast-range]');
     if (!link || e.metaKey || e.ctrlKey || e.shiftKey || e.altKey || e.button !== 0) return;
     e.preventDefault();
     loadPageFast(link.href, true);
   });
 
   window.addEventListener('popstate', function () {
-    if (document.querySelector('[data-fast-month]')) loadPageFast(location.href, false);
+    if (document.querySelector('[data-fast-month], [data-fast-range]')) loadPageFast(location.href, false);
   });
 
   function initAll(root) {

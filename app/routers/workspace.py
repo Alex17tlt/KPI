@@ -9,7 +9,7 @@ from sqlalchemy.orm import Session
 from app.db import get_db
 from app.engine import local_date, utcnow
 from app.models import StrategicTask, User
-from app.permissions import can_submit_work, can_view_workspace, ensure, get_department, month_param
+from app.permissions import can_submit_work, can_view_workspace, ensure, get_department, month_from_range, month_param
 from app.security import current_user
 from app.services.actions import add_analysis, ensure_current_month, refresh_spend_from_sheet, submit_task
 from app.services.assignments import (add_strategic_comment, create_work_item, delete_work_item,
@@ -20,7 +20,7 @@ from app.services.attachments import AttachmentHistory, attachment_upload, is_do
 from app.services.daily import open_custom_tasks, overdue_custom_tasks
 from app.services.departments import department_rules, list_departments
 from app.services.months import current_month, find_month, month_list, review_state, rules_of, safe_calc
-from app.services.slack_requests import build_requests_view, month_fulfilment_card
+from app.services.slack_requests import build_requests_view, month_fulfilment_card, month_picker_state
 from app.services.visuals import metric_cards
 from app.web import (flash, form_dict, form_int, read_task_form, remember_admin_view, render,
                      run_action, run_with_attachment)
@@ -61,6 +61,8 @@ def workspace(
     month: str | None = None,
     req_period: str = "month",
     req_date: str | None = None,
+    req_from: str | None = None,
+    req_to: str | None = None,
     req_channel: str = "",
     req_handler: str = "",
     user: User = Depends(current_user),
@@ -69,7 +71,7 @@ def workspace(
     dept = get_department(db, slug)
     ensure(can_view_workspace(user, dept))
     remember_admin_view(request, user, "employee", slug)
-    month = month_param(month, current_month())
+    month = month_from_range(month, req_from, current_month())
     rec = ensure_current_month(db, dept, month)
     spend_sync_error = None
     if rec is not None:
@@ -99,6 +101,7 @@ def workspace(
         "work_base": f"/w/{dept.slug}",
         "work_today": local_date(utcnow(), department_rules(dept).timezone).isoformat(),
         "spend_sync_error": spend_sync_error,
+        "picker": month_picker_state(month),
     }
     if rec is None:
         return render(request, "workspace.html", **ctx)
@@ -139,8 +142,10 @@ def workspace(
             ctx["metric_cards"].append(month_fulfilment_card(db, month))
             ctx["requests_view"] = build_requests_view(
                 db, period=req_period, ref_date=req_date,
+                date_from=req_from, date_to=req_to,
                 channel_id=req_channel, handler_id=req_handler, month_hint=month,
             )
+            ctx["picker"] = month_picker_state(month, ctx["requests_view"])
         ctx["overdue_tasks"] = [r for r in ctx["now_tasks"] if r.status == "overdue"]
         ctx["today_tasks"] = [r for r in ctx["now_tasks"] if r.status != "overdue"]
         ctx["upcoming"] = [

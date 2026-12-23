@@ -1528,15 +1528,94 @@ def _build_column_chart(
     }
 
 
+def _parse_iso_date(raw: str | None) -> date | None:
+    value = (raw or "").strip()
+    if not re.match(r"^\d{4}-\d{2}-\d{2}$", value):
+        return None
+    try:
+        return date.fromisoformat(value)
+    except ValueError:
+        return None
+
+
+def _range_label(start_day: date, end_inclusive: date) -> str:
+    if start_day == end_inclusive:
+        return f"{start_day:%d.%m.%Y}"
+    month = start_day.strftime("%Y-%m")
+    if start_day.day == 1 and end_inclusive == last_date(month) and start_day.month == end_inclusive.month:
+        return f"{month_name(month)} {month[:4]}"
+    if start_day.year == end_inclusive.year:
+        return f"{start_day:%d.%m} — {end_inclusive:%d.%m.%Y}"
+    return f"{start_day:%d.%m.%Y} — {end_inclusive:%d.%m.%Y}"
+
+
+def _shift_range(start_day: date, end_inclusive: date, direction: int) -> tuple[date, date]:
+    month = start_day.strftime("%Y-%m")
+    if start_day.day == 1 and end_inclusive == last_date(month) and start_day.month == end_inclusive.month:
+        shifted = shift_month(month, direction)
+        return first_date(shifted), last_date(shifted)
+    span = (end_inclusive - start_day).days + 1
+    delta = timedelta(days=span * direction)
+    return start_day + delta, end_inclusive + delta
+
+
+def _bounds_payload(
+    period: str,
+    start_day: date,
+    end_day: date,
+    input_value: str,
+    input_type: str,
+) -> dict[str, Any]:
+    end_inclusive = end_day - timedelta(days=1)
+    prev_from, prev_to = _shift_range(start_day, end_inclusive, -1)
+    next_from, next_to = _shift_range(start_day, end_inclusive, 1)
+    n_days = (end_day - start_day).days
+    if n_days <= 1:
+        bucket_unit = "hour"
+    elif n_days <= 45:
+        bucket_unit = "day"
+    else:
+        bucket_unit = "week"
+    return {
+        "period": period,
+        "start_day": start_day,
+        "end_day": end_day,
+        "date_from": start_day.isoformat(),
+        "date_to": end_inclusive.isoformat(),
+        "input_value": input_value,
+        "input_type": input_type,
+        "prev_ref": prev_from.isoformat(),
+        "next_ref": next_from.isoformat(),
+        "prev_from": prev_from.isoformat(),
+        "prev_to": prev_to.isoformat(),
+        "next_from": next_from.isoformat(),
+        "next_to": next_to.isoformat(),
+        "range_label": _range_label(start_day, end_inclusive),
+        "bucket_unit": bucket_unit,
+    }
+
+
 def _parse_period_bounds(
     period: str,
     ref_date: str | None,
     month_hint: str | None,
     now: datetime,
-) -> tuple[str, date, date, str, str, str, str, str]:
-    """Return (period, start_day, end_day_exclusive, input_value, prev_ref, next_ref, range_label, input_type)."""
+    date_from: str | None = None,
+    date_to: str | None = None,
+) -> dict[str, Any]:
+    """Resolve a day/week/month/custom range into inclusive dates and chart metadata."""
     zone_name = settings.TIMEZONE
     today = local_date(now, zone_name)
+    start = _parse_iso_date(date_from)
+    end = _parse_iso_date(date_to)
+    if start or end:
+        start = start or end
+        end = end or start
+        assert start is not None and end is not None
+        if start > end:
+            start, end = end, start
+        return _bounds_payload("range", start, end + timedelta(days=1), start.isoformat(), "date")
+
     norm_period = period if period in ("day", "week", "month") else "month"
     raw_ref = (ref_date or "").strip()
 
@@ -1550,35 +1629,49 @@ def _parse_period_bounds(
             m = today.strftime("%Y-%m")
         start_day = first_date(m)
         end_day = last_date(m) + timedelta(days=1)
-        prev_ref = shift_month(m, -1)
-        next_ref = shift_month(m, 1)
-        label = f"{month_name(m)} {m[:4]}"
-        return norm_period, start_day, end_day, m, prev_ref, next_ref, label, "month"
+        return _bounds_payload(norm_period, start_day, end_day, m, "month")
 
     anchor = today
-    if re.match(r"^\d{4}-\d{2}-\d{2}$", raw_ref):
-        try:
-            anchor = date.fromisoformat(raw_ref)
-        except ValueError:
-            anchor = today
+    parsed_ref = _parse_iso_date(raw_ref)
+    if parsed_ref is not None:
+        anchor = parsed_ref
     elif re.match(r"^\d{4}-(0[1-9]|1[0-2])$", raw_ref):
         anchor = first_date(raw_ref)
 
     if norm_period == "week":
         start_day = anchor - timedelta(days=anchor.weekday())
         end_day = start_day + timedelta(days=7)
-        prev_ref = (start_day - timedelta(days=7)).isoformat()
-        next_ref = (start_day + timedelta(days=7)).isoformat()
-        last_d = end_day - timedelta(days=1)
-        label = f"{start_day:%d.%m} — {last_d:%d.%m.%Y}"
-        return norm_period, start_day, end_day, start_day.isoformat(), prev_ref, next_ref, label, "date"
+        return _bounds_payload(norm_period, start_day, end_day, start_day.isoformat(), "date")
 
     start_day = anchor
     end_day = anchor + timedelta(days=1)
-    prev_ref = (start_day - timedelta(days=1)).isoformat()
-    next_ref = (start_day + timedelta(days=1)).isoformat()
-    label = f"{start_day:%d.%m.%Y}"
-    return norm_period, start_day, end_day, start_day.isoformat(), prev_ref, next_ref, label, "date"
+    return _bounds_payload(norm_period, start_day, end_day, start_day.isoformat(), "date")
+
+
+def month_picker_state(month: str, requests_view: dict[str, Any] | None = None) -> dict[str, str]:
+    """Header picker values: request range when present, otherwise the KPI month."""
+    if requests_view:
+        return {
+            "date_from": requests_view["date_from"],
+            "date_to": requests_view["date_to"],
+            "range_label": requests_view["range_label"],
+            "prev_from": requests_view["prev_from"],
+            "prev_to": requests_view["prev_to"],
+            "next_from": requests_view["next_from"],
+            "next_to": requests_view["next_to"],
+        }
+    start_day = first_date(month)
+    end_inclusive = last_date(month)
+    payload = _bounds_payload("month", start_day, end_inclusive + timedelta(days=1), month, "month")
+    return {
+        "date_from": payload["date_from"],
+        "date_to": payload["date_to"],
+        "range_label": payload["range_label"],
+        "prev_from": payload["prev_from"],
+        "prev_to": payload["prev_to"],
+        "next_from": payload["next_from"],
+        "next_to": payload["next_to"],
+    }
 
 
 def _month_bounds_ts(month: str) -> tuple[float, float]:
@@ -1646,6 +1739,8 @@ def build_requests_view(
     *,
     period: str = "month",
     ref_date: str | None = None,
+    date_from: str | None = None,
+    date_to: str | None = None,
     channel_id: str = "",
     handler_id: str = "",
     month_hint: str | None = None,
@@ -1655,9 +1750,23 @@ def build_requests_view(
     """Build complete filterable view-model for `_sec_requests.html` (no % fulfilled metric)."""
     current = now or utcnow()
     zone = tz(settings.TIMEZONE)
-    norm_period, start_day, end_day, input_value, prev_ref, next_ref, range_label, input_type = (
-        _parse_period_bounds(period, ref_date, month_hint, current)
+    today = local_date(current, settings.TIMEZONE)
+    week_from = today - timedelta(days=today.weekday())
+    week_to = week_from + timedelta(days=6)
+    month_from = today.replace(day=1)
+    month_to = last_date(today.strftime("%Y-%m"))
+    bounds = _parse_period_bounds(
+        period, ref_date, month_hint, current, date_from=date_from, date_to=date_to,
     )
+    norm_period = bounds["period"]
+    start_day = bounds["start_day"]
+    end_day = bounds["end_day"]
+    input_value = bounds["input_value"]
+    prev_ref = bounds["prev_ref"]
+    next_ref = bounds["next_ref"]
+    range_label = bounds["range_label"]
+    input_type = bounds["input_type"]
+    bucket_unit = bounds["bucket_unit"]
     start_dt = datetime(start_day.year, start_day.month, start_day.day, tzinfo=zone)
     end_dt = datetime(end_day.year, end_day.month, end_day.day, tzinfo=zone)
     start_ts = start_dt.timestamp()
@@ -1740,7 +1849,7 @@ def build_requests_view(
     }
 
     # Build time buckets
-    if norm_period == "day":
+    if bucket_unit == "hour":
         bucket_defs = [
             (h, f"{h:02d}", f"{start_day:%d.%m} {h:02d}:00–{h:02d}:59")
             for h in range(24)
@@ -1748,20 +1857,32 @@ def build_requests_view(
 
         def bucket_key(ts_val: float) -> int:
             return datetime.fromtimestamp(ts_val, tz=zone).hour
-    elif norm_period == "week":
+    elif bucket_unit == "week":
         bucket_defs = []
-        for offset in range(7):
-            d = start_day + timedelta(days=offset)
-            bucket_defs.append((d.isoformat(), _WEEKDAYS_SHORT[offset], f"{_WEEKDAYS_SHORT[offset]}, {d:%d.%m}"))
+        week_start = start_day - timedelta(days=start_day.weekday())
+        last_day = end_day - timedelta(days=1)
+        while week_start <= last_day:
+            week_end = week_start + timedelta(days=6)
+            bucket_defs.append((
+                week_start.isoformat(),
+                f"{week_start:%d.%m}",
+                f"{week_start:%d.%m} — {week_end:%d.%m.%Y}",
+            ))
+            week_start += timedelta(days=7)
 
         def bucket_key(ts_val: float) -> str:
-            return datetime.fromtimestamp(ts_val, tz=zone).date().isoformat()
+            day = datetime.fromtimestamp(ts_val, tz=zone).date()
+            return (day - timedelta(days=day.weekday())).isoformat()
     else:
         n_days = (end_day - start_day).days
         bucket_defs = []
         for offset in range(n_days):
             d = start_day + timedelta(days=offset)
-            bucket_defs.append((d.isoformat(), str(d.day), f"{d:%d.%m.%Y}"))
+            label = _WEEKDAYS_SHORT[d.weekday()] if n_days <= 7 else str(d.day)
+            full_label = (
+                f"{_WEEKDAYS_SHORT[d.weekday()]}, {d:%d.%m}" if n_days <= 7 else f"{d:%d.%m.%Y}"
+            )
+            bucket_defs.append((d.isoformat(), label, full_label))
 
         def bucket_key(ts_val: float) -> str:
             return datetime.fromtimestamp(ts_val, tz=zone).date().isoformat()
@@ -1795,7 +1916,7 @@ def build_requests_view(
     volume_chart = _build_column_chart(buckets, "created_count", kind="count")
     speed_chart = _build_column_chart(
         buckets,
-        "avg_resolution_seconds",
+        "median_resolution_seconds",
         kind="duration",
     )
 
@@ -1814,9 +1935,12 @@ def build_requests_view(
             f"(глубина проверки: {_days_ru(lookback_days)}). Более ранние заявки не хранятся."
         )
         if start_day <= recording_start_day < end_day:
-            marker_key = (
-                str(recording_start_dt.hour) if norm_period == "day" else recording_start_day.isoformat()
-            )
+            if bucket_unit == "hour":
+                marker_key = str(recording_start_dt.hour)
+            elif bucket_unit == "week":
+                marker_key = (recording_start_day - timedelta(days=recording_start_day.weekday())).isoformat()
+            else:
+                marker_key = recording_start_day.isoformat()
             marker_label = (
                 f"с {recording_start_dt:%H:%M}" if norm_period == "day" else f"с {recording_start_day:%d.%m}"
             )
@@ -1950,6 +2074,18 @@ def build_requests_view(
         "prev_ref": prev_ref,
         "next_ref": next_ref,
         "range_label": range_label,
+        "date_from": bounds["date_from"],
+        "date_to": bounds["date_to"],
+        "prev_from": bounds["prev_from"],
+        "prev_to": bounds["prev_to"],
+        "next_from": bounds["next_from"],
+        "next_to": bounds["next_to"],
+        "bucket_unit": bucket_unit,
+        "today": today.isoformat(),
+        "week_from": week_from.isoformat(),
+        "week_to": week_to.isoformat(),
+        "month_from": month_from.isoformat(),
+        "month_to": month_to.isoformat(),
         "channel_id": sel_channel,
         "handler_id": sel_handler,
         "stats": stats,
