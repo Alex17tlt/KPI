@@ -114,6 +114,11 @@ def test_requests_page_requires_login_and_works_for_other_dept_employee(ui_env):
     assert "Заявки баинга" in body
     assert "Подробная статистика по заявкам" in body
     assert '<details class="card req-panel" id="buying-requests"' in body
+    assert "Среднее время решения" in body
+    assert "Медиана решения" not in body
+    assert "Первый ответ (среднее)" not in body
+    assert 'href="#unresolved-requests"' in body
+    assert "Сейчас в работе" in body
     assert "#группа-nzd" in body and "#группа-rdp" in body
     assert "Олеся" in body and "Иван" in body
     assert "80 000" not in body and "0,25%" not in body
@@ -200,6 +205,13 @@ def test_requests_panel_endpoint_and_unresolved_block(ui_env):
     assert "Сотрудник ещё не ответил в треде" in unresolved_html
     assert 'href="slack://channel?team=T09T15BDACQ&amp;id=C1&amp;message=3"' in unresolved_html
     assert "Открыть" in unresolved_html
+    slack_at = unresolved_html.find('href="slack://channel?team=T09T15BDACQ&amp;id=C1&amp;message=3"')
+    text_at = unresolved_html.find("Селфи по аккаунту")
+    assert 0 <= slack_at < text_at
+    assert "Медиана" not in body
+    assert "мед." not in body
+    assert "Первый ответ (среднее)" not in body
+    assert 'href="#unresolved-requests"' in body
     recent_html = body.split('id="recent-requests"', 1)[1]
     assert "Почему не решено" in recent_html
     assert "Сотрудник ещё не ответил в треде" in recent_html

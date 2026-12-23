@@ -47,9 +47,7 @@
     <div class="stat-main"><b>{{ st.created_count }}</b><span>Заявок за период</span></div>
     <div class="stat-main"><b>{{ st.resolved_count }}</b><span>Решено за период</span></div>
     <div><b>{{ st.avg_resolution_seconds | dur }}</b><span>Среднее время решения</span></div>
-    <div><b>{{ st.median_resolution_seconds | dur }}</b><span>Медиана решения</span></div>
-    <div><b>{{ st.avg_first_response_seconds | dur }}</b><span>Первый ответ (среднее)</span></div>
-    <div><b>{{ st.open_count }}</b><span>Сейчас в работе</span></div>
+    <a class="req-stat-link" href="#unresolved-requests"><b>{{ st.open_count }}</b><span>Сейчас в работе</span></a>
   </div>
 
   <div class="req-charts">
@@ -111,17 +109,13 @@
             <g class="req-bar-group" tabindex="0"
                data-tip-title="{{ b.full_label }}"
                data-tip-val="{{ b.avg_resolution_seconds | dur }}"
-               data-tip-sub="{% if b.resolved_count %}решено: {{ b.resolved_count }} · медиана: {{ b.median_resolution_seconds | dur }}{% else %}решений не было{% endif %}">
+               data-tip-sub="{% if b.resolved_count %}решено: {{ b.resolved_count }}{% else %}решений не было{% endif %}">
               {% if b.path %}<path d="{{ b.path }}" class="req-bar"/>{% endif %}
               {% if b.show_peak %}<text x="{{ b.cx }}" y="{{ b.y - 6 }}" text-anchor="middle" class="req-val">{{ b.avg_resolution_seconds | dur }}</text>{% endif %}
               {% if b.show_x %}<text x="{{ b.cx }}" y="{{ sc.bottom + 18 }}" text-anchor="middle" class="req-axis">{{ b.label }}</text>{% endif %}
               <rect x="{{ b.hit_x }}" y="{{ sc.top }}" width="{{ b.hit_w }}" height="{{ sc.bottom - sc.top }}" class="req-hit"/>
             </g>
           {% endfor %}
-          {% if sc.ref_y is not none %}
-            <line x1="{{ sc.left }}" y1="{{ sc.ref_y }}" x2="{{ sc.right }}" y2="{{ sc.ref_y }}" class="req-ref-line"/>
-            <text x="{{ sc.right }}" y="{{ sc.ref_y - 5 }}" text-anchor="end" class="req-ref-label">Медиана {{ sc.ref_val | dur }}</text>
-          {% endif %}
         </svg>
         <div class="req-tooltip" role="status" aria-live="polite" hidden></div>
         {% if not sc.has_data %}<p class="req-empty-note muted small">Нет решённых заявок за выбранный период.</p>{% endif %}
@@ -130,10 +124,10 @@
         <summary>Таблица</summary>
         <div class="scroll">
           <table class="req-table">
-            <thead><tr><th>Период</th><th class="num">Решено</th><th class="num">Среднее</th><th class="num">Медиана</th></tr></thead>
+            <thead><tr><th>Период</th><th class="num">Решено</th><th class="num">Среднее</th></tr></thead>
             <tbody>
             {% for b in rv.buckets %}
-              <tr><td>{{ b.full_label }}</td><td class="num">{{ b.resolved_count }}</td><td class="num">{{ b.avg_resolution_seconds | dur }}</td><td class="num">{{ b.median_resolution_seconds | dur }}</td></tr>
+              <tr><td>{{ b.full_label }}</td><td class="num">{{ b.resolved_count }}</td><td class="num">{{ b.avg_resolution_seconds | dur }}</td></tr>
             {% endfor %}
             </tbody>
           </table>
@@ -151,7 +145,7 @@
         <li>
           <div class="req-meter-top">
             <span class="req-meter-name">{{ h.name }}</span>
-            <span class="req-meter-val"><b>{{ h.resolved_count }}</b> <span class="muted small">· ср. {{ h.avg_resolution_seconds | dur }} · мед. {{ h.median_resolution_seconds | dur }}</span></span>
+            <span class="req-meter-val"><b>{{ h.resolved_count }}</b> <span class="muted small">· ср. {{ h.avg_resolution_seconds | dur }}</span></span>
           </div>
           <div class="req-meter-track"><span class="req-meter-fill" style="width: {{ h.bar_pct }}%"></span></div>
         </li>
@@ -182,30 +176,30 @@
     <summary>Нерешенные задачи <span class="muted">({{ rv.open_requests | length }})</span></summary>
     {% if rv.open_requests %}
     <div class="scroll">
-      <table class="req-table">
+      <table class="req-table req-unresolved-table">
         <thead>
           <tr>
             <th>Дата</th>
+            <th>Slack</th>
             <th class="num">В работе</th>
             <th>Чат</th>
             <th>Автор</th>
             <th>Сотрудник</th>
             <th>Запрос</th>
             <th>Почему не решено</th>
-            <th>Slack</th>
           </tr>
         </thead>
         <tbody>
         {% for r in rv.open_requests %}
           <tr>
             <td class="req-nowrap">{{ r.created_label }}</td>
+            <td class="req-nowrap"><a href="{{ r.slack_url }}" target="_blank" rel="noopener">Открыть</a></td>
             <td class="num req-nowrap">{{ r.age_seconds | dur }}</td>
             <td class="req-nowrap">{{ r.channel_name }}</td>
             <td class="req-nowrap">{{ r.requester_name }}</td>
             <td class="req-nowrap">{{ r.handler_name }}</td>
             <td class="req-text-cell">{{ r.text }}</td>
             <td class="req-text-cell">{{ r.open_reason or "—" }}</td>
-            <td class="req-nowrap"><a href="{{ r.slack_url }}" target="_blank" rel="noopener">Открыть</a></td>
           </tr>
         {% endfor %}
         </tbody>

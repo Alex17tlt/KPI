@@ -38,7 +38,7 @@
       });
     })();
   </script>
-  <link rel="stylesheet" href="/static/app.css?v=20261222-2">
+  <link rel="stylesheet" href="/static/app.css?v=20261223-2">
 </head>
 <body>
 {% if impersonating and user %}
@@ -123,16 +123,18 @@
         panes.forEach(function (p) { p.querySelectorAll(':scope > details.card').forEach(function (d) { d.open = true; }); });
       }
       if (el && el.tagName === 'DETAILS') el.open = true;
-      if (pane && pane.closest('.founder-view')) {
-        for (var parent = el.parentElement; parent && parent !== pane; parent = parent.parentElement) {
+      if (el) {
+        for (var parent = el.parentElement; parent; parent = parent.parentElement) {
           if (parent.tagName === 'DETAILS') parent.open = true;
         }
-        // The native fragment jump may occur while the destination pane is hidden.
-        requestAnimationFrame(function () {
-          if (location.hash !== hash) return;
-          var header = document.querySelector('.top');
-          window.scrollBy(0, el.getBoundingClientRect().top - header.offsetHeight - 12);
-        });
+        // Native fragment jump can run before nested details are opened.
+        if (!workspaceTabLink(hash)) {
+          requestAnimationFrame(function () {
+            if (location.hash !== hash) return;
+            var header = document.querySelector('.top');
+            window.scrollBy(0, el.getBoundingClientRect().top - header.offsetHeight - 12);
+          });
+        }
       }
     }
     // Workspace tiles share ids with their sections, so a plain #tab-tasks click
@@ -167,8 +169,15 @@
       openTarget();
       pinWorkspaceTab();
     });
+    document.addEventListener('click', function (e) {
+      var link = e.target.closest && e.target.closest('a.req-stat-link[href="#unresolved-requests"]');
+      if (!link || e.metaKey || e.ctrlKey || e.shiftKey || e.altKey || e.button !== 0) return;
+      e.preventDefault();
+      if (location.hash !== '#unresolved-requests') history.pushState(null, '', '#unresolved-requests');
+      openTarget();
+    });
   })();
 </script>
-<script src="/static/vx.js?v=20261222-2" defer></script>
+<script src="/static/vx.js?v=20261223-2" defer></script>
 </body>
 </html>

@@ -1771,7 +1771,6 @@ def build_requests_view(
         buckets,
         "avg_resolution_seconds",
         kind="duration",
-        ref_line_val=stats["median_resolution_seconds"],
     )
 
     # Breakdowns

@@ -539,7 +539,7 @@ details.sub-fold > summary + * { margin-top: var(--sp-4); }
 
 /* ── stat tiles (employee summary) ── */
 .stats { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: var(--sp-3); margin: 0 0 var(--sp-4); }
-.stats > div { background: var(--subtle); border-radius: var(--radius-sm); padding: var(--sp-3) var(--sp-4); display: flex; flex-direction: column; gap: 2px; }
+.stats > div, .stats > a { background: var(--subtle); border-radius: var(--radius-sm); padding: var(--sp-3) var(--sp-4); display: flex; flex-direction: column; gap: 2px; }
 .stats b { font-size: 22px; line-height: 1.2; }
 .stats .stat-main { background: var(--card); border: 1px solid var(--line); }
 .stats .stat-main b { font-size: 28px; letter-spacing: -.02em; }
@@ -1407,7 +1407,12 @@ textarea.vauto { width: 100%; min-height: 38px; resize: none; overflow: hidden; 
 .req-tab.on { background: var(--card); color: var(--text); box-shadow: var(--shadow-sm); }
 .req-date-nav { display: inline-flex; align-items: center; gap: 4px; }
 .req-step { padding: 5px 10px; font-size: 13px; line-height: 1.2; }
-.req-stats { margin: 0; grid-template-columns: repeat(auto-fit, minmax(140px, 1fr)); }
+.req-stats { margin: 0; grid-template-columns: repeat(auto-fit, minmax(160px, 1fr)); gap: var(--sp-5); }
+.req-stat-link { color: var(--text); text-decoration: none; cursor: pointer; border: 1px solid transparent; }
+.req-stat-link:hover { color: var(--text); text-decoration: none; border-color: var(--line); background: var(--card); }
+.req-stat-link b { color: var(--text); }
+.req-stat-link:focus-visible { outline: 2px solid var(--primary); outline-offset: 2px; }
+#unresolved-requests { scroll-margin-top: 140px; }
 .req-charts { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: var(--sp-4); }
 .req-chart-card { margin: 0; background: var(--subtle); border: 1px solid var(--line-light); border-radius: var(--radius-sm); padding: var(--sp-3) var(--sp-4); display: flex; flex-direction: column; gap: var(--sp-2); min-width: 0; }
 .req-chart-head { display: flex; justify-content: space-between; align-items: baseline; gap: 8px; }
@@ -1448,6 +1453,7 @@ textarea.vauto { width: 100%; min-height: 38px; resize: none; overflow: hidden; 
 .req-table th, .req-table td { padding: 7px 10px; }
 .req-nowrap { white-space: nowrap; }
 .req-text-cell { min-width: 200px; max-width: 420px; color: var(--text-2); }
+.req-unresolved-table .req-text-cell { min-width: 0; max-width: none; }
 .req-breakdowns { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: var(--sp-4); }
 .req-breakdown-card { background: var(--subtle); border: 1px solid var(--line-light); border-radius: var(--radius-sm); padding: var(--sp-3) var(--sp-4); min-width: 0; }
 .req-breakdown-card h3 { margin: 0 0 var(--sp-3); font-size: 14px; font-weight: 600; }
