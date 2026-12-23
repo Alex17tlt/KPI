@@ -196,13 +196,19 @@ def test_requests_panel_endpoint_and_unresolved_block(ui_env):
     assert 'data-req-base="/requests"' in body   # unsafe base sanitized
     assert "Подробная статистика по заявкам" in body
     assert '<details class="card req-panel" id="buying-requests"' in body
+    assert 'class="req-panel-body"' in body
     assert 'id="unresolved-requests"' in body
     assert "Нерешенные задачи" in body
+    assert 'class="req-unresolved-fold"' in body
     unresolved_html = body.split('id="unresolved-requests"', 1)[1].split('id="recent-requests"', 1)[0]
     assert "Селфи по аккаунту" in unresolved_html
     assert "Замените прокси" not in unresolved_html  # already resolved
     assert "Почему не решено" in unresolved_html
     assert "Сотрудник ещё не ответил в треде" in unresolved_html
+    assert "Повторная проверка статусов выполняется каждые" in unresolved_html
+    assert "30 мин" in unresolved_html
+    assert 'class="req-info-note"' in unresolved_html
+    assert unresolved_html.find('class="req-info-note"') < unresolved_html.find("req-unresolved-table")
     assert 'href="slack://channel?team=T09T15BDACQ&amp;id=C1&amp;message=3"' in unresolved_html
     assert "Открыть" in unresolved_html
     slack_at = unresolved_html.find('href="slack://channel?team=T09T15BDACQ&amp;id=C1&amp;message=3"')
@@ -217,6 +223,36 @@ def test_requests_panel_endpoint_and_unresolved_block(ui_env):
     assert "Сотрудник ещё не ответил в треде" in recent_html
     assert 'href="slack://channel?team=T09T15BDACQ&amp;id=C1&amp;message=3"' in recent_html
     assert "Открыть" in recent_html
+
+
+def test_recording_start_marker_and_recheck_interval_from_config(ui_env, monkeypatch):
+    client, s = ui_env
+    _login(client, "admin@x.io")
+    monkeypatch.setattr(settings, "SLACK_BACKFILL_DAYS", 10)
+    monkeypatch.setattr(settings, "SLACK_THREAD_CHECK_INTERVAL_SECONDS", 900)
+
+    fixed_now = datetime(2026, 12, 20, 12, 0, tzinfo=timezone.utc)
+    rv = sr.build_requests_view(s, period="month", ref_date="2026-12", now=fixed_now)
+    assert rv["backfill_days"] == 10
+    assert rv["recording_start_label"] == "10.12.2026"
+    assert "10.12.2026" in rv["recording_start_hint"]
+    assert "10 дней" in rv["recording_start_hint"]
+    assert rv["volume_chart"]["start_marker"] is not None
+    assert rv["volume_chart"]["start_marker"]["label"] == "с 10.12"
+    assert rv["recheck_interval_seconds"] == 900
+
+    # When viewing a month before the cutoff, no SVG marker is drawn, but label/hint remain
+    rv_old = sr.build_requests_view(s, period="month", ref_date="2026-11", now=fixed_now)
+    assert rv_old["recording_start_label"] == "10.12.2026"
+    assert rv_old["volume_chart"]["start_marker"] is None
+
+    # Panel HTML renders the info mark, tooltip, start badge, and configured recheck interval
+    body = client.get("/requests/panel?req_period=month&req_date=2026-12").text
+    assert 'aria-label="Начало записи заявок"' in body
+    assert 'class="info-tip" role="tooltip"' in body
+    assert "10 дней" in body
+    assert "15 мин" in body
+    assert 'class="req-start-badge"' in body
 
 
 def test_modern_month_picker_renders_on_department_page(ui_env):

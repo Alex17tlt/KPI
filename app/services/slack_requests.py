@@ -1422,6 +1422,18 @@ def _chart_axis(max_val: float, *, unit: str = "", as_hours: bool = False) -> tu
     return axis_max, ticks
 
 
+def _days_ru(n: int) -> str:
+    rem100 = abs(n) % 100
+    rem10 = abs(n) % 10
+    if 11 <= rem100 <= 14:
+        return f"{n} дней"
+    if rem10 == 1:
+        return f"{n} день"
+    if 2 <= rem10 <= 4:
+        return f"{n} дня"
+    return f"{n} дней"
+
+
 def _build_column_chart(
     buckets: list[dict[str, Any]],
     value_key: str,
@@ -1773,6 +1785,54 @@ def build_requests_view(
         kind="duration",
     )
 
+    # Recording window start (mirrors backfill & retention cutoff)
+    lookback_days = max(0, int(settings.SLACK_BACKFILL_DAYS))
+    recording_start_label = ""
+    recording_start_hint = ""
+    start_marker: dict[str, Any] | None = None
+    if lookback_days > 0:
+        recording_start_ts = _request_window_cutoff(days=lookback_days, now=current.timestamp())
+        recording_start_dt = datetime.fromtimestamp(recording_start_ts, tz=zone)
+        recording_start_day = recording_start_dt.date()
+        recording_start_label = recording_start_day.strftime("%d.%m.%Y")
+        recording_start_hint = (
+            f"Запись заявок ведётся с {recording_start_label} "
+            f"(глубина проверки: {_days_ru(lookback_days)}). Более ранние заявки не хранятся."
+        )
+        if start_day <= recording_start_day < end_day:
+            marker_key = (
+                str(recording_start_dt.hour) if norm_period == "day" else recording_start_day.isoformat()
+            )
+            marker_label = (
+                f"с {recording_start_dt:%H:%M}" if norm_period == "day" else f"с {recording_start_day:%d.%m}"
+            )
+            peak_bar = next((b for b in volume_chart["bars"] if b["show_peak"]), None)
+            for b in volume_chart["bars"]:
+                if b["key"] == marker_key:
+                    mx = float(b["hit_x"])
+                    right = float(volume_chart["right"])
+                    if mx > right - 72:
+                        anchor, label_x = "end", round(mx - 4, 1)
+                    else:
+                        anchor, label_x = "start", round(mx + 4, 1)
+                    label_y = round(float(volume_chart["top"]) - 6, 1)
+                    if (
+                        peak_bar is not None
+                        and abs(float(peak_bar["cx"]) - mx) < 56
+                        and float(peak_bar["y"]) <= float(volume_chart["top"]) + 16
+                    ):
+                        label_y = round(float(volume_chart["top"]) + 12, 1)
+                    start_marker = {
+                        "x": round(mx, 1),
+                        "label": marker_label,
+                        "label_x": label_x,
+                        "label_y": label_y,
+                        "anchor": anchor,
+                        "tooltip": recording_start_hint,
+                    }
+                    break
+    volume_chart["start_marker"] = start_marker
+
     # Breakdowns
     handler_durs: dict[str, list[float]] = defaultdict(list)
     for r in resolved_rows:
@@ -1886,6 +1946,10 @@ def build_requests_view(
         "recent": recent,
         "channels": channels,
         "handlers": handlers,
+        "backfill_days": lookback_days,
+        "recording_start_label": recording_start_label,
+        "recording_start_hint": recording_start_hint,
+        "recheck_interval_seconds": max(0, int(settings.SLACK_THREAD_CHECK_INTERVAL_SECONDS)),
     }
 
 

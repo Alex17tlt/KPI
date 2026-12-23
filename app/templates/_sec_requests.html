@@ -8,6 +8,7 @@
 <details class="card req-panel" id="buying-requests" aria-labelledby="req-panel-title"
          data-req-base="{{ base }}" data-req-month="{{ req_month or '' }}">
   <summary class="h2" id="req-panel-title">Подробная статистика по заявкам</summary>
+  <div class="req-panel-body">
   <p class="muted small req-range">
     {{ rv.range_label }}{% if rv.handler_id %} · фильтр по сотруднику{% endif %}{% if rv.channel_id %} · фильтр по чату{% endif %}
   </p>
@@ -54,8 +55,18 @@
     {% set vc = rv.volume_chart %}
     <figure class="req-chart-card">
       <div class="req-chart-head">
-        <h3>Количество заявок</h3>
-        <span class="muted small">по {{ 'часам' if rv.period == 'day' else 'дням' }}</span>
+        <span class="req-chart-title">
+          <h3>Количество заявок</h3>
+          {% if rv.recording_start_hint %}
+          <span class="info-mark" tabindex="0" aria-label="Начало записи заявок">
+            <svg viewBox="0 0 16 16" aria-hidden="true"><circle cx="8" cy="8" r="6.25" fill="none" stroke="currentColor" stroke-width="1.4"/><path d="M8 7.15V11.1" stroke="currentColor" stroke-width="1.4" stroke-linecap="round"/><circle cx="8" cy="5" r=".85" fill="currentColor"/></svg>
+            <span class="info-tip" role="tooltip">{{ rv.recording_start_hint }}</span>
+          </span>
+          {% endif %}
+        </span>
+        <span class="req-chart-meta muted small">
+          {% if rv.recording_start_label %}<span class="req-start-badge">с {{ rv.recording_start_label }}</span> · {% endif %}по {{ 'часам' if rv.period == 'day' else 'дням' }}
+        </span>
       </div>
       <div class="req-chart-wrap" data-req-chart>
         <svg viewBox="0 0 {{ vc.svg_w }} {{ vc.svg_h }}" class="req-svg" role="img" aria-label="Количество заявок за {{ rv.range_label }}">
@@ -63,6 +74,13 @@
             <line x1="{{ vc.left }}" y1="{{ t.y }}" x2="{{ vc.right }}" y2="{{ t.y }}" class="req-grid"/>
             <text x="{{ vc.left - 8 }}" y="{{ t.y + 4 }}" text-anchor="end" class="req-axis">{{ t.label }}</text>
           {% endfor %}
+          {% if vc.start_marker %}
+            <g class="req-start-marker">
+              <title>{{ vc.start_marker.tooltip }}</title>
+              <line x1="{{ vc.start_marker.x }}" y1="{{ vc.top - 2 }}" x2="{{ vc.start_marker.x }}" y2="{{ vc.bottom }}" class="req-start-line"/>
+              <text x="{{ vc.start_marker.label_x }}" y="{{ vc.start_marker.label_y }}" text-anchor="{{ vc.start_marker.anchor }}" class="req-start-label">{{ vc.start_marker.label }}</text>
+            </g>
+          {% endif %}
           {% for b in vc.bars %}
             <g class="req-bar-group" tabindex="0"
                data-tip-title="{{ b.full_label }}"
@@ -172,40 +190,57 @@
     </div>
   </div>
 
-  <details class="req-recent-fold" id="unresolved-requests">
-    <summary>Нерешенные задачи <span class="muted">({{ rv.open_requests | length }})</span></summary>
-    {% if rv.open_requests %}
-    <div class="scroll">
-      <table class="req-table req-unresolved-table">
-        <thead>
-          <tr>
-            <th>Дата</th>
-            <th>Slack</th>
-            <th class="num">В работе</th>
-            <th>Чат</th>
-            <th>Автор</th>
-            <th>Сотрудник</th>
-            <th>Запрос</th>
-            <th>Почему не решено</th>
-          </tr>
-        </thead>
-        <tbody>
-        {% for r in rv.open_requests %}
-          <tr>
-            <td class="req-nowrap">{{ r.created_label }}</td>
-            <td class="req-nowrap"><a href="{{ r.slack_url }}" target="_blank" rel="noopener">Открыть</a></td>
-            <td class="num req-nowrap">{{ r.age_seconds | dur }}</td>
-            <td class="req-nowrap">{{ r.channel_name }}</td>
-            <td class="req-nowrap">{{ r.requester_name }}</td>
-            <td class="req-nowrap">{{ r.handler_name }}</td>
-            <td class="req-text-cell">{{ r.text }}</td>
-            <td class="req-text-cell">{{ r.open_reason or "—" }}</td>
-          </tr>
-        {% endfor %}
-        </tbody>
-      </table>
+  <details class="req-unresolved-fold{{ ' is-clear' if not rv.open_requests }}" id="unresolved-requests">
+    <summary>
+      {% if rv.open_requests %}
+      <svg class="req-fold-ico" viewBox="0 0 16 16" aria-hidden="true"><path d="M8 2 14.5 13.5h-13L8 2Z" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linejoin="round"/><path d="M8 6.4v3.4" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/><circle cx="8" cy="11.6" r=".85" fill="currentColor"/></svg>
+      {% else %}
+      <svg class="req-fold-ico" viewBox="0 0 16 16" aria-hidden="true"><circle cx="8" cy="8" r="6.25" fill="none" stroke="currentColor" stroke-width="1.4"/><path d="M5.2 8.2 7.1 10.1 11 6" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></svg>
+      {% endif %}
+      <span class="req-unresolved-title">Нерешенные задачи</span>
+      <span class="count-pill{{ ' count-warn' if rv.open_requests else '' }}">{{ rv.open_requests | length }}</span>
+      <span class="req-fold-hint"></span>
+    </summary>
+    <div class="req-unresolved-body">
+      {% if rv.recheck_interval_seconds %}
+      <p class="req-info-note">
+        <svg viewBox="0 0 16 16" aria-hidden="true"><circle cx="8" cy="8" r="6.25" fill="none" stroke="currentColor" stroke-width="1.4"/><path d="M8 7.15V11.1" stroke="currentColor" stroke-width="1.4" stroke-linecap="round"/><circle cx="8" cy="5" r=".85" fill="currentColor"/></svg>
+        <span>Повторная проверка статусов выполняется каждые <b>{{ rv.recheck_interval_seconds | dur }}</b>.</span>
+      </p>
+      {% endif %}
+      {% if rv.open_requests %}
+      <div class="scroll">
+        <table class="req-table req-unresolved-table">
+          <thead>
+            <tr>
+              <th>Дата</th>
+              <th>Slack</th>
+              <th class="num">В работе</th>
+              <th>Чат</th>
+              <th>Автор</th>
+              <th>Сотрудник</th>
+              <th>Запрос</th>
+              <th>Почему не решено</th>
+            </tr>
+          </thead>
+          <tbody>
+          {% for r in rv.open_requests %}
+            <tr>
+              <td class="req-nowrap">{{ r.created_label }}</td>
+              <td class="req-nowrap"><a href="{{ r.slack_url }}" target="_blank" rel="noopener">Открыть</a></td>
+              <td class="num req-nowrap">{{ r.age_seconds | dur }}</td>
+              <td class="req-nowrap">{{ r.channel_name }}</td>
+              <td class="req-nowrap">{{ r.requester_name }}</td>
+              <td class="req-nowrap">{{ r.handler_name }}</td>
+              <td class="req-text-cell">{{ r.text }}</td>
+              <td class="req-text-cell">{{ r.open_reason or "—" }}</td>
+            </tr>
+          {% endfor %}
+          </tbody>
+        </table>
+      </div>
+      {% else %}<p class="muted small req-no-open">Нерешённых заявок нет ✓</p>{% endif %}
     </div>
-    {% else %}<p class="muted small">Нерешённых заявок нет ✓</p>{% endif %}
   </details>
 
   <details class="req-recent-fold" id="recent-requests">
@@ -251,4 +286,5 @@
     </div>
     {% else %}<p class="muted small">Заявок за выбранный период нет.</p>{% endif %}
   </details>
+  </div>
 </details>
