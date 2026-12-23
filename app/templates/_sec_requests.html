@@ -47,7 +47,7 @@
   <div class="stats req-stats">
     <div class="stat-main"><b>{{ st.created_count }}</b><span>Заявок за период</span></div>
     <div class="stat-main"><b>{{ st.resolved_count }}</b><span>Решено за период</span></div>
-    <div><b>{{ st.avg_resolution_seconds | dur }}</b><span>Среднее время решения</span></div>
+    <div><b>{{ st.median_resolution_seconds | dur }}</b><span>Среднее время решения</span></div>
     <a class="req-stat-link" href="#unresolved-requests"><b>{{ st.open_count }}</b><span>Сейчас в работе</span></a>
   </div>
 
