@@ -26,11 +26,6 @@
   {% if k.has_kpi or k.task_adjustments %}<div><b>{{ k.penalties_raw|num }} {{ rules.currency }}</b><span>штрафы{% if k.penalties_applied != k.penalties_raw %}, применено {{ k.penalties_applied|num }}{% endif %}</span></div>{% endif %}
   {% if k.needs_tasks %}<div><b>{{ k.completed_count }}/{{ k.total_tasks }}</b><span>сдано{% if k.overdue_count %}, <span class="bad">просрочено {{ k.overdue_count }}</span>{% endif %}</span></div>{% endif %}
 </div>
-<p>
-  <span class="tag {{ 'good' if final else 'warn' }}">{{ 'Итог подтверждён' if final else 'Предварительно' }}</span>
-  {% if rules.draft %}<span class="tag bad">Черновик правил</span>{% endif %}
-  <span class="muted">{{ rules.title }}</span>
-</p>
 {% endmacro %}
 
 {% macro blocks_table(k) %}
@@ -118,7 +113,7 @@
 <div class="blocks-v">
   {% for c in cards %}
   <div class="bv">
-    <div class="bv-head"><span class="bv-name">{{ c.label }}{% if c.derived %} <small class="muted">· расчётный</small>{% endif %}</span> <span class="pill {{ c.status }}">{{ c.label_text }}</span></div>
+    <div class="bv-head"><span class="bv-name">{{ c.label }}{% if c.derived %} <small class="muted">· расчётный</small>{% endif %}</span>{% if c.label_text != 'Вне норматива' %} <span class="pill {{ c.status }}">{{ c.label_text }}</span>{% endif %}</div>
     {% if c.pct is not none %}<div class="bv-bar"><span class="{{ c.status }}" style="width: {{ c.pct }}%"></span></div>{% endif %}
     <div class="bv-foot">
       <span><b>{% if c.value is none %}—{% else %}{{ c.value|num }} {{ c.unit }}{% endif %}</b>

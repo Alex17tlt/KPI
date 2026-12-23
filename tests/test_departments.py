@@ -311,6 +311,8 @@ def test_accounting_department_end_to_end(client, db, admin, monkeypatch):
     assert "Подробная статистика по заявкам" in ws.text
     assert "Выполнение заявок баинга" in ws.text
     assert 'data-pane="forecast"' not in ws.text
+    assert "Предварительно" not in ws.text
+    assert "Вне норматива" not in ws.text
     client.cookies.clear()
     _login(client, "a@x.io")
     dash = client.get("/dashboard").text

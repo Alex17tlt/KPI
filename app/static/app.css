@@ -1407,7 +1407,7 @@ textarea.vauto { width: 100%; min-height: 38px; resize: none; overflow: hidden; 
 .req-tab.on { background: var(--card); color: var(--text); box-shadow: var(--shadow-sm); }
 .req-date-nav { display: inline-flex; align-items: center; gap: 4px; }
 .req-step { padding: 5px 10px; font-size: 13px; line-height: 1.2; }
-.req-stats { margin: 0; grid-template-columns: repeat(auto-fit, minmax(160px, 1fr)); gap: var(--sp-5); }
+.req-stats { margin: 0 0 var(--sp-2); grid-template-columns: repeat(auto-fit, minmax(160px, 1fr)); gap: var(--sp-8); }
 .req-stat-link { color: var(--text); text-decoration: none; cursor: pointer; border: 1px solid transparent; }
 .req-stat-link:hover { color: var(--text); text-decoration: none; border-color: var(--line); background: var(--card); }
 .req-stat-link b { color: var(--text); }
