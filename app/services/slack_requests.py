@@ -1110,6 +1110,15 @@ def _median(values: list[float]) -> float | None:
     return statistics.median(values) if values else None
 
 
+def _resolution_seconds(req: AccountRequest) -> float | None:
+    """Return measured resolution duration, excluding backfilled reactions without a real timestamp."""
+    if req.resolved_at is None:
+        return None
+    if req.resolved_by == "reaction" and req.resolved_at <= req.created_at:
+        return None
+    return max(0.0, req.resolved_at - req.created_at)
+
+
 def get_request_stats(
     db: Session,
     *,
@@ -1144,9 +1153,7 @@ def get_request_stats(
     open_rows = list(db.scalars(open_stmt))
 
     resolution_durations = [
-        max(0.0, r.resolved_at - r.created_at)
-        for r in resolved_rows
-        if r.resolved_at is not None
+        dur for r in resolved_rows if (dur := _resolution_seconds(r)) is not None
     ]
     first_response_durations = [
         max(0.0, r.first_response_at - r.created_at)
@@ -1154,19 +1161,23 @@ def get_request_stats(
         if r.first_response_at is not None
     ]
 
+    handler_counts: dict[str, int] = defaultdict(int)
     handler_durations: dict[str, list[float]] = defaultdict(list)
     for r in resolved_rows:
         if r.handler_id and r.resolved_at is not None:
-            handler_durations[r.handler_id].append(max(0.0, r.resolved_at - r.created_at))
+            handler_counts[r.handler_id] += 1
+            dur = _resolution_seconds(r)
+            if dur is not None:
+                handler_durations[r.handler_id].append(dur)
 
     by_handler = [
         {
             "handler_id": hid,
-            "resolved_count": len(durs),
-            "avg_resolution_seconds": _avg(durs),
-            "median_resolution_seconds": _median(durs),
+            "resolved_count": count,
+            "avg_resolution_seconds": _avg(handler_durations.get(hid, [])),
+            "median_resolution_seconds": _median(handler_durations.get(hid, [])),
         }
-        for hid, durs in handler_durations.items()
+        for hid, count in handler_counts.items()
     ]
     by_handler.sort(key=lambda item: (-item["resolved_count"], item["handler_id"]))
 
@@ -1711,9 +1722,7 @@ def build_requests_view(
     user_names = resolve_user_names(user_ids_needed, client=client)
 
     resolution_durations = [
-        max(0.0, r.resolved_at - r.created_at)
-        for r in resolved_rows
-        if r.resolved_at is not None
+        dur for r in resolved_rows if (dur := _resolution_seconds(r)) is not None
     ]
     first_response_durations = [
         max(0.0, r.first_response_at - r.created_at)
@@ -1758,12 +1767,17 @@ def build_requests_view(
             return datetime.fromtimestamp(ts_val, tz=zone).date().isoformat()
 
     created_by_bucket: dict[Any, int] = defaultdict(int)
+    resolved_count_by_bucket: dict[Any, int] = defaultdict(int)
     resolved_by_bucket: dict[Any, list[float]] = defaultdict(list)
     for r in created_rows:
         created_by_bucket[bucket_key(r.created_at)] += 1
     for r in resolved_rows:
         if r.resolved_at is not None:
-            resolved_by_bucket[bucket_key(r.resolved_at)].append(max(0.0, r.resolved_at - r.created_at))
+            bkey = bucket_key(r.resolved_at)
+            resolved_count_by_bucket[bkey] += 1
+            dur = _resolution_seconds(r)
+            if dur is not None:
+                resolved_by_bucket[bkey].append(dur)
 
     buckets: list[dict[str, Any]] = []
     for key, label, full_label in bucket_defs:
@@ -1773,7 +1787,7 @@ def build_requests_view(
             "label": label,
             "full_label": full_label,
             "created_count": created_by_bucket.get(key, 0),
-            "resolved_count": len(durs),
+            "resolved_count": resolved_count_by_bucket.get(key, 0),
             "avg_resolution_seconds": _avg(durs),
             "median_resolution_seconds": _median(durs),
         })
@@ -1834,22 +1848,26 @@ def build_requests_view(
     volume_chart["start_marker"] = start_marker
 
     # Breakdowns
+    handler_counts: dict[str, int] = defaultdict(int)
     handler_durs: dict[str, list[float]] = defaultdict(list)
     for r in resolved_rows:
         if r.handler_id and r.resolved_at is not None:
-            handler_durs[r.handler_id].append(max(0.0, r.resolved_at - r.created_at))
+            handler_counts[r.handler_id] += 1
+            dur = _resolution_seconds(r)
+            if dur is not None:
+                handler_durs[r.handler_id].append(dur)
 
-    max_handler_cnt = max((len(v) for v in handler_durs.values()), default=0)
+    max_handler_cnt = max(handler_counts.values(), default=0)
     by_handler = [
         {
             "handler_id": hid,
             "name": user_names.get(hid, hid),
-            "resolved_count": len(durs),
-            "bar_pct": round(100.0 * len(durs) / max_handler_cnt, 1) if max_handler_cnt else 0.0,
-            "avg_resolution_seconds": _avg(durs),
-            "median_resolution_seconds": _median(durs),
+            "resolved_count": count,
+            "bar_pct": round(100.0 * count / max_handler_cnt, 1) if max_handler_cnt else 0.0,
+            "avg_resolution_seconds": _avg(handler_durs.get(hid, [])),
+            "median_resolution_seconds": _median(handler_durs.get(hid, [])),
         }
-        for hid, durs in handler_durs.items()
+        for hid, count in handler_counts.items()
     ]
     by_handler.sort(key=lambda item: (-item["resolved_count"], item["name"].lower()))
 
@@ -1884,9 +1902,7 @@ def build_requests_view(
         first_resp = (
             max(0.0, r.first_response_at - r.created_at) if r.first_response_at is not None else None
         )
-        res_dur = (
-            max(0.0, r.resolved_at - r.created_at) if r.resolved_at is not None else None
-        )
+        res_dur = _resolution_seconds(r)
         recent.append({
             "created_label": created_dt.strftime("%d.%m %H:%M"),
             "channel_name": channel_names.get(r.channel_id, r.channel_id),

@@ -1162,4 +1162,52 @@ def test_checkmark_resolution_is_not_overridden_by_later_cancel(db, monkeypatch)
     assert row.resolved_by == "reaction"
 
 
+def test_backfilled_reactions_excluded_from_resolution_averages(db, monkeypatch):
+    base_dt = datetime(2026, 12, 16, 10, 0, tzinfo=timezone.utc)
+    t0 = base_dt.timestamp()
+    monkeypatch.setattr(sr, "_channel_names_cache", {CHAN_1: "#chan-1"})
+    monkeypatch.setattr(sr, "_channel_names_expires", 9e12)
+    monkeypatch.setattr(sr, "_user_names_cache", {WORKER_1: "Олеся", BUYER_1: "Баер 1"})
+    monkeypatch.setattr(sr, "_user_names_expires", {WORKER_1: 9e12, BUYER_1: 9e12})
+
+    db.add_all([
+        # Backfilled reaction (resolved_at == created_at): count it, but exclude from durations
+        AccountRequest(channel_id=CHAN_1, ts="b1", requester_id=BUYER_1, handler_id=WORKER_1,
+                       text="Backfilled check", created_at=t0, resolved_at=t0, resolved_by="reaction"),
+        # Live reaction (resolved_at > created_at): include in durations (600s)
+        AccountRequest(channel_id=CHAN_1, ts="l1", requester_id=BUYER_1, handler_id=WORKER_1,
+                       text="Live check", created_at=t0 + 100, resolved_at=t0 + 700, resolved_by="reaction"),
+        # Thread reply (1200s): include in durations
+        AccountRequest(channel_id=CHAN_1, ts="r1", requester_id=BUYER_1, handler_id=WORKER_1,
+                       text="Reply fix", created_at=t0 + 200, resolved_at=t0 + 1400, resolved_by="llm"),
+    ])
+    db.commit()
+
+    stats = sr.get_request_stats(db, start_ts=t0 - 60, end_ts=t0 + 3600)
+    assert stats["resolved_count"] == 3
+    assert stats["avg_resolution_seconds"] == pytest.approx(900.0)
+    assert stats["median_resolution_seconds"] == pytest.approx(900.0)
+    assert stats["by_handler"] == [{
+        "handler_id": WORKER_1,
+        "resolved_count": 3,
+        "avg_resolution_seconds": pytest.approx(900.0),
+        "median_resolution_seconds": pytest.approx(900.0),
+    }]
+
+    view = sr.build_requests_view(db, period="day", ref_date="2026-12-16", now=base_dt)
+    assert view["stats"]["resolved_count"] == 3
+    assert view["stats"]["avg_resolution_seconds"] == pytest.approx(900.0)
+    assert view["stats"]["median_resolution_seconds"] == pytest.approx(900.0)
+    assert view["by_handler"][0]["resolved_count"] == 3
+    assert view["by_handler"][0]["avg_resolution_seconds"] == pytest.approx(900.0)
+    bucket_13 = next(b for b in view["buckets"] if b["label"] == "13")
+    assert bucket_13["resolved_count"] == 3
+    assert bucket_13["avg_resolution_seconds"] == pytest.approx(900.0)
+
+    recent_by_text = {r["text"]: r for r in view["recent"]}
+    assert recent_by_text["Backfilled check"]["resolution_seconds"] is None
+    assert recent_by_text["Live check"]["resolution_seconds"] == pytest.approx(600.0)
+    assert recent_by_text["Reply fix"]["resolution_seconds"] == pytest.approx(1200.0)
+
+
 
