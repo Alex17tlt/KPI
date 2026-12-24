@@ -740,6 +740,7 @@
       initPickers(next);
       initReqCharts(next);
       if (history && history.replaceState) history.replaceState(null, '', u.pathname + u.search + location.hash);
+      refreshRequestsAnalysis(u.search);
     }).catch(function () {
       if (mySeq === reqSeq) {
         panel.classList.remove('is-loading');
@@ -850,6 +851,77 @@
     initPickers(scope);
     initReqCharts(scope);
   }
+
+  function analysisSection() {
+    return document.getElementById('requests-analysis');
+  }
+
+  function setAnalysisLoading(section, loading) {
+    if (!section) return;
+    section.classList.toggle('is-loading', loading);
+    var status = section.querySelector('.req-analysis-status');
+    if (status) status.hidden = !loading;
+    var button = section.querySelector('.req-analysis-form button');
+    if (button) {
+      button.disabled = loading;
+      if (loading) button.textContent = 'Анализируем…';
+    }
+  }
+
+  function replaceAnalysisSection(html) {
+    var current = analysisSection();
+    if (!current) return;
+    var doc = new DOMParser().parseFromString(html, 'text/html');
+    var next = doc.getElementById('requests-analysis');
+    if (!next) return;
+    current.replaceWith(next);
+  }
+
+  function refreshRequestsAnalysis(search) {
+    if (!analysisSection()) return;
+    var qs = search || location.search || '';
+    fetch('/requests/analysis' + qs, { headers: { 'X-Requested-With': 'fetch' }, credentials: 'same-origin' })
+      .then(function (r) { return r.ok ? r.text() : Promise.reject(); })
+      .then(replaceAnalysisSection)
+      .catch(function () {});
+  }
+
+  document.addEventListener('submit', function (e) {
+    var form = e.target && e.target.closest && e.target.closest('.req-analysis-form');
+    if (!form) return;
+    e.preventDefault();
+    var section = form.closest('#requests-analysis');
+    if (!section || section.classList.contains('is-loading')) return;
+    setAnalysisLoading(section, true);
+    fetch(form.getAttribute('action') || '/requests/analyze', {
+      method: 'POST',
+      body: new FormData(form),
+      headers: { 'X-Requested-With': 'fetch' },
+      credentials: 'same-origin'
+    }).then(function (r) {
+      return r.text().then(function (html) { return { ok: r.ok, html: html }; });
+    }).then(function (res) {
+      replaceAnalysisSection(res.html);
+      if (!res.ok && analysisSection()) {
+        var err = analysisSection().querySelector('.req-analysis-error');
+        if (!err) {
+          var note = document.createElement('p');
+          note.className = 'flash error req-analysis-error';
+          note.textContent = 'Не удалось выполнить анализ.';
+          analysisSection().appendChild(note);
+        }
+      }
+    }).catch(function () {
+      setAnalysisLoading(section, false);
+      var note = section.querySelector('.req-analysis-error');
+      if (!note) {
+        note = document.createElement('p');
+        note.className = 'flash error req-analysis-error';
+        section.appendChild(note);
+      }
+      note.textContent = 'Не удалось выполнить анализ.';
+    });
+  });
 
   initAll(document);
 })();

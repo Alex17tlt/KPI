@@ -1,6 +1,5 @@
 """Standalone buying-requests overview and fast HTML partial endpoint."""
 import re
-from urllib.parse import urlencode
 
 from fastapi import APIRouter, Depends, Form, Request
 from fastapi.responses import RedirectResponse
@@ -23,7 +22,7 @@ from app.security import (
 )
 from app.services.requests_analysis import AnalysisError, find_analysis, run_analysis
 from app.services.slack_requests import build_requests_view
-from app.web import flash, render, templates
+from app.web import render, templates
 
 router = APIRouter()
 _SAFE_BASE_RE = re.compile(r"^(?:/requests|/(?:d|w)/[a-z0-9-]+)$")
@@ -88,18 +87,19 @@ def _requests_view(db: Session, req_period: str, req_date: str | None, req_from:
     )
 
 
-def _requests_redirect(req_period: str, req_date: str, req_from: str, req_to: str,
-                       req_channel: str, req_handler: str) -> str:
-    params = {
-        "req_period": req_period,
-        "req_date": req_date,
-        "req_from": req_from,
-        "req_to": req_to,
-        "req_channel": req_channel,
-        "req_handler": req_handler,
-    }
-    query = urlencode({k: v for k, v in params.items() if v})
-    return "/requests" + (f"?{query}" if query else "")
+def _analysis_fragment(request: Request, requests_view: dict, analysis, error: str | None = None,
+                       status_code: int = 200):
+    return templates.TemplateResponse(
+        request,
+        "_sec_requests_analysis.html",
+        {
+            "requests_view": requests_view,
+            "requests_analysis": analysis,
+            "analysis_error": error,
+        },
+        status_code=status_code,
+        headers={"Cache-Control": "no-store"},
+    )
 
 
 @router.get("/requests")
@@ -131,6 +131,38 @@ def requests_overview(
     return render(request, "requests.html", **ctx)
 
 
+def _analysis_view(db: Session, req_period: str, req_date: str | None, req_from: str | None,
+                   req_to: str | None, req_channel: str, req_handler: str):
+    requests_view = _requests_view(
+        db, req_period, req_date, req_from, req_to, req_channel, req_handler,
+    )
+    analysis = find_analysis(db, requests_view["date_from"], requests_view["date_to"])
+    return requests_view, analysis
+
+
+@router.get("/requests/analysis")
+def requests_analysis_fragment(
+    request: Request,
+    req_period: str = "month",
+    req_date: str | None = None,
+    req_from: str | None = None,
+    req_to: str | None = None,
+    req_channel: str = "",
+    req_handler: str = "",
+    user: User | None = Depends(optional_user),
+    db: Session = Depends(get_db),
+):
+    denied = _ensure_requests_access(request, user, as_page=False)
+    if denied is not None:
+        return denied
+    if not can_analyze_requests(request, user):
+        raise Forbidden()
+    requests_view, analysis = _analysis_view(
+        db, req_period, req_date, req_from, req_to, req_channel, req_handler,
+    )
+    return _analysis_fragment(request, requests_view, analysis)
+
+
 @router.post("/requests/analyze")
 def requests_analyze(
     request: Request,
@@ -149,11 +181,11 @@ def requests_analyze(
         return denied
     if not can_analyze_requests(request, user):
         raise Forbidden()
-    requests_view = _requests_view(
+    requests_view, analysis = _analysis_view(
         db, req_period, req_date or None, req_from or None, req_to or None, req_channel, req_handler,
     )
     try:
-        run_analysis(
+        analysis = run_analysis(
             db,
             date_from=requests_view["date_from"],
             date_to=requests_view["date_to"],
@@ -161,13 +193,9 @@ def requests_analyze(
             user_id=user.id if user is not None else None,
             force=force == "1",
         )
-        flash(request, "Анализ заявок готов.")
+        return _analysis_fragment(request, requests_view, analysis)
     except AnalysisError as e:
-        flash(request, str(e), "error")
-    return RedirectResponse(
-        _requests_redirect(req_period, req_date, req_from, req_to, req_channel, req_handler),
-        status_code=303,
-    )
+        return _analysis_fragment(request, requests_view, analysis, error=str(e), status_code=502)
 
 
 @router.get("/requests/panel")

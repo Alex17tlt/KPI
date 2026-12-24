@@ -1401,6 +1401,10 @@ textarea.vauto { width: 100%; min-height: 38px; resize: none; overflow: hidden; 
 .req-analysis-form { margin: 0; }
 .req-analysis-meta { margin: 14px 0 8px; }
 .req-analysis-body { white-space: pre-wrap; line-height: 1.55; }
+.req-analysis.is-loading { opacity: .7; }
+.req-analysis.is-loading .req-analysis-form button { pointer-events: none; }
+.req-analysis-status { margin: 12px 0 0; }
+.req-analysis-error { margin: 12px 0 0; }
 :root[data-theme="light"] .req-panel {
   --req-series: #257de0;
   --req-series-hover: #1b64be;

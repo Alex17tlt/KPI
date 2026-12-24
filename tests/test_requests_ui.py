@@ -478,9 +478,11 @@ def test_requests_analysis_runs_once_and_reuses_saved_result(ui_env, monkeypatch
     first = client.post(
         "/requests/analyze",
         data={"req_from": "2026-12-14", "req_to": "2026-12-16"},
-        follow_redirects=True,
+        follow_redirects=False,
     )
     assert first.status_code == 200
+    assert "<!doctype html>" not in first.text.lower()
+    assert 'id="requests-analysis"' in first.text
     assert "Видна задержка первого ответа." in first.text
     assert "Обновить анализ" in first.text
     assert len(prompts) == 1
@@ -511,9 +513,13 @@ def test_requests_analysis_runs_once_and_reuses_saved_result(ui_env, monkeypatch
     guest = client.post(
         "/requests/analyze",
         data={"req_from": "2026-12-14", "req_to": "2026-12-16"},
-        follow_redirects=True,
+        follow_redirects=False,
     )
     assert guest.status_code == 200
     assert "Видна задержка первого ответа." in guest.text
     assert len(prompts) == 1
+
+    fragment = client.get("/requests/analysis?req_from=2026-12-14&req_to=2026-12-16")
+    assert fragment.status_code == 200
+    assert "Видна задержка первого ответа." in fragment.text
 

@@ -1,0 +1,37 @@
+<section class="card req-analysis" id="requests-analysis"
+         data-req-from="{{ requests_view.date_from }}"
+         data-req-to="{{ requests_view.date_to }}">
+  <div class="req-analysis-head">
+    <div>
+      <h2>ИИ-анализ заявок</h2>
+      <p class="muted small">Разбор всех чатов за {{ requests_view.range_label }}. Сохранённый результат показывается повторно без нового запроса к модели.</p>
+    </div>
+    <form method="post" action="/requests/analyze" class="req-analysis-form">
+      <input type="hidden" name="req_period" value="{{ requests_view.period }}">
+      <input type="hidden" name="req_from" value="{{ requests_view.date_from }}">
+      <input type="hidden" name="req_to" value="{{ requests_view.date_to }}">
+      <input type="hidden" name="req_channel" value="{{ requests_view.channel_id }}">
+      <input type="hidden" name="req_handler" value="{{ requests_view.handler_id }}">
+      {% if requests_analysis %}
+      <input type="hidden" name="force" value="1">
+      <button type="submit" class="btn">Обновить анализ</button>
+      {% else %}
+      <button type="submit" class="btn primary-btn">Проанализировать заявки с помощью ИИ</button>
+      {% endif %}
+    </form>
+  </div>
+  <p class="req-analysis-status muted small" hidden>Собираем треды и ждём ответ модели. Страницу можно не обновлять.</p>
+  {% if analysis_error %}
+  <p class="flash error req-analysis-error">{{ analysis_error }}</p>
+  {% endif %}
+  {% if requests_analysis %}
+  <p class="muted small req-analysis-meta">
+    {{ requests_analysis.range_label }} · заявок: {{ requests_analysis.request_count }}
+    · {{ requests_analysis.created_at | msk }}
+    {% if requests_analysis.model %} · {{ requests_analysis.model }}{% endif %}
+  </p>
+  <div class="req-analysis-body">{{ requests_analysis.result_text | md }}</div>
+  {% else %}
+  <p class="muted small req-analysis-empty">Анализа за этот период ещё нет.</p>
+  {% endif %}
+</section>
