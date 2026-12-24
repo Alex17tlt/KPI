@@ -40,6 +40,7 @@ from fin_requests.service import (
     admin_create_user,
     admin_update_user,
     cancel_request,
+    require_fin_handler,
     complete_request,
     confirm_request,
     enqueue_due_postpone_reminders,
@@ -121,7 +122,11 @@ class FakeSpreadsheet:
 
 
 @pytest.fixture()
-def env():
+def env(monkeypatch):
+    from fin_requests import config
+
+    monkeypatch.setattr(config.settings, "worker_tg_ids", ("3001", "3002", "3003"))
+    monkeypatch.setattr(config.settings, "worker_slack_ids", ())
     engine = create_engine("sqlite:///:memory:", connect_args={"check_same_thread": False})
     FinBase.metadata.create_all(engine)
     Session = sessionmaker(bind=engine, autoflush=False, expire_on_commit=False)
@@ -152,21 +157,15 @@ def env():
             db, "telegram", "1001", full_name="Anna Slack", role="requester",
             slack_user_id="U01234ANNA", department_id=dept.id, buyer_tag="ANN",
         )
-        # Fin workers are env-seeded in production; insert directly in tests.
-        fin1 = FinUser(
-            full_name="Oleg Fin", role="fin_worker",
-            tg_user_id="3001", department_id=dept.id, is_active=True,
-        )
-        fin2 = FinUser(
-            full_name="Olga Fin", role="fin_worker",
-            tg_user_id="3002", department_id=dept.id, is_active=True,
-        )
-        # Dual-platform fin worker to test Slack financial block
-        fin_dual = FinUser(
-            full_name="Dual Fin", role="fin_worker",
-            tg_user_id="3003", slack_user_id="U01234DUAL", department_id=dept.id, is_active=True,
-        )
-        db.add_all([fin1, fin2, fin_dual])
+        fin1 = db.scalar(select(FinUser).where(FinUser.tg_user_id == "3001"))
+        fin2 = db.scalar(select(FinUser).where(FinUser.tg_user_id == "3002"))
+        fin_dual = db.scalar(select(FinUser).where(FinUser.tg_user_id == "3003"))
+        fin1.full_name = "Oleg Fin"
+        fin2.full_name = "Olga Fin"
+        fin_dual.full_name = "Dual Fin"
+        fin_dual.slack_user_id = "U01234DUAL"
+        for worker in (fin1, fin2, fin_dual):
+            worker.department_id = dept.id
         db.commit()
 
         yield {
@@ -599,5 +598,58 @@ def test_admin_update_user_rejects_role_change(env):
         admin_update_user(db, "telegram", "1001", env["req_tg"].id, role="fin_worker")
     db.refresh(env["req_tg"])
     assert env["req_tg"].role == "requester"
+
+
+def test_seed_demotes_fin_workers_missing_from_env(monkeypatch):
+    from fin_requests import config, seed
+    from fin_requests.models import FinUser
+
+    engine = create_engine("sqlite:///:memory:", connect_args={"check_same_thread": False})
+    FinBase.metadata.create_all(engine)
+    Session = sessionmaker(bind=engine, autoflush=False, expire_on_commit=False)
+
+    monkeypatch.setattr(config.settings, "admin_tg_ids", ())
+    monkeypatch.setattr(config.settings, "cfo_tg_ids", ())
+    monkeypatch.setattr(config.settings, "worker_tg_ids", ("3001",))
+    monkeypatch.setattr(config.settings, "worker_slack_ids", ("UKEEP",))
+
+    with Session() as db:
+        leftover = FinUser(full_name="Old Bot Worker", tg_user_id="3999", role="fin_worker", is_active=True)
+        keep_tg = FinUser(full_name="Env TG Worker", tg_user_id="3001", role="fin_worker", is_active=True)
+        keep_slack = FinUser(full_name="Env Slack Worker", slack_user_id="UKEEP", role="fin_worker", is_active=True)
+        db.add_all([leftover, keep_tg, keep_slack])
+        db.commit()
+
+        seed.seed_initial_data(db, include_starter_dicts=False)
+        db.refresh(leftover)
+        db.refresh(keep_tg)
+        db.refresh(keep_slack)
+        assert leftover.role == "requester"
+        assert keep_tg.role == "fin_worker"
+        assert keep_slack.role == "fin_worker"
+
+
+def test_runtime_rejects_fin_worker_missing_from_env(env, monkeypatch):
+    from fin_requests import config
+
+    db = env["db"]
+    monkeypatch.setattr(config.settings, "worker_tg_ids", ())
+    monkeypatch.setattr(config.settings, "worker_slack_ids", ())
+    with pytest.raises(ForbiddenError):
+        require_fin_handler(db, "telegram", "3001")
+    req, _ = confirm_request(
+        db, platform="telegram", external_user_id="2001", chat_id="2001",
+        payload=_sample_payload(env), idempotency_key="k-env-worker",
+    )
+    with pytest.raises(ForbiddenError):
+        take_in_work(db, platform="telegram", external_user_id="3001", request_id=req.id)
+
+
+def test_admin_update_user_rejects_privileged_id_change(env):
+    db = env["db"]
+    with pytest.raises(ValidationError):
+        admin_update_user(db, "telegram", "1001", env["fin1"].id, tg_user_id="3998")
+    db.refresh(env["fin1"])
+    assert env["fin1"].tg_user_id == "3001"
 
 

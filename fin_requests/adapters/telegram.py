@@ -84,6 +84,7 @@ from fin_requests.service import (
     require_admin,
     require_fin_handler,
     resume_request,
+    user_can_handle_fin,
     return_to_queue,
     save_draft,
     set_own_department,
@@ -265,7 +266,7 @@ class TelegramFinAdapter:
         t = self._types
         kb = t.ReplyKeyboardMarkup(resize_keyboard=True)
         kb.row("➕ Новая заявка", "📋 Мои заявки")
-        if user.is_fin_handler:
+        if user_can_handle_fin(user):
             kb.row("📥 В очереди", "🔵 В работе")
             kb.row("⏸ Отложенные", "👤 Мои в работе")
             kb.row("✅ Выполненные", "⛔ Отмененные")
@@ -781,10 +782,11 @@ class TelegramFinAdapter:
                 t.InlineKeyboardButton("✏️ ФИО", callback_data=f"adm:usr:f:{item.id}:name"),
                 t.InlineKeyboardButton("🏷 Метка баера", callback_data=f"adm:usr:f:{item.id}:tag"),
             )
-            kb.row(
-                t.InlineKeyboardButton("TG ID", callback_data=f"adm:usr:f:{item.id}:tg"),
-                t.InlineKeyboardButton("Slack ID", callback_data=f"adm:usr:f:{item.id}:sl"),
-            )
+            if item.role not in ("fin_worker", "cfo", "admin"):
+                kb.row(
+                    t.InlineKeyboardButton("TG ID", callback_data=f"adm:usr:f:{item.id}:tg"),
+                    t.InlineKeyboardButton("Slack ID", callback_data=f"adm:usr:f:{item.id}:sl"),
+                )
             kb.add(t.InlineKeyboardButton("Отдел", callback_data=f"adm:usr:f:{item.id}:dept"))
             kb.add(t.InlineKeyboardButton("🚫 Заблокировать" if item.is_active else "✅ Активировать", callback_data=f"adm:usr:f:{item.id}:tog"))
             text = (
@@ -1420,6 +1422,10 @@ class TelegramFinAdapter:
                 kb.add(self._types.InlineKeyboardButton("Снять отдел", callback_data=f"adm:usr:d:{item_id}:0"))
                 self._safe_send(chat_id, "Выберите отдел:", kb)
             else:
+                if fld in ("tg", "sl"):
+                    item = db.get(FinUser, item_id)
+                    if item and item.role in ("fin_worker", "cfo", "admin"):
+                        raise FinError("Telegram/Slack ID финсотрудника, CFO и админа задаются в .env и не меняются в боте.")
                 labels = {"name": "ФИО", "tag": "метку баера (- для очистки)", "tg": "Telegram user_id (- для очистки)", "sl": "Slack user_id (- для очистки)"}
                 save_draft(db, "telegram", tg_id, kind="admin", step="edit_usr_field", payload={"id": item_id, "field": fld}, chat_id=chat_id)
                 self._safe_send(chat_id, f"Введите новое значение ({labels.get(fld, fld)}):")

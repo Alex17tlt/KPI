@@ -109,12 +109,32 @@ def require_active_user(db: Session, platform: str, external_user_id: str) -> Fi
     return user
 
 
+def _env_id_set(values: tuple[str, ...]) -> set[str]:
+    return {raw_id.strip() for raw_id in values if raw_id.strip()}
+
+
+def user_is_env_fin_worker(user: FinUser) -> bool:
+    worker_tg_ids = _env_id_set(settings.worker_tg_ids)
+    worker_slack_ids = _env_id_set(settings.worker_slack_ids)
+    tg_ok = bool(user.tg_user_id and user.tg_user_id in worker_tg_ids)
+    slack_ok = bool(user.slack_user_id and user.slack_user_id in worker_slack_ids)
+    return tg_ok or slack_ok
+
+
+def user_can_handle_fin(user: FinUser) -> bool:
+    if not user.is_active:
+        return False
+    if user.role in ADMIN_ROLES:
+        return True
+    return user.role == "fin_worker" and user_is_env_fin_worker(user)
+
+
 def require_fin_handler(db: Session, platform: str, external_user_id: str) -> FinUser:
     if platform != "telegram":
         # Server-side enforcement: Slack is strictly requester-only (TZ section 8).
         raise ForbiddenError("Финансовые операции доступны только в Telegram-боте.")
     user = require_active_user(db, platform, external_user_id)
-    if user.role not in HANDLER_ROLES:
+    if not user_can_handle_fin(user):
         raise ForbiddenError("Эта операция доступна только сотрудникам финансового отдела.")
     return user
 
@@ -129,13 +149,12 @@ def require_admin(db: Session, platform: str, external_user_id: str) -> FinUser:
 
 
 def get_active_fin_workers(db: Session) -> list[FinUser]:
-    return list(
-        db.scalars(
-            select(FinUser)
-            .where(FinUser.is_active.is_(True), FinUser.role.in_(HANDLER_ROLES))
-            .order_by(FinUser.full_name, FinUser.id)
-        )
+    users = db.scalars(
+        select(FinUser)
+        .where(FinUser.is_active.is_(True), FinUser.role.in_(HANDLER_ROLES))
+        .order_by(FinUser.full_name, FinUser.id)
     )
+    return [user for user in users if user_can_handle_fin(user)]
 
 
 def get_active_admins(db: Session) -> list[FinUser]:
@@ -952,7 +971,7 @@ def reassign_request(
         raise ConflictError("Нельзя сменить ответственного у закрытой/отменённой заявки.")
 
     new_assignee = db.get(FinUser, int(new_assignee_user_id))
-    if new_assignee is None or not new_assignee.is_fin_handler:
+    if new_assignee is None or not user_can_handle_fin(new_assignee):
         raise ValidationError("Новый ответственный должен быть активным финсотрудником.")
 
     old_assignee = req.assignee_name
@@ -1607,6 +1626,11 @@ def admin_update_user(
         item.full_name = require_non_empty_text(full_name, "ФИО", max_len=200)
     if buyer_tag is not None:
         item.buyer_tag = "" if buyer_tag.strip() == "-" else buyer_tag.strip()[:100]
+    if tg_user_id is not None or slack_user_id is not None:
+        if item.role in HANDLER_ROLES:
+            raise ValidationError(
+                "Telegram/Slack ID финсотрудника, CFO и админа задаются в .env и не меняются в боте."
+            )
     if tg_user_id is not None:
         tg = validate_tg_id(tg_user_id)
         if tg and db.scalar(select(FinUser).where(FinUser.tg_user_id == tg, FinUser.id != user_id)) is not None:

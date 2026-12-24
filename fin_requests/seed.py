@@ -109,6 +109,15 @@ def seed_initial_data(db: Session, *, include_starter_dicts: bool | None = None)
     for slack_id in sorted(worker_slack_ids):
         _seed_slack_worker(db, slack_id)
 
+    env_worker_tg_ids = _env_ids(settings.worker_tg_ids)
+    for user in db.scalars(select(FinUser).where(FinUser.role == "fin_worker")):
+        tg_ok = bool(user.tg_user_id and user.tg_user_id in env_worker_tg_ids)
+        slack_ok = bool(user.slack_user_id and user.slack_user_id in worker_slack_ids)
+        if tg_ok or slack_ok:
+            continue
+        user.role = "requester"
+        log.info("Demoted leftover fin_worker id=%s to requester; IDs are not in .env", user.id)
+
     if use_starter:
         if db.scalar(select(func.count()).select_from(FinCurrency)) == 0:
             for code, name, decimals, order in STARTER_CURRENCIES:

@@ -93,7 +93,7 @@ Editable sections:
 - **Методы оплаты (`fin_payment_methods`)** — add, rename, toggle **`requires_hash`** (whether `HASH` is mandatory on closing), activate/deactivate.
 - **Валюты (`fin_currencies`)** — add currency code + decimal places (0–8), edit decimals, activate/deactivate.
 - **Срочности (`fin_urgencies`)** — add name + numeric priority (higher = earlier in queue) + urgent flag, edit, activate/deactivate.
-- **Пользователи (`fin_users` allowlist)** — add/edit users with `ФИО`, `Метка баера`, `Telegram user_id`, `Slack user_id`, and `Отдел`. The bot can add only `requester` users. `fin_worker`, `cfo`, and `admin` are seeded from `FIN_WORKER_TG_IDS` / `FIN_WORKER_SLACK_IDS`, `FIN_CFO_TG_IDS`, and `FIN_ADMIN_TG_IDS`. Roles cannot be changed in the bot. Block/unblock still works immediately across both TG and Slack.
+- **Пользователи (`fin_users` allowlist)** — add/edit requesters with `ФИО`, `Метка баера`, `Telegram user_id`, `Slack user_id`, and `Отдел`. The bot can add only `requester` users. `fin_worker`, `cfo`, and `admin` are seeded from `FIN_WORKER_TG_IDS` / `FIN_WORKER_SLACK_IDS`, `FIN_CFO_TG_IDS`, and `FIN_ADMIN_TG_IDS`. On startup, any leftover `fin_worker` whose IDs are not in those env lists is demoted to `requester`. Roles and privileged TG/Slack IDs cannot be changed in the bot. Block/unblock still works immediately across both TG and Slack.
 
 Deactivating a dictionary item hides it from new forms while preserving all historical requests and sheet rows.
 
@@ -122,7 +122,7 @@ Guarantees:
 
 ## 4. Roles & Security Rules
 
-- **Privileged roles come from `.env` only:** `fin_worker`, `cfo`, and `admin` are seeded from `FIN_WORKER_TG_IDS` / `FIN_WORKER_SLACK_IDS`, `FIN_CFO_TG_IDS`, and `FIN_ADMIN_TG_IDS`. The bot can add only `requester` users, and roles cannot be changed in the bot UI.
+- **Privileged roles come from `.env` only:** `fin_worker`, `cfo`, and `admin` are seeded from `FIN_WORKER_TG_IDS` / `FIN_WORKER_SLACK_IDS`, `FIN_CFO_TG_IDS`, and `FIN_ADMIN_TG_IDS`. The bot can add only `requester` users, and roles cannot be changed in the bot UI. Restart the service after changing these IDs. Finance actions also check the env lists at runtime, so a leftover DB `fin_worker` without a matching env ID cannot handle requests.
 - **Telegram only for finance/admin:** `service.require_fin_handler` and `service.require_admin` explicitly reject `platform == "slack"` server-side.
 - **Private chats only:** Payment requisites and confirmations are never sent to group chats or public Slack channels.
 - **Log redaction:** Requisites and transaction hashes are redacted via `validation.redact_sensitive`.
