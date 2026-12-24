@@ -53,6 +53,7 @@ from fin_requests.service import (
     admin_create_method,
     admin_create_urgency,
     admin_create_user,
+    admin_delete_department,
     admin_delete_user,
     admin_toggle_worker_routing,
     admin_update_category,
@@ -792,6 +793,7 @@ class TelegramFinAdapter:
                 return
             kb.add(t.InlineKeyboardButton("✏️ Переименовать", callback_data=f"adm:dep:ren:{item.id}"))
             kb.add(t.InlineKeyboardButton("🚫 Деактивировать" if item.is_active else "✅ Активировать", callback_data=f"adm:dep:tog:{item.id}"))
+            kb.add(t.InlineKeyboardButton("🗑 Удалить", callback_data=f"adm:dep:del:{item.id}"))
             text = f"<b>Отдел:</b> {item.name}\nСтатус: {'Активен' if item.is_active else 'Отключён'}"
         elif sec == "cat":
             item = db.get(FinExpenseCategory, item_id)
@@ -1495,6 +1497,27 @@ class TelegramFinAdapter:
             item = db.get(FinUrgency, item_id)
             admin_update_urgency(db, "telegram", tg_id, item_id, is_urgent=not item.is_urgent)
             self._show_admin_item(db, chat_id, tg_id, "urg", item_id)
+        elif sec == "dep" and sub == "del":
+            item = db.get(FinDepartment, item_id)
+            if not item:
+                raise FinError("Отдел не найден.")
+            kb = self._types.InlineKeyboardMarkup(row_width=2)
+            kb.row(
+                self._types.InlineKeyboardButton("✅ Да, удалить", callback_data=f"adm:dep:delok:{item.id}"),
+                self._types.InlineKeyboardButton("❌ Отмена", callback_data=f"adm:dep:v:{item.id}"),
+            )
+            self._safe_send(
+                chat_id,
+                f"🗑 <b>Удалить отдел?</b>\n\n"
+                f"<b>{html.escape(item.name)}</b>\n\n"
+                "Пользователи этого отдела будут откреплены. "
+                "В истории заявок сохранится название отдела.",
+                kb,
+            )
+        elif sec == "dep" and sub == "delok":
+            deleted = admin_delete_department(db, "telegram", tg_id, item_id)
+            self._safe_send(chat_id, f"✅ Отдел «{html.escape(str(deleted['name']))}» удалён.")
+            self._show_admin_list(db, chat_id, tg_id, "dep")
         elif sec == "usr" and sub == "del":
             item = db.get(FinUser, item_id)
             if not item:

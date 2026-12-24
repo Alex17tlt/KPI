@@ -38,7 +38,9 @@ from fin_requests.service import (
     admin_create_method,
     admin_create_urgency,
     admin_create_user,
+    admin_delete_department,
     admin_update_user,
+    NotFoundError,
     cancel_request,
     require_fin_handler,
     complete_request,
@@ -1440,6 +1442,40 @@ def test_slack_auto_enroll_blocks_guests_and_allows_dept_and_editable_buyer_tag(
     admin_update_user(db, "telegram", "1001", enrolled.id, is_active=False)
     blocked_home = adapter._build_home_view("U01NEWEMP")
     assert "no_entry" in blocked_home["blocks"][0]["text"]["text"]
+
+
+def test_admin_delete_department_unassigns_users_and_keeps_request_snapshot(env):
+    from fin_requests.models import FinDepartment, FinUser
+
+    db = env["db"]
+    extra = admin_create_department(db, "telegram", "1001", "Temp Dept")
+    admin_update_user(db, "telegram", "1001", env["req_tg"].id, department_id=extra.id)
+    req, _ = confirm_request(
+        db, platform="telegram", external_user_id="2001", chat_id="2001",
+        payload=_sample_payload(env, department_id=extra.id), idempotency_key="k-del-dept",
+    )
+    assert req.department_id == extra.id
+    assert req.department_name == "Temp Dept"
+
+    deleted = admin_delete_department(db, "telegram", "1002", extra.id)
+    assert deleted["name"] == "Temp Dept"
+    assert deleted["unassigned_users"] >= 1
+    assert deleted["cleared_requests"] >= 1
+    assert db.get(FinDepartment, extra.id) is None
+
+    db.refresh(env["req_tg"])
+    db.refresh(req)
+    assert env["req_tg"].department_id is None
+    assert req.department_id is None
+    assert req.department_name == "Temp Dept"
+
+    with pytest.raises(NotFoundError):
+        admin_delete_department(db, "telegram", "1001", extra.id)
+    with pytest.raises(ForbiddenError):
+        admin_delete_department(db, "telegram", "2001", env["dept"].id)
+
+    leftover = db.scalar(select(FinUser).where(FinUser.id == env["req_tg"].id))
+    assert leftover is not None
 
 
 

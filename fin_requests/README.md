@@ -86,7 +86,7 @@ Assuming the repo is cloned at `/root/KPI` (replace with your actual path if dif
 Only users with role `admin` or `cfo` (identical permissions) see `⚙️ Админ-панель` in the Telegram bot. All edits are recorded in `fin_audit_log`.
 
 Editable sections:
-- **Отделы (`fin_departments`)** — add, rename, activate/deactivate (separate from KPI's `departments` table until merge).
+- **Отделы (`fin_departments`)** — add, rename, activate/deactivate, permanently delete (separate from KPI's `departments` table until merge). Deletion asks for confirmation, unassigns users from that department, and keeps the department name snapshot on historical requests.
 - **Категории расхода (`fin_expense_categories`)** — add, rename, activate/deactivate.
 - **Методы оплаты (`fin_payment_methods`)** — add, rename, toggle **`requires_hash`** (whether `HASH` is mandatory on closing), activate/deactivate.
 - **Валюты (`fin_currencies`)** — add currency code + decimal places (0–8), edit decimals, activate/deactivate.

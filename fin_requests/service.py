@@ -1622,6 +1622,51 @@ def admin_update_department(
     return item
 
 
+def admin_delete_department(
+    db: Session,
+    platform: str,
+    ext_id: str,
+    item_id: int,
+) -> dict[str, Any]:
+    """Permanently delete a department (Admin/CFO only).
+
+    Users assigned to the department are unassigned. Historical requests keep
+    the snapshot `department_name`; their `department_id` is cleared.
+    """
+    actor = require_admin(db, platform, ext_id)
+    item = db.get(FinDepartment, int(item_id))
+    if item is None:
+        raise NotFoundError("Отдел не найден.")
+
+    user_count = db.scalar(
+        select(func.count()).select_from(FinUser).where(FinUser.department_id == item.id)
+    ) or 0
+    request_count = db.scalar(
+        select(func.count()).select_from(FinRequest).where(FinRequest.department_id == item.id)
+    ) or 0
+
+    deleted_info = {
+        "id": item.id,
+        "name": item.name,
+        "unassigned_users": int(user_count),
+        "cleared_requests": int(request_count),
+    }
+
+    db.execute(update(FinUser).where(FinUser.department_id == item.id).values(department_id=None))
+    db.execute(update(FinRequest).where(FinRequest.department_id == item.id).values(department_id=None))
+    db.delete(item)
+    append_audit(
+        db,
+        actor=actor,
+        actor_platform=platform,
+        actor_external_id=str(ext_id),
+        action="admin_delete_department",
+        details=deleted_info,
+    )
+    db.commit()
+    return deleted_info
+
+
 def admin_create_category(db: Session, platform: str, ext_id: str, name: str) -> FinExpenseCategory:
     actor = require_admin(db, platform, ext_id)
     clean = _assert_unique_name(db, FinExpenseCategory, name)
