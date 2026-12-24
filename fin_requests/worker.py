@@ -122,6 +122,7 @@ def _execute_job(
         if req is None:
             return
         if not settings.sheet_enabled:
+            log.warning("Skipping sheet_sync for %s because FIN_SHEET_ENABLED is false", req.id)
             return
         if sheets_client is None:
             raise RuntimeError("Google Sheets adapter is not initialized.")

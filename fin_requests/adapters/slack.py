@@ -17,12 +17,19 @@ from typing import Any
 from fin_requests.config import settings
 from fin_requests.db import SessionLocal
 from fin_requests.formatters import (
+    _esc_slack,
     format_completion_notice_slack,
     format_draft_preview_slack,
     format_request_card_slack,
     status_badge,
 )
-from fin_requests.models import STATUS_CANCELED, STATUS_LABELS, FinRequest
+from fin_requests.models import (
+    ALL_STATUSES,
+    STATUS_LABELS,
+    STATUS_POSTPONED,
+    TERMINAL_STATUSES,
+    FinRequest,
+)
 from fin_requests.service import (
     FinError,
     confirm_request,
@@ -40,9 +47,11 @@ from fin_requests.service import (
     set_own_department,
     validate_create_payload,
 )
-from fin_requests.validation import ValidationError, format_date_ru
+from fin_requests.validation import ValidationError, format_date_ru, format_local_dt, utcnow_iso
 
 log = logging.getLogger("fin.slack")
+
+ACTIVE_STATUSES = frozenset(s for s in ALL_STATUSES if s not in TERMINAL_STATUSES)
 
 
 class SlackFinAdapter:
@@ -114,7 +123,7 @@ class SlackFinAdapter:
 
     def _update_dm(self, channel_id: str, ts: str, text: str, blocks: list[dict] | None = None) -> None:
         kwargs: dict[str, Any] = {"channel": channel_id, "ts": ts, "text": text[:3000]}
-        if blocks:
+        if blocks is not None:
             kwargs["blocks"] = blocks
         self._client.chat_update(**kwargs)
 
@@ -122,15 +131,16 @@ class SlackFinAdapter:
         if not self._client:
             return
         cards = [c for c in get_cards_for_request(db, req.id) if c.platform == "slack"]
-        if not cards:
-            return
-        text = format_request_card_slack(req)
-        blocks = [{"type": "section", "text": {"type": "mrkdwn", "text": text[:2900]}}]
-        for card in cards:
-            try:
-                self._update_dm(card.chat_id, card.message_id, text, blocks)
-            except Exception:
-                log.exception("Failed refreshing Slack card %s/%s for %s", card.chat_id, card.message_id, req.id)
+        if cards:
+            text = format_request_card_slack(req)
+            blocks = [{"type": "section", "text": {"type": "mrkdwn", "text": text[:2900]}}]
+            for card in cards:
+                try:
+                    self._update_dm(card.chat_id, card.message_id, text, blocks)
+                except Exception:
+                    log.exception("Failed refreshing Slack card %s/%s for %s", card.chat_id, card.message_id, req.id)
+        if req.source_platform == "slack" and req.source_user_id:
+            self._publish_home_view(req.source_user_id)
 
     def notify_requester(self, db: Any, req: FinRequest, event_kind: str, payload: dict[str, Any]) -> None:
         if not self._client:
@@ -139,11 +149,15 @@ class SlackFinAdapter:
         if event_kind == "completed":
             text = format_completion_notice_slack(req)
             self._send_dm(channel_id, text)
+            if req.source_platform == "slack" and req.source_user_id:
+                self._publish_home_view(req.source_user_id)
             return
         if event_kind == "canceled":
             reason = payload.get("reason") or req.cancel_reason
             text = f"*Заявка {req.id} отменена* :no_entry:\n*Причина:* {reason}"
             self._send_dm(channel_id, text)
+            if req.source_platform == "slack" and req.source_user_id:
+                self._publish_home_view(req.source_user_id)
             return
         st_label = STATUS_LABELS.get(payload.get("status") or req.status, req.status)
         lines = [f"*Статус заявки {req.id} изменён:* {status_badge(req.status)} ({st_label})"]
@@ -154,6 +168,8 @@ class SlackFinAdapter:
         if payload.get("reason"):
             lines.append(f"*Причина:* {payload['reason']}")
         self._send_dm(channel_id, "\n".join(lines))
+        if req.source_platform == "slack" and req.source_user_id:
+            self._publish_home_view(req.source_user_id)
 
     # ------------------------------------------------------------------
     # Handlers (strictly requester-only!)
@@ -205,7 +221,8 @@ class SlackFinAdapter:
             if not self._check_team(body):
                 return
             user_id = str((body.get("user") or {}).get("id") or "")
-            self._send_my_requests(user_id)
+            is_home = (body.get("view") or {}).get("type") == "home"
+            self._send_my_requests(user_id, from_home=is_home)
 
         @app.view("fin_create_modal")
         def on_create_modal_submit(ack, body, view):
@@ -268,8 +285,9 @@ class SlackFinAdapter:
                         idempotency_key=idem_key,
                     )
                     card_text = format_request_card_slack(req)
+                    card_blocks = [{"type": "section", "text": {"type": "mrkdwn", "text": card_text[:2900]}}]
                     if msg_ts:
-                        self._update_dm(channel_id, msg_ts, card_text)
+                        self._update_dm(channel_id, msg_ts, card_text, card_blocks)
                         register_card(
                             db,
                             request_id=req.id,
@@ -280,7 +298,7 @@ class SlackFinAdapter:
                             user_id=req.requester_user_id,
                         )
                     else:
-                        new_ts = self._send_dm(channel_id, card_text)
+                        new_ts = self._send_dm(channel_id, card_text, card_blocks)
                         register_card(
                             db,
                             request_id=req.id,
@@ -294,6 +312,9 @@ class SlackFinAdapter:
                         self._send_dm(channel_id, f"Эта заявка уже была создана ранее: *{req.id}*.")
             except FinError as exc:
                 self._send_dm(channel_id, f":warning: {exc}")
+                return
+            self._send_post_submit_menu(channel_id, user_id)
+            self._publish_home_view(user_id)
 
         @app.action("fin_edit_create")
         def on_edit_create(ack, body):
@@ -319,10 +340,16 @@ class SlackFinAdapter:
                 from fin_requests.service import clear_draft
 
                 clear_draft(db, "slack", user_id)
+            cancel_text = "Черновик заявки отменён."
             if msg_ts:
-                self._update_dm(channel_id, msg_ts, "Черновик заявки отменён.")
+                self._update_dm(
+                    channel_id,
+                    msg_ts,
+                    cancel_text,
+                    [{"type": "section", "text": {"type": "mrkdwn", "text": cancel_text}}],
+                )
             else:
-                self._send_dm(channel_id, "Черновик заявки отменён.")
+                self._send_dm(channel_id, cancel_text)
 
         # Explicit server-side guard: block any forged financial/admin action IDs in Slack.
         @app.action({"action_id": "fin_admin_action"})
@@ -335,6 +362,25 @@ class SlackFinAdapter:
             except Exception:
                 pass
 
+    @staticmethod
+    def _action_buttons_block() -> dict[str, Any]:
+        return {
+            "type": "actions",
+            "elements": [
+                {
+                    "type": "button",
+                    "text": {"type": "plain_text", "text": "Новая заявка"},
+                    "style": "primary",
+                    "action_id": "fin_new_request",
+                },
+                {
+                    "type": "button",
+                    "text": {"type": "plain_text", "text": "Мои заявки"},
+                    "action_id": "fin_my_requests",
+                },
+            ],
+        }
+
     def _menu_blocks(self, name: str) -> list[dict[str, Any]]:
         return [
             {
@@ -342,31 +388,82 @@ class SlackFinAdapter:
                 "text": {
                     "type": "mrkdwn",
                     "text": (
-                        f"Здравствуйте, *{name}*!\n"
+                        f"Здравствуйте, *{_esc_slack(name)}*!\n"
                         "Здесь можно подать заявку в финансовый отдел и посмотреть статус своих заявок.\n"
                         "_Обработка заявок выполняется финотделом в Telegram._"
                     ),
                 },
             },
-            {
-                "type": "actions",
-                "elements": [
-                    {
-                        "type": "button",
-                        "text": {"type": "plain_text", "text": "Новая заявка"},
-                        "style": "primary",
-                        "action_id": "fin_new_request",
-                    },
-                    {
-                        "type": "button",
-                        "text": {"type": "plain_text", "text": "Мои заявки"},
-                        "action_id": "fin_my_requests",
-                    },
-                ],
-            },
+            self._action_buttons_block(),
         ]
 
-    def _build_home_view(self, slack_user_id: str) -> dict[str, Any]:
+    @staticmethod
+    def _format_request_line(r: FinRequest) -> str:
+        parts = [
+            f"• *{r.id}* — {status_badge(r.status)} — "
+            f"{_esc_slack(r.amount_str)} {_esc_slack(r.currency_code)} "
+            f"({_esc_slack(r.category_name)})"
+        ]
+        if r.assignee_name:
+            parts.append(f"— {_esc_slack(r.assignee_name)}")
+        if r.status == STATUS_POSTPONED and r.postpone_until:
+            parts.append(f"_(до {format_date_ru(r.postpone_until)})_")
+        return " ".join(parts)
+
+    @staticmethod
+    def _mrkdwn_blocks(lines: list[str], *, limit: int = 2900) -> list[dict[str, Any]]:
+        blocks: list[dict[str, Any]] = []
+        chunk: list[str] = []
+        chunk_len = 0
+        for line in lines:
+            add_len = len(line) + (1 if chunk else 0)
+            if chunk and chunk_len + add_len > limit:
+                blocks.append({"type": "section", "text": {"type": "mrkdwn", "text": "\n".join(chunk)}})
+                chunk = [line]
+                chunk_len = len(line)
+            else:
+                chunk.append(line)
+                chunk_len += add_len
+        if chunk:
+            blocks.append({"type": "section", "text": {"type": "mrkdwn", "text": "\n".join(chunk)}})
+        return blocks
+
+    def _requests_blocks(
+        self,
+        db: Any,
+        slack_user_id: str,
+        *,
+        include_history: bool = False,
+        history_limit: int = 10,
+    ) -> list[dict[str, Any]]:
+        active = list_requests_for_requester(
+            db, "slack", slack_user_id, limit=50, statuses=ACTIVE_STATUSES
+        )
+        blocks: list[dict[str, Any]] = []
+        if active:
+            lines = ["*Заявки в работе / активные сейчас:*", ""]
+            lines.extend(self._format_request_line(r) for r in active)
+            blocks.extend(self._mrkdwn_blocks(lines))
+        else:
+            blocks.append(
+                {
+                    "type": "section",
+                    "text": {"type": "mrkdwn", "text": "*Заявки в работе / активные сейчас:*\nПока нет активных заявок."},
+                }
+            )
+
+        if include_history:
+            history = list_requests_for_requester(
+                db, "slack", slack_user_id, limit=history_limit, statuses=TERMINAL_STATUSES
+            )
+            if history:
+                lines = ["*Последние завершённые / отменённые:*", ""]
+                lines.extend(self._format_request_line(r) for r in history)
+                blocks.append({"type": "divider"})
+                blocks.extend(self._mrkdwn_blocks(lines))
+        return blocks
+
+    def _build_home_view(self, slack_user_id: str, *, show_history: bool = False) -> dict[str, Any]:
         try:
             with SessionLocal() as db:
                 user = require_active_user(db, "slack", slack_user_id)
@@ -377,6 +474,17 @@ class SlackFinAdapter:
                         "text": {"type": "plain_text", "text": "Финансовые заявки"},
                     },
                     *self._menu_blocks(name),
+                    {"type": "divider"},
+                    *self._requests_blocks(db, slack_user_id, include_history=show_history),
+                    {
+                        "type": "context",
+                        "elements": [
+                            {
+                                "type": "mrkdwn",
+                                "text": f"Обновлено: {format_local_dt(utcnow_iso())}",
+                            }
+                        ],
+                    },
                 ]
         except FinError as exc:
             blocks = [
@@ -387,11 +495,11 @@ class SlackFinAdapter:
             ]
         return {"type": "home", "blocks": blocks}
 
-    def _publish_home_view(self, slack_user_id: str) -> None:
+    def _publish_home_view(self, slack_user_id: str, *, show_history: bool = False) -> None:
         if not self._client:
             return
         try:
-            view = self._build_home_view(slack_user_id)
+            view = self._build_home_view(slack_user_id, show_history=show_history)
             self._client.views_publish(user_id=slack_user_id, view=view)
         except Exception:
             log.exception("Failed publishing Slack Home tab for user=%s", slack_user_id)
@@ -408,23 +516,31 @@ class SlackFinAdapter:
 
         self._send_dm(channel_id, "Меню финансовых заявок", self._menu_blocks(name))
 
-    def _send_my_requests(self, slack_user_id: str) -> None:
-        channel_id = self._open_dm(slack_user_id)
+    def _send_post_submit_menu(self, channel_id: str, slack_user_id: str) -> None:
         try:
             with SessionLocal() as db:
-                items = list_requests_for_requester(db, "slack", slack_user_id, limit=15)
+                blocks = [
+                    *self._requests_blocks(db, slack_user_id, include_history=False),
+                    self._action_buttons_block(),
+                ]
         except FinError as exc:
             self._send_dm(channel_id, f":no_entry: {exc}")
             return
-        if not items:
-            self._send_dm(channel_id, "У вас пока нет подтверждённых заявок.")
+        self._send_dm(channel_id, "Заявки в работе / Новая заявка", blocks)
+
+    def _send_my_requests(self, slack_user_id: str, *, from_home: bool = False) -> None:
+        if from_home:
+            self._publish_home_view(slack_user_id, show_history=True)
             return
-        lines = ["*Ваши последние заявки:*", ""]
-        for r in items:
-            lines.append(
-                f"• *{r.id}* — {status_badge(r.status)} — {r.amount_str} {r.currency_code} ({r.category_name})"
-            )
-        self._send_dm(channel_id, "\n".join(lines))
+        channel_id = self._open_dm(slack_user_id)
+        try:
+            with SessionLocal() as db:
+                req_blocks = self._requests_blocks(db, slack_user_id, include_history=True)
+        except FinError as exc:
+            self._send_dm(channel_id, f":no_entry: {exc}")
+            return
+        blocks = [*req_blocks, self._action_buttons_block()]
+        self._send_dm(channel_id, "Ваши заявки", blocks)
 
     def _open_create_modal(
         self, slack_user_id: str, trigger_id: str | None, prefill: dict[str, Any] | None = None

@@ -1395,16 +1395,13 @@ def list_requests_for_requester(
     external_user_id: str,
     *,
     limit: int = 15,
+    statuses: frozenset[str] | set[str] | None = None,
 ) -> list[FinRequest]:
     user = require_active_user(db, platform, external_user_id)
-    return list(
-        db.scalars(
-            select(FinRequest)
-            .where(FinRequest.requester_user_id == user.id)
-            .order_by(FinRequest.created_at.desc())
-            .limit(limit)
-        )
-    )
+    q = select(FinRequest).where(FinRequest.requester_user_id == user.id)
+    if statuses is not None:
+        q = q.where(FinRequest.status.in_(statuses))
+    return list(db.scalars(q.order_by(FinRequest.created_at.desc()).limit(limit)))
 
 
 def list_queue(

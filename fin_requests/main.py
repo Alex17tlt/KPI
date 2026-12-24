@@ -27,6 +27,11 @@ def main() -> None:
         seed_initial_data(db)
 
     sheets_client = GoogleSheetsClient()
+    log.info(
+        "Google Sheets sync: enabled=%s configured=%s",
+        settings.sheet_enabled,
+        sheets_client.is_configured(),
+    )
     tg_adapter = TelegramFinAdapter()
     slack_adapter = SlackFinAdapter()
     worker = BackgroundWorker(

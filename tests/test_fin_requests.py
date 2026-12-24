@@ -967,6 +967,181 @@ def test_slack_open_create_modal_with_and_without_department(env, monkeypatch):
     assert any(b.get("block_id") == "department_block" for b in opened[1]["view"]["blocks"])
 
 
+def test_slack_my_requests_home_and_dm_and_post_submit_flow(env, monkeypatch):
+    from fin_requests.adapters import slack as slack_mod
+    from fin_requests.service import save_draft
+
+    db = env["db"]
+    monkeypatch.setattr(slack_mod, "SessionLocal", env["Session"])
+
+    # Create 1 queued, 1 in_progress, 1 completed request for Anna (Slack)
+    r_queued, _ = confirm_request(
+        db, platform="slack", external_user_id="U01234ANNA", chat_id="D_ANNA",
+        payload=_sample_payload(env, amount_raw="10.00"), idempotency_key="sl-q",
+    )
+    r_prog, _ = confirm_request(
+        db, platform="slack", external_user_id="U01234ANNA", chat_id="D_ANNA",
+        payload=_sample_payload(env, amount_raw="20.00"), idempotency_key="sl-p",
+    )
+    take_in_work(db, platform="telegram", external_user_id="3001", request_id=r_prog.id)
+
+    r_done, _ = confirm_request(
+        db, platform="slack", external_user_id="U01234ANNA", chat_id="D_ANNA",
+        payload=_sample_payload(env, amount_raw="30.00"), idempotency_key="sl-d",
+    )
+    take_in_work(db, platform="telegram", external_user_id="3001", request_id=r_done.id)
+    complete_request(
+        db, platform="telegram", external_user_id="3001", request_id=r_done.id,
+        payload={
+            "fact_amount_raw": "30.00",
+            "actual_currency_code": "USD",
+            "payment_hash": "HASH-DONE-1",
+            "completion_comment": "Paid",
+        },
+    )
+
+    published_views: list[dict[str, Any]] = []
+    sent_dms: list[dict[str, Any]] = []
+    updated_dms: list[dict[str, Any]] = []
+
+    class FakeClient:
+        def conversations_open(self, *, users: list[str]) -> dict[str, Any]:
+            return {"channel": {"id": f"D_{users[0]}"}}
+
+        def chat_postMessage(self, **kwargs: Any) -> dict[str, Any]:
+            sent_dms.append(kwargs)
+            return {"ts": f"{len(sent_dms)}.000"}
+
+        def chat_update(self, **kwargs: Any) -> None:
+            updated_dms.append(kwargs)
+
+        def views_publish(self, *, user_id: str, view: dict[str, Any]) -> None:
+            published_views.append({"user_id": user_id, "view": view})
+
+    adapter = slack_mod.SlackFinAdapter()
+    adapter._client = FakeClient()
+
+    def _all_text(blocks: list[dict[str, Any]]) -> str:
+        out: list[str] = []
+        for b in blocks:
+            txt = b.get("text")
+            if isinstance(txt, dict) and txt.get("text"):
+                out.append(txt["text"])
+        return "\n".join(out)
+
+    def _action_ids(blocks: list[dict[str, Any]]) -> list[str]:
+        return [
+            el["action_id"]
+            for b in blocks
+            if b.get("type") == "actions"
+            for el in b.get("elements", [])
+        ]
+
+    # Default Home view shows active requests (queued + in_progress) and buttons, without completed
+    home_default = adapter._build_home_view("U01234ANNA")
+    txt_default = _all_text(home_default["blocks"])
+    assert r_queued.id in txt_default
+    assert r_prog.id in txt_default
+    assert r_done.id not in txt_default
+    assert _action_ids(home_default["blocks"]) == ["fin_new_request", "fin_my_requests"]
+
+    # Clicking "Мои заявки" from Home updates Home view in place with active + history (no DM spam)
+    adapter._send_my_requests("U01234ANNA", from_home=True)
+    assert sent_dms == []
+    assert len(published_views) == 1
+    txt_home_hist = _all_text(published_views[0]["view"]["blocks"])
+    assert r_queued.id in txt_home_hist
+    assert r_prog.id in txt_home_hist
+    assert r_done.id in txt_home_hist
+
+    # Clicking "Мои заявки" from DM posts active + history AND action buttons
+    adapter._send_my_requests("U01234ANNA", from_home=False)
+    assert len(sent_dms) == 1
+    dm_blocks = sent_dms[0]["blocks"]
+    txt_dm = _all_text(dm_blocks)
+    assert r_queued.id in txt_dm
+    assert r_prog.id in txt_dm
+    assert r_done.id in txt_dm
+    assert _action_ids(dm_blocks) == ["fin_new_request", "fin_my_requests"]
+
+    # Confirming a new request via Slack handler clears preview buttons, posts active+controls DM,
+    # refreshes Home view, and enqueues sheet_sync in outbox
+    class FakeApp:
+        def __init__(self) -> None:
+            self.actions: dict[Any, Any] = {}
+
+        def command(self, _name: str):
+            return lambda fn: fn
+
+        def event(self, _name: str):
+            return lambda fn: fn
+
+        def view(self, _name: str):
+            return lambda fn: fn
+
+        def action(self, key: Any):
+            def _dec(fn: Any):
+                if isinstance(key, str):
+                    self.actions[key] = fn
+                return fn
+            return _dec
+
+    fake_app = FakeApp()
+    adapter._register_handlers(fake_app)
+
+    draft = save_draft(
+        db, "slack", "U01234ANNA", kind="create", step="preview",
+        payload=_sample_payload(env, amount_raw="45.00"), chat_id="D_U01234ANNA",
+    )
+    sent_dms.clear()
+    updated_dms.clear()
+    published_views.clear()
+
+    acked: list[bool] = []
+    fake_app.actions["fin_confirm_create"](
+        lambda: acked.append(True),
+        {
+            "user": {"id": "U01234ANNA"},
+            "channel": {"id": "D_U01234ANNA"},
+            "message": {"ts": "999.111"},
+        },
+        {"value": str(draft.version)},
+    )
+    assert acked == [True]
+    # Preview message updated WITH explicit blocks (so old preview buttons are replaced)
+    assert len(updated_dms) == 1
+    assert "blocks" in updated_dms[0]
+    assert _action_ids(updated_dms[0]["blocks"]) == []
+
+    # Post-submit DM includes active requests and action buttons
+    assert len(sent_dms) == 1
+    post_blocks = sent_dms[0]["blocks"]
+    post_text = _all_text(post_blocks)
+    assert r_queued.id in post_text
+    assert r_prog.id in post_text
+    assert r_done.id not in post_text
+    assert _action_ids(post_blocks) == ["fin_new_request", "fin_my_requests"]
+
+    # Home view refreshed automatically with the new request
+    assert len(published_views) == 1
+    home_after = _all_text(published_views[0]["view"]["blocks"])
+    assert "45.00 USD" in home_after
+
+    # sheet_sync job exists for the Slack-submitted request
+    slack_reqs = list(db.scalars(select(FinRequest).where(FinRequest.amount_str == "45.00")))
+    assert len(slack_reqs) == 1
+    sync_jobs = list(
+        db.scalars(
+            select(FinOutbox).where(
+                FinOutbox.kind == "sheet_sync",
+                FinOutbox.request_id == slack_reqs[0].id,
+            )
+        )
+    )
+    assert len(sync_jobs) == 1
+
+
+
 
 
 
