@@ -14,6 +14,7 @@ Open http://localhost:8000 and sign in with ADMIN_EMAIL / ADMIN_PASSWORD.
 Without RESEND_API_KEY, emails (reset links) are printed to the server log.
 
 Buying-request stats live at `/requests`. Signed-in users can open that page as before. To share it without creating a KPI account, set `REQUESTS_INVITE_SECRET` in `.env` and send `{BASE_URL}/requests?invite=<secret>`. The first visit stores a guest cookie for later `/requests` views.
+Founders and invite guests can run **Проанализировать заявки с помощью ИИ** for the selected period. The result is stored and reused for the same date range. Override the model with `REQUESTS_ANALYSIS_MODEL`.
 
 ## Start fresh
 `rm -f data/kpi.db*` and restart: admin and the Finance department (notion5) are recreated.

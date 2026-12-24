@@ -40,6 +40,8 @@ def ui_env(monkeypatch):
     s.add_all([
         User(email="admin@x.io", password_hash=hash_password("pass-word-1"), role="admin", status="active",
              full_name="Админ"),
+        User(email="founder@x.io", password_hash=hash_password("pass-word-1"), role="founder", status="active",
+             full_name="Фаундер"),
         User(email="fin@x.io", password_hash=hash_password("pass-word-1"), role="employee", status="active",
              department_id=other_dept.id, full_name="Даниил"),
         User(email="viewer@x.io", password_hash=hash_password("pass-word-1"), role="viewer", status="active",
@@ -424,4 +426,94 @@ def test_requests_guest_access_disabled_without_secret(ui_env, monkeypatch):
     unauth = client.get("/requests", follow_redirects=False)
     assert unauth.status_code == 303
     assert "/login" in unauth.headers["location"]
+
+
+def _stub_analysis(monkeypatch, prompts):
+    def fake_fetch(client, channel_id, thread_ts):
+        parent = {"ts": thread_ts, "user": "UB1", "text": "parent"}
+        reply = {"ts": f"{thread_ts}9", "user": "UW1", "text": f"ответ по треду {thread_ts}"}
+        return [parent, reply]
+
+    def fake_ask(prompt, model=None, timeout=None, **_kw):
+        prompts.append(prompt)
+        return "Видна задержка первого ответа."
+
+    monkeypatch.setattr(sr, "fetch_thread_replies", fake_fetch)
+    monkeypatch.setattr("app.services.requests_analysis.ask", fake_ask)
+
+
+def test_requests_analysis_visible_to_founder_and_invite_guest_only(ui_env):
+    client, _s = ui_env
+    _login(client, "founder@x.io")
+    founder_page = client.get("/requests?req_from=2026-12-01&req_to=2026-12-16").text
+    assert "Проанализировать заявки с помощью ИИ" in founder_page
+    assert 'id="requests-analysis"' in founder_page
+
+    client.cookies.clear()
+    _login(client, "fin@x.io")
+    employee_page = client.get("/requests?req_from=2026-12-01&req_to=2026-12-16").text
+    assert "Проанализировать заявки с помощью ИИ" not in employee_page
+    assert 'id="requests-analysis"' not in employee_page
+    denied = client.post("/requests/analyze", data={"req_from": "2026-12-01", "req_to": "2026-12-16"},
+                         follow_redirects=False)
+    assert denied.status_code == 403
+
+    client.cookies.clear()
+    _login(client, "viewer@x.io")
+    viewer_page = client.get("/requests").text
+    assert "Проанализировать заявки с помощью ИИ" not in viewer_page
+
+    client.cookies.clear()
+    invited = client.get("/requests?invite=test-requests-invite-secret", follow_redirects=True)
+    assert invited.status_code == 200
+    assert "Проанализировать заявки с помощью ИИ" in invited.text
+
+
+def test_requests_analysis_runs_once_and_reuses_saved_result(ui_env, monkeypatch):
+    client, s = ui_env
+    prompts = []
+    _stub_analysis(monkeypatch, prompts)
+    _login(client, "founder@x.io")
+
+    first = client.post(
+        "/requests/analyze",
+        data={"req_from": "2026-12-14", "req_to": "2026-12-16"},
+        follow_redirects=True,
+    )
+    assert first.status_code == 200
+    assert "Видна задержка первого ответа." in first.text
+    assert "Обновить анализ" in first.text
+    assert len(prompts) == 1
+    assert "Замените прокси" in prompts[0]
+    assert "Нужен бан" in prompts[0]
+    assert "ответ по треду 1" in prompts[0]
+    assert "Селфи по аккаунту" not in prompts[0]
+    assert "все чатов" in prompts[0] or "всех чатов" in prompts[0]
+
+    second = client.get("/requests?req_from=2026-12-14&req_to=2026-12-16")
+    assert "Видна задержка первого ответа." in second.text
+    assert len(prompts) == 1
+
+    other = client.get("/requests?req_from=2026-12-01&req_to=2026-12-16")
+    assert "Видна задержка первого ответа." not in other.text
+    assert "Проанализировать заявки с помощью ИИ" in other.text
+    assert "Анализа за этот период ещё нет." in other.text
+
+    from app.models import RequestAnalysis
+    saved = s.query(RequestAnalysis).all()
+    assert len(saved) == 1
+    assert saved[0].date_from == "2026-12-14"
+    assert saved[0].date_to == "2026-12-16"
+    assert saved[0].request_count == 2
+
+    client.cookies.clear()
+    client.get("/requests?invite=test-requests-invite-secret", follow_redirects=True)
+    guest = client.post(
+        "/requests/analyze",
+        data={"req_from": "2026-12-14", "req_to": "2026-12-16"},
+        follow_redirects=True,
+    )
+    assert guest.status_code == 200
+    assert "Видна задержка первого ответа." in guest.text
+    assert len(prompts) == 1
 

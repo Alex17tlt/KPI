@@ -1389,6 +1389,18 @@ textarea.vauto { width: 100%; min-height: 38px; resize: none; overflow: hidden; 
   --req-grid: #303030;
   margin-bottom: var(--sp-6);
 }
+.req-analysis { margin-bottom: var(--sp-6); }
+.req-analysis-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 12px 16px;
+}
+.req-analysis-head h2 { margin: 0 0 6px; }
+.req-analysis-form { margin: 0; }
+.req-analysis-meta { margin: 14px 0 8px; }
+.req-analysis-body { white-space: pre-wrap; line-height: 1.55; }
 :root[data-theme="light"] .req-panel {
   --req-series: #257de0;
   --req-series-hover: #1b64be;

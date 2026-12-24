@@ -1,7 +1,8 @@
 """Standalone buying-requests overview and fast HTML partial endpoint."""
 import re
+from urllib.parse import urlencode
 
-from fastapi import APIRouter, Depends, Request
+from fastapi import APIRouter, Depends, Form, Request
 from fastapi.responses import RedirectResponse
 from sqlalchemy.orm import Session
 
@@ -20,8 +21,9 @@ from app.security import (
     requests_url_without_invite,
     set_requests_guest_cookie,
 )
+from app.services.requests_analysis import AnalysisError, find_analysis, run_analysis
 from app.services.slack_requests import build_requests_view
-from app.web import render, templates
+from app.web import flash, render, templates
 
 router = APIRouter()
 _SAFE_BASE_RE = re.compile(r"^(?:/requests|/(?:d|w)/[a-z0-9-]+)$")
@@ -66,6 +68,12 @@ def _ensure_requests_access(request: Request, user: User | None, *, as_page: boo
     return _deny_guest(request, as_page=as_page)
 
 
+def can_analyze_requests(request: Request, user: User | None) -> bool:
+    if user is not None:
+        return user.is_founder
+    return has_requests_guest_access(request)
+
+
 def _requests_view(db: Session, req_period: str, req_date: str | None, req_from: str | None,
                    req_to: str | None, req_channel: str, req_handler: str, month_hint: str | None = None):
     return build_requests_view(
@@ -78,6 +86,20 @@ def _requests_view(db: Session, req_period: str, req_date: str | None, req_from:
         handler_id=req_handler,
         month_hint=month_hint,
     )
+
+
+def _requests_redirect(req_period: str, req_date: str, req_from: str, req_to: str,
+                       req_channel: str, req_handler: str) -> str:
+    params = {
+        "req_period": req_period,
+        "req_date": req_date,
+        "req_from": req_from,
+        "req_to": req_to,
+        "req_channel": req_channel,
+        "req_handler": req_handler,
+    }
+    query = urlencode({k: v for k, v in params.items() if v})
+    return "/requests" + (f"?{query}" if query else "")
 
 
 @router.get("/requests")
@@ -95,12 +117,57 @@ def requests_overview(
     denied = _ensure_requests_access(request, user, as_page=True)
     if denied is not None:
         return denied
-    ctx = {"requests_view": _requests_view(
+    requests_view = _requests_view(
         db, req_period, req_date, req_from, req_to, req_channel, req_handler,
-    )}
+    )
+    ctx = {"requests_view": requests_view}
     if user is not None and user.is_admin:
         ctx["requests_invite_url"] = requests_invite_url()
+    if can_analyze_requests(request, user):
+        ctx["can_analyze_requests"] = True
+        ctx["requests_analysis"] = find_analysis(
+            db, requests_view["date_from"], requests_view["date_to"]
+        )
     return render(request, "requests.html", **ctx)
+
+
+@router.post("/requests/analyze")
+def requests_analyze(
+    request: Request,
+    req_period: str = Form("month"),
+    req_date: str = Form(""),
+    req_from: str = Form(""),
+    req_to: str = Form(""),
+    req_channel: str = Form(""),
+    req_handler: str = Form(""),
+    force: str = Form(""),
+    user: User | None = Depends(optional_user),
+    db: Session = Depends(get_db),
+):
+    denied = _ensure_requests_access(request, user, as_page=False)
+    if denied is not None:
+        return denied
+    if not can_analyze_requests(request, user):
+        raise Forbidden()
+    requests_view = _requests_view(
+        db, req_period, req_date or None, req_from or None, req_to or None, req_channel, req_handler,
+    )
+    try:
+        run_analysis(
+            db,
+            date_from=requests_view["date_from"],
+            date_to=requests_view["date_to"],
+            range_label=requests_view["range_label"],
+            user_id=user.id if user is not None else None,
+            force=force == "1",
+        )
+        flash(request, "Анализ заявок готов.")
+    except AnalysisError as e:
+        flash(request, str(e), "error")
+    return RedirectResponse(
+        _requests_redirect(req_period, req_date, req_from, req_to, req_channel, req_handler),
+        status_code=303,
+    )
 
 
 @router.get("/requests/panel")

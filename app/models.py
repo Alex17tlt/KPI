@@ -317,3 +317,18 @@ class SlackChannelSync(Base):
     last_scanned_ts: Mapped[float] = mapped_column(Float)
     updated_at: Mapped[str] = mapped_column(String(30), default=now_iso, onupdate=now_iso)
 
+
+class RequestAnalysis(Base):
+    """Saved LLM review of buying requests for one inclusive date range."""
+    __tablename__ = "request_analyses"
+    __table_args__ = (UniqueConstraint("date_from", "date_to", name="uq_request_analyses_period"),)
+    id: Mapped[int] = mapped_column(primary_key=True)
+    date_from: Mapped[str] = mapped_column(String(10), index=True)
+    date_to: Mapped[str] = mapped_column(String(10), index=True)
+    range_label: Mapped[str] = mapped_column(String(80), default="")
+    result_text: Mapped[str] = mapped_column(Text, default="")
+    model: Mapped[str] = mapped_column(String(120), default="")
+    request_count: Mapped[int] = mapped_column(Integer, default=0)
+    created_at: Mapped[str] = mapped_column(String(30), default=now_iso)
+    created_by: Mapped[int | None] = mapped_column(ForeignKey("users.id", ondelete="SET NULL"), nullable=True)
+
