@@ -32,6 +32,8 @@ from fin_requests.models import (
 )
 from fin_requests.service import (
     FinError,
+    UnauthorizedError,
+    auto_enroll_slack_requester,
     confirm_request,
     get_cards_for_request,
     get_draft,
@@ -43,7 +45,9 @@ from fin_requests.service import (
     list_urgencies,
     register_card,
     require_active_user,
+    resolve_user,
     save_draft,
+    set_own_buyer_tag,
     set_own_department,
     validate_create_payload,
 )
@@ -69,10 +73,62 @@ class SlackFinAdapter:
             return True
         team = body.get("team") or {}
         team_id = body.get("team_id") or (team.get("id") if isinstance(team, dict) else "")
-        if team_id and str(team_id) != settings.slack_team_id:
-            log.warning("Rejected Slack event from unexpected team_id=%s", team_id)
+        if not team_id or str(team_id) != settings.slack_team_id:
+            log.warning("Rejected Slack event from missing/unexpected team_id=%s", team_id)
             return False
         return True
+
+    def _ensure_slack_user(self, db: Any, slack_user_id: str):
+        uid = str(slack_user_id or "").strip().upper()
+        if not uid or uid == "USLACKBOT":
+            raise UnauthorizedError("У вас нет доступа к финансовому боту.")
+        existing = resolve_user(db, "slack", uid)
+        if existing is not None:
+            if not existing.is_active:
+                raise UnauthorizedError(
+                    "У вас нет доступа к финансовому боту. Обратитесь к администратору, чтобы вас добавили в список."
+                )
+            return existing
+        if not settings.slack_team_id:
+            log.warning("Slack auto-enrollment skipped for %s: FIN_SLACK_TEAM_ID is not configured.", uid)
+            raise UnauthorizedError(
+                "Авторегистрация недоступна (не задан FIN_SLACK_TEAM_ID). Обратитесь к администратору."
+            )
+        if not self._client:
+            raise UnauthorizedError("Не удалось проверить профиль Slack. Попробуйте позже.")
+        try:
+            resp = self._client.users_info(user=uid)
+        except Exception as exc:
+            log.warning("Slack users.info failed for %s: %s", uid, exc)
+            raise UnauthorizedError(
+                "Не удалось проверить профиль Slack (проверьте scope users:read). Обратитесь к администратору."
+            )
+        member = resp.get("user") if isinstance(resp, dict) or hasattr(resp, "get") else None
+        if (resp.get("ok") is False) or not isinstance(member, dict):
+            log.warning("Slack users.info returned invalid payload for %s", uid)
+            raise UnauthorizedError("Не удалось проверить профиль Slack. Обратитесь к администратору.")
+        if member.get("deleted"):
+            raise UnauthorizedError("Ваш аккаунт Slack деактивирован.")
+        if member.get("is_bot") or str(member.get("id") or "").upper() == "USLACKBOT":
+            raise UnauthorizedError("Боты не могут использовать финансового бота.")
+        if (
+            member.get("is_restricted")
+            or member.get("is_ultra_restricted")
+            or member.get("is_stranger")
+        ):
+            raise UnauthorizedError("Гостевые и внешние аккаунты Slack не имеют доступа к финансовому боту.")
+        member_team_id = str(member.get("team_id") or "")
+        if member_team_id and member_team_id != settings.slack_team_id:
+            raise UnauthorizedError("Доступ разрешён только сотрудникам рабочего пространства компании.")
+        profile = member.get("profile") or {}
+        full_name = str(
+            profile.get("real_name")
+            or member.get("real_name")
+            or profile.get("display_name")
+            or member.get("name")
+            or uid
+        ).strip()[:200]
+        return auto_enroll_slack_requester(db, uid, full_name=full_name)
 
     def start(self) -> None:
         if not self.enabled():
@@ -235,9 +291,18 @@ class SlackFinAdapter:
             try:
                 with SessionLocal() as db:
                     user = require_active_user(db, "slack", user_id)
-                    if not user.department_id and raw_payload.get("department_id"):
-                        user = set_own_department(db, "slack", user_id, int(raw_payload["department_id"]))
-                    clean = validate_create_payload(db, user, raw_payload)
+                    initial_dept_id = (
+                        int(raw_payload["department_id"])
+                        if (not user.department_id and raw_payload.get("department_id"))
+                        else None
+                    )
+                    clean = validate_create_payload(
+                        db, user, raw_payload, initial_department_id=initial_dept_id
+                    )
+                    if initial_dept_id is not None:
+                        user = set_own_department(db, "slack", user_id, initial_dept_id)
+                    if clean["buyer_tag"] != (user.buyer_tag or ""):
+                        user = set_own_buyer_tag(db, "slack", user_id, clean["buyer_tag"])
                     channel_id = self._open_dm(user_id)
                     # Modal submit == final submission: create the request directly
                     # (previously this only saved a draft and required a second
@@ -481,7 +546,7 @@ class SlackFinAdapter:
     def _build_home_view(self, slack_user_id: str, *, show_history: bool = False) -> dict[str, Any]:
         try:
             with SessionLocal() as db:
-                user = require_active_user(db, "slack", slack_user_id)
+                user = self._ensure_slack_user(db, slack_user_id)
                 name = user.full_name
                 blocks = [
                     {
@@ -523,7 +588,7 @@ class SlackFinAdapter:
         channel_id = self._open_dm(slack_user_id)
         try:
             with SessionLocal() as db:
-                user = require_active_user(db, "slack", slack_user_id)
+                user = self._ensure_slack_user(db, slack_user_id)
                 name = user.full_name
         except FinError as exc:
             self._send_dm(channel_id, f":no_entry: {exc}")
@@ -550,6 +615,7 @@ class SlackFinAdapter:
         channel_id = self._open_dm(slack_user_id)
         try:
             with SessionLocal() as db:
+                self._ensure_slack_user(db, slack_user_id)
                 req_blocks = self._requests_blocks(db, slack_user_id, include_history=True)
         except FinError as exc:
             self._send_dm(channel_id, f":no_entry: {exc}")
@@ -564,12 +630,13 @@ class SlackFinAdapter:
             return
         with SessionLocal() as db:
             try:
-                user = require_active_user(db, "slack", slack_user_id)
+                user = self._ensure_slack_user(db, slack_user_id)
             except FinError as exc:
                 ch = self._open_dm(slack_user_id)
                 self._send_dm(ch, f":no_entry: {exc}")
                 return
             user_name = user.full_name
+            user_buyer_tag = user.buyer_tag or ""
             user_dept_id = user.department_id
             user_dept_name = user.department.name if user.department else ""
             dept_opts = [(str(d.id), d.name) for d in list_departments_for_requester(db)]
@@ -602,7 +669,16 @@ class SlackFinAdapter:
         else:
             blocks.append({"type": "context", "elements": [{"type": "mrkdwn", "text": f"Отдел: *{user_dept_name}*"}]})
 
+        initial_buyer_tag = str(pre["buyer_tag"]) if "buyer_tag" in pre else user_buyer_tag
         blocks.extend([
+            _input_block(
+                "buyer_tag_block",
+                "buyer_tag_input",
+                "Метка баера (если актуально)",
+                "Например: IVN (необязательно)",
+                initial_buyer_tag,
+                optional=True,
+            ),
             _select_block("category_block", "category_input", "Категория расхода", cat_opts, str(pre.get("category_id") or "")),
             _select_block("method_block", "method_input", "Метод оплаты", method_opts, str(pre.get("method_id") or "")),
             _input_block("amount_block", "amount_input", "Сумма", "Например: 1500.50", pre.get("amount_str") or ""),
@@ -664,6 +740,7 @@ class SlackFinAdapter:
             return str(((values.get(block) or {}).get(action) or {}).get("value") or "")
 
         out: dict[str, Any] = {
+            "buyer_tag": _txt("buyer_tag_block", "buyer_tag_input").strip(),
             "category_id": _sel("category_block", "category_input"),
             "method_id": _sel("method_block", "method_input"),
             "amount_raw": _txt("amount_block", "amount_input"),
@@ -716,6 +793,7 @@ def _input_block(
     initial_value: str = "",
     *,
     multiline: bool = False,
+    optional: bool = False,
 ) -> dict[str, Any]:
     element: dict[str, Any] = {
         "type": "plain_text_input",
@@ -725,9 +803,12 @@ def _input_block(
     }
     if initial_value:
         element["initial_value"] = initial_value
-    return {
+    block: dict[str, Any] = {
         "type": "input",
         "block_id": block_id,
         "label": {"type": "plain_text", "text": label},
         "element": element,
     }
+    if optional:
+        block["optional"] = True
+    return block

@@ -479,6 +479,91 @@ def set_own_department(
     return user
 
 
+def set_own_buyer_tag(
+    db: Session, platform: str, external_user_id: str, buyer_tag: str
+) -> FinUser:
+    user = require_active_user(db, platform, external_user_id)
+    clean_tag = (buyer_tag or "").strip()[:100]
+    if clean_tag == (user.buyer_tag or ""):
+        return user
+    old_tag = user.buyer_tag or ""
+    user.buyer_tag = clean_tag
+    append_audit(
+        db,
+        action="user_set_buyer_tag",
+        actor=user,
+        actor_platform=platform,
+        actor_external_id=external_user_id,
+        details={"old_buyer_tag": old_tag, "buyer_tag": clean_tag},
+    )
+    db.commit()
+    db.refresh(user)
+    return user
+
+
+def auto_enroll_slack_requester(
+    db: Session,
+    slack_user_id: str,
+    *,
+    full_name: str,
+    buyer_tag: str = "",
+) -> FinUser:
+    """Create a requester profile for a verified active workspace member on first Slack use.
+
+    Existing users (including blocked users with `is_active=False`) are never
+    overwritten or re-enabled.
+    """
+    sl = validate_slack_id(slack_user_id)
+    if not sl:
+        raise UnauthorizedError("Не удалось определить Slack user_id.")
+    existing = resolve_user(db, "slack", sl)
+    if existing is not None:
+        if not existing.is_active:
+            raise UnauthorizedError(
+                "У вас нет доступа к финансовому боту. Обратитесь к администратору, чтобы вас добавили в список."
+            )
+        return existing
+    _priv_tg, priv_sl = _configured_privileged_ids(PRIVILEGED_ROLES)
+    if sl in priv_sl:
+        raise UnauthorizedError(
+            "Профиль привилегированного пользователя не найден в базе. Обратитесь к администратору."
+        )
+    clean_name = (full_name or "").strip()[:200] or sl
+    clean_tag = (buyer_tag or "").strip()[:100]
+    user = FinUser(
+        full_name=clean_name,
+        buyer_tag=clean_tag,
+        tg_user_id=None,
+        slack_user_id=sl,
+        department_id=None,
+        role="requester",
+        is_active=True,
+    )
+    try:
+        db.add(user)
+        db.flush()
+        append_audit(
+            db,
+            action="slack_auto_enroll",
+            actor=user,
+            actor_platform="slack",
+            actor_external_id=sl,
+            details={"user_id": user.id, "full_name": clean_name, "slack_user_id": sl},
+        )
+        db.commit()
+        db.refresh(user)
+        log.info("Auto-enrolled Slack requester id=%s slack_id=%s name=%r", user.id, sl, clean_name)
+        return user
+    except IntegrityError:
+        db.rollback()
+        existing = resolve_user(db, "slack", sl)
+        if existing is not None and existing.is_active:
+            return existing
+        raise UnauthorizedError(
+            "У вас нет доступа к финансовому боту. Обратитесь к администратору, чтобы вас добавили в список."
+        )
+
+
 # ---------------------------------------------------------------------------
 # Draft management (wizards & previews; never exported to Google Sheets)
 # ---------------------------------------------------------------------------
@@ -544,15 +629,21 @@ def clear_draft(db: Session, platform: str, external_user_id: str) -> None:
 # Request creation & idempotent confirmation
 # ---------------------------------------------------------------------------
 
-def validate_create_payload(db: Session, user: FinUser, payload: dict[str, Any]) -> dict[str, Any]:
+def validate_create_payload(
+    db: Session,
+    user: FinUser,
+    payload: dict[str, Any],
+    *,
+    initial_department_id: int | None = None,
+) -> dict[str, Any]:
     """Validate every required field against active dictionaries and decimal rules."""
-    # Department is always taken from the user's profile; it cannot be edited in the request form.
-    dept_id = user.department_id
+    # Department is taken from the user's profile; initial_department_id is allowed only when unset.
+    dept_id = user.department_id or initial_department_id
     if not dept_id:
         raise ValidationError("Отдел не указан. Выберите ваш отдел при первом входе или обратитесь к администратору.")
     dept = db.get(FinDepartment, int(dept_id))
     if dept is None or not dept.is_active:
-        raise ValidationError("Закреплённый за вами отдел недоступен. Обратитесь к администратору.")
+        raise ValidationError("Выбранный отдел недоступен. Обратитесь к администратору.")
     if user.role == "requester" and is_finance_department_name(dept.name):
         raise ValidationError("Заявитель не может подать заявку от финансового отдела.")
 
@@ -591,9 +682,14 @@ def validate_create_payload(db: Session, user: FinUser, payload: dict[str, Any])
         payload.get("requester_comment"), "Комментарий заявителя", max_len=2000
     )
 
+    buyer_tag = (
+        str(payload.get("buyer_tag") or "").strip()[:100]
+        if "buyer_tag" in payload
+        else (user.buyer_tag or "")
+    )
     return {
         "requester_name": user.full_name,
-        "buyer_tag": user.buyer_tag or "",
+        "buyer_tag": buyer_tag,
         "department_id": dept.id,
         "department_name": dept.name,
         "category_id": category.id,

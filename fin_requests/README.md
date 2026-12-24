@@ -15,8 +15,8 @@ It runs **independently** of the KPI tracker today (`data/fin_requests.db`, sepa
    ```
 2. Copy `fin_requests\.env.example` into `fin_requests\.env` (or add the `FIN_*` variables to the root `.env`) and fill in:
    - `FIN_TG_BOT_TOKEN` — **separate** Telegram bot token from `@BotFather`.
-   - `FIN_SLACK_BOT_TOKEN` & `FIN_SLACK_APP_TOKEN` — **separate** Slack app with Socket Mode enabled, slash command `/fin`, Interactivity enabled, and DM message events (`message.im`).
-   - `FIN_SLACK_TEAM_ID` — Slack workspace ID guard (`T09T15BDACQ`).
+   - `FIN_SLACK_BOT_TOKEN` & `FIN_SLACK_APP_TOKEN` — **separate** Slack app with Socket Mode enabled, slash command `/fin`, Interactivity enabled, DM message events (`message.im`), App Home tab enabled (`app_home_opened`), and bot scope **`users:read`** (for auto-enrolling active non-guest workspace members on first use).
+   - `FIN_SLACK_TEAM_ID` — Slack workspace ID guard (`T09T15BDACQ`, required for Slack auto-enrollment; events with missing/mismatched `team_id` are rejected).
    - `FIN_SPREADSHEET_CREDS_FILE` — path to `spreadsheet_creds.json` (reused from KPI app).
    - `FIN_SHEET_URL` or `FIN_SHEET_ID` — the target FIN Google Spreadsheet (must be shared with the service account email from `spreadsheet_creds.json`).
    - Edit `fin_requests/privileged_users.py` to add your hard-coded **`admin`**, **`cfo`**, and **`fin_worker`** users (`name`, `tg_id`, `slack_id`). They are NOT configured in `.env`.

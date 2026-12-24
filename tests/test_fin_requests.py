@@ -1228,6 +1228,221 @@ def test_telegram_render_worker_routing_includes_admins_and_cfo(env):
     assert all(b.text.startswith("⬜") for b in kb_off.buttons if b.callback_data.startswith("adm:route:tog:"))
 
 
+def test_slack_auto_enroll_blocks_guests_and_allows_dept_and_editable_buyer_tag(env, monkeypatch):
+    from fin_requests.adapters import slack as slack_mod
+    from fin_requests.config import settings as fin_settings
+    from fin_requests.models import FinUser
+
+    db = env["db"]
+    monkeypatch.setattr(slack_mod, "SessionLocal", env["Session"])
+    monkeypatch.setattr(fin_settings, "slack_team_id", "T_CORP")
+
+    users_directory: dict[str, dict[str, Any]] = {
+        "U01NEWEMP": {
+            "ok": True,
+            "user": {
+                "id": "U01NEWEMP",
+                "team_id": "T_CORP",
+                "real_name": "Marina New",
+                "profile": {"real_name": "Marina New"},
+                "is_bot": False,
+                "deleted": False,
+                "is_restricted": False,
+                "is_ultra_restricted": False,
+                "is_stranger": False,
+            },
+        },
+        "U01GUEST1": {
+            "ok": True,
+            "user": {"id": "U01GUEST1", "team_id": "T_CORP", "real_name": "Guest", "is_restricted": True},
+        },
+        "U01SINGL1": {
+            "ok": True,
+            "user": {"id": "U01SINGL1", "team_id": "T_CORP", "real_name": "Single", "is_ultra_restricted": True},
+        },
+        "U01EXTERN": {
+            "ok": True,
+            "user": {"id": "U01EXTERN", "team_id": "T_OTHER", "real_name": "External", "is_stranger": True},
+        },
+        "U01BOT001": {
+            "ok": True,
+            "user": {"id": "U01BOT001", "team_id": "T_CORP", "real_name": "SomeBot", "is_bot": True},
+        },
+        "U01DELET1": {
+            "ok": True,
+            "user": {"id": "U01DELET1", "team_id": "T_CORP", "real_name": "Gone", "deleted": True},
+        },
+    }
+
+    opened: list[dict[str, Any]] = []
+    sent_dms: list[dict[str, Any]] = []
+
+    class FakeClient:
+        def users_info(self, *, user: str) -> dict[str, Any]:
+            return users_directory[user]
+
+        def conversations_open(self, *, users: list[str]) -> dict[str, Any]:
+            return {"channel": {"id": f"D_{users[0]}"}}
+
+        def chat_postMessage(self, **kwargs: Any) -> dict[str, Any]:
+            sent_dms.append(kwargs)
+            return {"ts": f"{len(sent_dms)}.100"}
+
+        def views_open(self, *, trigger_id: str, view: dict[str, Any]) -> None:
+            opened.append({"trigger_id": trigger_id, "view": view})
+
+        def views_publish(self, **_kwargs: Any) -> None:
+            pass
+
+    class FakeApp:
+        def __init__(self) -> None:
+            self.views: dict[str, Any] = {}
+
+        def command(self, _name: str):
+            return lambda fn: fn
+
+        def event(self, _name: str):
+            return lambda fn: fn
+
+        def action(self, _key: Any):
+            return lambda fn: fn
+
+        def view(self, key: str):
+            def _dec(fn: Any):
+                self.views[key] = fn
+                return fn
+            return _dec
+
+    adapter = slack_mod.SlackFinAdapter()
+    adapter._client = FakeClient()
+    fake_app = FakeApp()
+    adapter._register_handlers(fake_app)
+
+    # _check_team fails closed on missing/mismatched team_id when FIN_SLACK_TEAM_ID is set
+    assert adapter._check_team({"team_id": "T_CORP"}) is True
+    assert adapter._check_team({"team_id": "T_OTHER"}) is False
+    assert adapter._check_team({}) is False
+
+    # Guests, external users, bots, and deleted accounts are rejected
+    for blocked_uid in ("U01GUEST1", "U01SINGL1", "U01EXTERN", "U01BOT001", "U01DELET1"):
+        v = adapter._build_home_view(blocked_uid)
+        assert "no_entry" in v["blocks"][0]["text"]["text"]
+        assert db.scalar(select(FinUser).where(FinUser.slack_user_id == blocked_uid)) is None
+
+    # Regular active workspace member is auto-enrolled on first open
+    home = adapter._build_home_view("U01NEWEMP")
+    assert any(b.get("type") == "actions" for b in home["blocks"])
+    enrolled = db.scalar(select(FinUser).where(FinUser.slack_user_id == "U01NEWEMP"))
+    assert enrolled is not None
+    assert enrolled.role == "requester"
+    assert enrolled.full_name == "Marina New"
+    assert enrolled.department_id is None
+    assert enrolled.buyer_tag == ""
+
+    # First "Новая заявка" modal has both required department dropdown and optional buyer_tag input
+    adapter._open_create_modal("U01NEWEMP", "TR-1")
+    blocks1 = opened[0]["view"]["blocks"]
+    assert any(b.get("block_id") == "department_block" for b in blocks1)
+    tag_block1 = next(b for b in blocks1 if b.get("block_id") == "buyer_tag_block")
+    assert tag_block1["optional"] is True
+
+    # Invalid submit (bad amount) must NOT lock department or save buyer_tag
+    errors_seen: list[dict[str, Any]] = []
+    fake_app.views["fin_create_modal"](
+        lambda **kw: errors_seen.append(kw),
+        {"team_id": "T_CORP", "user": {"id": "U01NEWEMP"}},
+        {
+            "id": "V-BAD",
+            "state": {
+                "values": {
+                    "department_block": {"department_input": {"selected_option": {"value": str(env["dept"].id)}}},
+                    "buyer_tag_block": {"buyer_tag_input": {"value": "MRN"}},
+                    "category_block": {"category_input": {"selected_option": {"value": str(env["cat"].id)}}},
+                    "method_block": {"method_input": {"selected_option": {"value": str(env["met_hash"].id)}}},
+                    "amount_block": {"amount_input": {"value": "abc"}},
+                    "currency_block": {"currency_input": {"selected_option": {"value": "USD"}}},
+                    "urgency_block": {"urgency_input": {"selected_option": {"value": str(env["urg_norm"].id)}}},
+                    "requisites_block": {"requisites_input": {"value": "TWallet1"}},
+                    "comment_block": {"comment_input": {"value": "Test comment"}},
+                }
+            },
+        },
+    )
+    assert errors_seen and errors_seen[0].get("response_action") == "errors"
+    db.refresh(enrolled)
+    assert enrolled.department_id is None
+    assert enrolled.buyer_tag == ""
+
+    # Valid submit locks department, saves buyer_tag, and creates the request directly
+    acks: list[dict[str, Any]] = []
+    fake_app.views["fin_create_modal"](
+        lambda **kw: acks.append(kw),
+        {"team_id": "T_CORP", "user": {"id": "U01NEWEMP"}},
+        {
+            "id": "V-OK-1",
+            "state": {
+                "values": {
+                    "department_block": {"department_input": {"selected_option": {"value": str(env["dept"].id)}}},
+                    "buyer_tag_block": {"buyer_tag_input": {"value": "MRN"}},
+                    "category_block": {"category_input": {"selected_option": {"value": str(env["cat"].id)}}},
+                    "method_block": {"method_input": {"selected_option": {"value": str(env["met_hash"].id)}}},
+                    "amount_block": {"amount_input": {"value": "77.00"}},
+                    "currency_block": {"currency_input": {"selected_option": {"value": "USD"}}},
+                    "urgency_block": {"urgency_input": {"selected_option": {"value": str(env["urg_norm"].id)}}},
+                    "requisites_block": {"requisites_input": {"value": "TWallet1"}},
+                    "comment_block": {"comment_input": {"value": "First request"}},
+                }
+            },
+        },
+    )
+    assert acks == [{}]
+    db.refresh(enrolled)
+    assert enrolled.department_id == env["dept"].id
+    assert enrolled.buyer_tag == "MRN"
+    req1 = db.scalar(select(FinRequest).where(FinRequest.requester_user_id == enrolled.id))
+    assert req1 is not None and req1.buyer_tag == "MRN" and req1.department_name == "Buying"
+
+    # Second modal: department is locked (no dropdown), buyer_tag is STILL editable & prefilled
+    adapter._open_create_modal("U01NEWEMP", "TR-2")
+    blocks2 = opened[1]["view"]["blocks"]
+    assert all(b.get("block_id") != "department_block" for b in blocks2)
+    tag_block2 = next(b for b in blocks2 if b.get("block_id") == "buyer_tag_block")
+    assert tag_block2["element"]["initial_value"] == "MRN"
+
+    # Updating buyer_tag on the second request updates user profile & new request only
+    fake_app.views["fin_create_modal"](
+        lambda **_kw: None,
+        {"team_id": "T_CORP", "user": {"id": "U01NEWEMP"}},
+        {
+            "id": "V-OK-2",
+            "state": {
+                "values": {
+                    "buyer_tag_block": {"buyer_tag_input": {"value": "MRN-2"}},
+                    "category_block": {"category_input": {"selected_option": {"value": str(env["cat"].id)}}},
+                    "method_block": {"method_input": {"selected_option": {"value": str(env["met_hash"].id)}}},
+                    "amount_block": {"amount_input": {"value": "88.00"}},
+                    "currency_block": {"currency_input": {"selected_option": {"value": "USD"}}},
+                    "urgency_block": {"urgency_input": {"selected_option": {"value": str(env["urg_norm"].id)}}},
+                    "requisites_block": {"requisites_input": {"value": "TWallet2"}},
+                    "comment_block": {"comment_input": {"value": "Second request"}},
+                }
+            },
+        },
+    )
+    db.refresh(enrolled)
+    db.refresh(req1)
+    assert enrolled.buyer_tag == "MRN-2"
+    assert req1.buyer_tag == "MRN"
+    req2 = db.scalar(select(FinRequest).where(FinRequest.amount_str == "88.00"))
+    assert req2 is not None and req2.buyer_tag == "MRN-2"
+
+    # Blocking the user keeps them blocked (never re-enabled by auto-enrollment)
+    admin_update_user(db, "telegram", "1001", enrolled.id, is_active=False)
+    blocked_home = adapter._build_home_view("U01NEWEMP")
+    assert "no_entry" in blocked_home["blocks"][0]["text"]["text"]
+
+
+
 
 
 
