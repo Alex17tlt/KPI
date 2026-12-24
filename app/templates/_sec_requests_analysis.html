@@ -30,7 +30,7 @@
     · {{ requests_analysis.created_at | msk }}
     {% if requests_analysis.model %} · {{ requests_analysis.model }}{% endif %}
   </p>
-  <div class="req-analysis-body">{{ requests_analysis.result_text | md }}</div>
+  <div class="req-analysis-body">{{ requests_analysis.result_text | analysis_md }}</div>
   {% else %}
   <p class="muted small req-analysis-empty">Анализа за этот период ещё нет.</p>
   {% endif %}

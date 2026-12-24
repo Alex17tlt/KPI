@@ -8,6 +8,7 @@ from pydantic import ValidationError
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
+from app.config import settings
 from app.engine.calendar import month_name, parse_ts, tz
 from app.engine.schema import fmt_num
 from app.services.rules_edit import format_errors, rule_label
@@ -92,7 +93,28 @@ def _md(text) -> Markup:
     return Markup(s)
 
 
-templates.env.filters.update(num=fmt_num, msk=_msk, plain=_plain, md=_md, month_name=month_name, dur=_dur)
+def _analysis_md(text) -> Markup:
+    """Escape analysis text, keep bold, and turn workspace Slack deep links into Open links."""
+    s = str(_md(text))
+    team = re.escape(settings.SLACK_TEAM_ID)
+    pattern = re.compile(
+        rf"slack://channel\?team={team}&amp;id=([A-Z0-9]+)&amp;message=([0-9.]+)"
+    )
+
+    def repl(match: re.Match[str]) -> str:
+        href = (
+            f"slack://channel?team={settings.SLACK_TEAM_ID}"
+            f"&id={match.group(1)}&message={match.group(2)}"
+        )
+        return (
+            f'<a href="{escape(href)}" target="_blank" rel="noopener">Открыть</a>'
+        )
+
+    return Markup(pattern.sub(repl, s))
+
+
+templates.env.filters.update(num=fmt_num, msk=_msk, plain=_plain, md=_md, analysis_md=_analysis_md,
+                             month_name=month_name, dur=_dur)
 
 
 async def form_dict(request: Request) -> dict[str, str]:

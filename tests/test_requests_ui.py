@@ -436,7 +436,10 @@ def _stub_analysis(monkeypatch, prompts):
 
     def fake_ask(prompt, model=None, timeout=None, **_kw):
         prompts.append(prompt)
-        return "Видна задержка первого ответа."
+        return (
+            "Видна задержка первого ответа. "
+            "slack://channel?team=T09T15BDACQ&id=C1&message=1"
+        )
 
     monkeypatch.setattr(sr, "fetch_thread_replies", fake_fetch)
     monkeypatch.setattr("app.services.requests_analysis.ask", fake_ask)
@@ -491,9 +494,15 @@ def test_requests_analysis_runs_once_and_reuses_saved_result(ui_env, monkeypatch
     assert "ответ по треду 1" in prompts[0]
     assert "Селфи по аккаунту" not in prompts[0]
     assert "все чатов" in prompts[0] or "всех чатов" in prompts[0]
+    assert "slack://channel?team=T09T15BDACQ&id=C1&message=1" in prompts[0]
+    assert "slack://channel?team=T09T15BDACQ&id=C2&message=2" in prompts[0]
+    assert "Если упоминаешь конкретную заявку, поставь рядом её ссылку точно как в переписке." in prompts[0]
+    assert 'href="slack://channel?team=T09T15BDACQ&amp;id=C1&amp;message=1"' in first.text
+    assert ">Открыть</a>" in first.text
 
     second = client.get("/requests?req_from=2026-12-14&req_to=2026-12-16")
     assert "Видна задержка первого ответа." in second.text
+    assert 'href="slack://channel?team=T09T15BDACQ&amp;id=C1&amp;message=1"' in second.text
     assert len(prompts) == 1
 
     other = client.get("/requests?req_from=2026-12-01&req_to=2026-12-16")

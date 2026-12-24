@@ -18,6 +18,7 @@ ANALYSIS_PROMPT = """Ты анализируешь заявки аккаунти
 
 Период: {range_label} ({date_from} — {date_to}).
 Ниже все заявки за этот период из всех чатов, в хронологическом порядке, вместе со всеми ответами в тредах.
+У каждой заявки указана ссылка Slack. Если упоминаешь конкретную заявку, поставь рядом её ссылку точно как в переписке.
 
 Найди видимые, существенные проблемы в коммуникации или другие серьезные проблемы в работе с заявками.
 Если в каких-то заявках нет подтверждения, это нормально.
@@ -87,8 +88,9 @@ def build_transcript(db: Session, date_from: str, date_to: str, *, client: Any =
         requester = names.get(req.requester_id, req.requester_id)
         handler = names.get(req.handler_id, req.handler_id) if req.handler_id else "—"
         status = "решено" if req.resolved_at is not None else "в работе"
+        slack_url = sr.slack_message_url(req.channel_id, req.ts)
         lines = [
-            f"=== {_fmt_ts(req.created_at)} · {channel} · автор {requester} · сотрудник {handler} · {status} ===",
+            f"=== {_fmt_ts(req.created_at)} · {channel} · автор {requester} · сотрудник {handler} · {status} · {slack_url} ===",
             sr._format_thread(req.text, replies, requester_id=req.requester_id, client=slack),
         ]
         if req.resolved_at is None and req.open_reason:
