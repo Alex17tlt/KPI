@@ -66,6 +66,7 @@ def ui_env(monkeypatch):
     # Reset name caches and stub Slack tokens off
     monkeypatch.setattr(settings, "SLACK_BOT_TOKEN", "")
     monkeypatch.setattr(settings, "SLACK_WORKER_IDS", frozenset({"UW1", "UW2"}))
+    monkeypatch.setattr(settings, "REQUESTS_INVITE_SECRET", "test-requests-invite-secret")
     monkeypatch.setattr(sr, "_channel_names_cache", {"C1": "#группа-nzd", "C2": "#группа-rdp"})
     monkeypatch.setattr(sr, "_channel_names_expires", 9e12)
     monkeypatch.setattr(sr, "_user_names_cache", {"UW1": "Олеся", "UW2": "Иван", "UB1": "Баер 1", "UB2": "Баер 2"})
@@ -103,8 +104,9 @@ def test_dur_filter():
 def test_requests_page_requires_login_and_works_for_other_dept_employee(ui_env):
     client, _s = ui_env
     unauth = client.get("/requests", follow_redirects=False)
-    assert unauth.status_code == 303
-    assert "/login" in unauth.headers["location"]
+    assert unauth.status_code == 403
+    assert "Нужна ссылка-приглашение" in unauth.text
+    assert "/login?next=/requests" in unauth.text
 
     # Employee from Finance can view /requests without seeing accounting salary/bonus
     _login(client, "fin@x.io")
@@ -367,4 +369,58 @@ def test_cross_month_range_keeps_kpi_on_start_month(ui_env):
     assert "Замените прокси" in page
     assert "Селфи по аккаунту" in page
     assert "data-range-picker" in page
+
+
+def test_requests_invite_link_grants_guest_access_without_account(ui_env):
+    client, _s = ui_env
+    secret = "test-requests-invite-secret"
+
+    denied = client.get("/requests", follow_redirects=False)
+    assert denied.status_code == 403
+    assert "Заявки баинга" not in denied.text
+
+    wrong = client.get("/requests?invite=wrong-secret", follow_redirects=False)
+    assert wrong.status_code == 403
+    assert "Нужна ссылка-приглашение" in wrong.text
+
+    invited = client.get(
+        f"/requests?invite={secret}&req_period=day&req_date=2026-12-16",
+        follow_redirects=False,
+    )
+    assert invited.status_code == 303
+    assert invited.headers["location"] == "/requests?req_period=day&req_date=2026-12-16"
+    assert "kpi_requests_guest" in invited.cookies
+
+    page = client.get("/requests?req_period=day&req_date=2026-12-16")
+    assert page.status_code == 200
+    assert "Заявки баинга" in page.text
+    assert "Замените прокси" in page.text
+    assert "Выйти" not in page.text
+    assert "Дашборд" not in page.text
+    assert secret not in page.text
+    assert "Ссылка без входа" not in page.text
+
+    panel = client.get("/requests/panel?req_period=day&req_date=2026-12-16")
+    assert panel.status_code == 200
+    assert "Подробная статистика по заявкам" in panel.text
+
+    dash = client.get("/dashboard", follow_redirects=False)
+    assert dash.status_code == 303
+    assert "/login" in dash.headers["location"]
+
+
+def test_admin_sees_requests_invite_link(ui_env):
+    client, _s = ui_env
+    _login(client, "admin@x.io")
+    body = client.get("/requests").text
+    assert "Ссылка без входа" in body
+    assert "invite=test-requests-invite-secret" in body
+
+
+def test_requests_guest_access_disabled_without_secret(ui_env, monkeypatch):
+    client, _s = ui_env
+    monkeypatch.setattr(settings, "REQUESTS_INVITE_SECRET", "")
+    unauth = client.get("/requests", follow_redirects=False)
+    assert unauth.status_code == 303
+    assert "/login" in unauth.headers["location"]
 

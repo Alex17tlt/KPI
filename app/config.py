@@ -38,6 +38,8 @@ class Settings:
 
     SLACK_BOT_TOKEN: str = os.getenv("SLACK_BOT_TOKEN", "").strip()
     SLACK_APP_TOKEN: str = os.getenv("SLACK_APP_TOKEN", "").strip()
+    # Invite secret for viewing /requests without a KPI account. Empty disables guest access.
+    REQUESTS_INVITE_SECRET: str = os.getenv("ACC_REQUESTS_INVITE_SECRET", "").strip()
     SLACK_RECHECK_OPEN_ON_STARTUP: bool = _bool("SLACK_RECHECK_OPEN_ON_STARTUP", False)
     SLACK_TEAM_ID: str = "T09T15BDACQ"
     SLACK_WORKSPACE_URL: str = "https://seven-group-talk.slack.com"

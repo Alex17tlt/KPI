@@ -1,15 +1,21 @@
 import hashlib
+import hmac
 import secrets
 import time
 from collections import defaultdict
+from urllib.parse import urlencode
 
 from argon2 import PasswordHasher
 from argon2.exceptions import InvalidHashError, VerificationError, VerifyMismatchError
 from fastapi import Depends, Request
 from sqlalchemy.orm import Session
 
+from app.config import settings
 from app.db import get_db
 from app.models import User
+
+REQUESTS_GUEST_COOKIE = "kpi_requests_guest"
+REQUESTS_INVITE_PARAM = "invite"
 
 _ph = PasswordHasher()
 _DUMMY_HASH = _ph.hash("dummy-password-for-timing")
@@ -78,16 +84,83 @@ def login_session(request: Request, user: User) -> None:
     request.session.update({"uid": user.id, "sv": user.session_version})
 
 
-def current_user(request: Request, db: Session = Depends(get_db)) -> User:
-    user = load_session_user(request, db)
-    if user is None:
-        raise LoginRequired()
+def _bind_session_user(request: Request, db: Session, user: User) -> User:
     request.state.user = user
     from app.services.notifications import unread_count
     request.state.unread = unread_count(db, user)
     if user.must_change_password and request.url.path not in ALLOWED_WHILE_FORCED:
         raise PasswordChangeRequired()
     return user
+
+
+def optional_user(request: Request, db: Session = Depends(get_db)) -> User | None:
+    user = load_session_user(request, db)
+    if user is None:
+        return None
+    return _bind_session_user(request, db, user)
+
+
+def current_user(request: Request, db: Session = Depends(get_db)) -> User:
+    user = optional_user(request, db)
+    if user is None:
+        raise LoginRequired()
+    return user
+
+
+def _digest(value: str) -> bytes:
+    return hashlib.sha256(value.encode()).digest()
+
+
+def secrets_equal(left: str, right: str) -> bool:
+    return hmac.compare_digest(_digest(left), _digest(right))
+
+
+def requests_invite_enabled() -> bool:
+    return bool(settings.REQUESTS_INVITE_SECRET)
+
+
+def requests_invite_matches(value: str | None) -> bool:
+    secret = settings.REQUESTS_INVITE_SECRET
+    return bool(secret and value and secrets_equal(value, secret))
+
+
+def requests_guest_cookie_value() -> str:
+    payload = f"requests-guest:v1:{settings.REQUESTS_INVITE_SECRET}"
+    return hmac.new(settings.SECRET_KEY.encode(), payload.encode(), hashlib.sha256).hexdigest()
+
+
+def has_requests_guest_access(request: Request) -> bool:
+    if not requests_invite_enabled():
+        return False
+    raw = request.cookies.get(REQUESTS_GUEST_COOKIE, "")
+    expected = requests_guest_cookie_value()
+    return bool(raw) and secrets_equal(raw, expected)
+
+
+def requests_invite_url() -> str:
+    secret = settings.REQUESTS_INVITE_SECRET
+    if not secret:
+        return ""
+    return f"{settings.BASE_URL}/requests?{urlencode({REQUESTS_INVITE_PARAM: secret})}"
+
+
+def requests_url_without_invite(request: Request) -> str:
+    params = [(k, v) for k, v in request.query_params.multi_items() if k != REQUESTS_INVITE_PARAM]
+    if not params:
+        return "/requests"
+    return "/requests?" + urlencode(params)
+
+
+def set_requests_guest_cookie(response) -> None:
+    response.set_cookie(
+        REQUESTS_GUEST_COOKIE,
+        requests_guest_cookie_value(),
+        max_age=settings.SESSION_MAX_AGE,
+        httponly=True,
+        samesite="lax",
+        secure=settings.COOKIE_SECURE,
+        path="/requests",
+    )
 
 
 def require_founder(user: User = Depends(current_user)) -> User:

@@ -13,6 +13,8 @@ uvicorn app.main:app --reload
 Open http://localhost:8000 and sign in with ADMIN_EMAIL / ADMIN_PASSWORD.
 Without RESEND_API_KEY, emails (reset links) are printed to the server log.
 
+Buying-request stats live at `/requests`. Signed-in users can open that page as before. To share it without creating a KPI account, set `REQUESTS_INVITE_SECRET` in `.env` and send `{BASE_URL}/requests?invite=<secret>`. The first visit stores a guest cookie for later `/requests` views.
+
 ## Start fresh
 `rm -f data/kpi.db*` and restart: admin and the Finance department (notion5) are recreated.
 Open the first month on the Finance page (/d/finance). After that, each new month opens automatically.

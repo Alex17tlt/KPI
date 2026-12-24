@@ -5,6 +5,9 @@
   <div>
     <h1>Заявки баинга</h1>
     <p class="muted small">Количество и скорость решения заявок из Slack-чатов.</p>
+    {% if requests_invite_url %}
+    <p class="muted small">Ссылка без входа: <a href="{{ requests_invite_url }}">{{ requests_invite_url }}</a></p>
+    {% endif %}
   </div>
 </div>
 {% set req_base = '/requests' %}
