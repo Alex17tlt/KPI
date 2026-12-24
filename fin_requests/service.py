@@ -453,6 +453,10 @@ def set_own_department(
     db: Session, platform: str, external_user_id: str, department_id: int
 ) -> FinUser:
     user = require_active_user(db, platform, external_user_id)
+    if user.department_id is not None:
+        raise ValidationError(
+            "Отдел уже закреплён за вашим профилем. Изменить его может только администратор или CFO."
+        )
     dept = db.get(FinDepartment, department_id)
     if dept is None or not dept.is_active:
         raise ValidationError("Выбранный отдел недоступен.")
@@ -539,12 +543,13 @@ def clear_draft(db: Session, platform: str, external_user_id: str) -> None:
 
 def validate_create_payload(db: Session, user: FinUser, payload: dict[str, Any]) -> dict[str, Any]:
     """Validate every required field against active dictionaries and decimal rules."""
-    dept_id = payload.get("department_id") or user.department_id
+    # Department is always taken from the user's profile; it cannot be edited in the request form.
+    dept_id = user.department_id
     if not dept_id:
-        raise ValidationError("Выберите ваш отдел.")
+        raise ValidationError("Отдел не указан. Выберите ваш отдел при первом входе или обратитесь к администратору.")
     dept = db.get(FinDepartment, int(dept_id))
     if dept is None or not dept.is_active:
-        raise ValidationError("Выбранный отдел недоступен или удалён. Выберите активный отдел.")
+        raise ValidationError("Закреплённый за вами отдел недоступен. Обратитесь к администратору.")
     if user.role == "requester" and is_finance_department_name(dept.name):
         raise ValidationError("Заявитель не может подать заявку от финансового отдела.")
 

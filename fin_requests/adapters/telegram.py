@@ -1228,8 +1228,7 @@ class TelegramFinAdapter:
         p = dict(draft.payload_json or {})
 
         if parts[1] == "dep":
-            p["department_id"] = int(parts[2])
-            self._advance_create(db, chat_id, tg_id, user, p, "preview")
+            raise FinError("Отдел закреплён за вашим профилем и не меняется в форме заявки.")
         elif parts[1] == "cat":
             p["category_id"] = int(parts[2])
             self._advance_create(db, chat_id, tg_id, user, p, "method")
@@ -1245,7 +1244,7 @@ class TelegramFinAdapter:
         elif parts[1] == "edit":
             kb = self._types.InlineKeyboardMarkup(row_width=2)
             for label, fld in [
-                ("Отдел", "department"), ("Категория", "category"), ("Метод", "method"),
+                ("Категория", "category"), ("Метод", "method"),
                 ("Валюта", "currency"), ("Сумма", "amount"), ("Срочность", "urgency"),
                 ("Реквизиты", "requisites"), ("Комментарий", "requester_comment"),
             ]:
@@ -1253,6 +1252,8 @@ class TelegramFinAdapter:
             self._safe_send(chat_id, "Какое поле изменить?", kb)
         elif parts[1] == "ef":
             fld = parts[2]
+            if fld == "department":
+                raise FinError("Отдел закреплён за вашим профилем и не меняется в форме заявки.")
             p["_editing_single"] = True
             save_draft(db, "telegram", tg_id, kind="create", step=fld, payload=p, chat_id=chat_id)
             self._prompt_create_step(db, chat_id, fld, p)

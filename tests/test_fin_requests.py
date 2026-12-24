@@ -862,6 +862,43 @@ def test_admin_delete_user_hard_deletes_requester_and_protects_history_and_privi
     assert audit[0].details_json["slack_user_id"] == "U01234ANNA"
 
 
+def test_requester_department_locked_after_initial_choice_and_not_editable_in_form(env):
+    from fin_requests.service import set_own_department
+
+    db = env["db"]
+    dept2 = admin_create_department(db, "telegram", "1001", "Marketing")
+
+    # Admin adds requester with no department ("choose on first entry")
+    new_req = admin_create_user(
+        db, "telegram", "1001", full_name="First Timer", role="requester",
+        tg_user_id="5001", department_id=None,
+    )
+    assert new_req.department_id is None
+
+    # First choice succeeds
+    updated = set_own_department(db, "telegram", "5001", env["dept"].id)
+    assert updated.department_id == env["dept"].id
+
+    # Second self-change is blocked
+    with pytest.raises(ValidationError):
+        set_own_department(db, "telegram", "5001", dept2.id)
+
+    # Form payload cannot override the profile department
+    created, _ = confirm_request(
+        db, platform="telegram", external_user_id="5001", chat_id="5001",
+        payload=_sample_payload(env, department_id=dept2.id),
+        idempotency_key="k-dept-lock",
+    )
+    assert created.department_id == env["dept"].id
+    assert created.department_name == "Buying"
+
+    # Admin/CFO CAN still change the requester's department from the admin panel
+    admin_update_user(db, "telegram", "1002", new_req.id, department_id=dept2.id)
+    db.refresh(new_req)
+    assert new_req.department_id == dept2.id
+
+
+
 
 
 
