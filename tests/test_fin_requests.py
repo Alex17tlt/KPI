@@ -531,3 +531,21 @@ def test_five_status_tabs_only_without_all_requests_tab(env):
     assert sheet.sheets["В очереди"].rows[1:] == []
     assert [r[0] for r in sheet.sheets["В работе"].rows[1:]] == [req.id]
 
+
+def test_seed_handles_overlapping_and_duplicate_admin_cfo_ids(monkeypatch):
+    from fin_requests import config, seed
+    from fin_requests.models import FinUser
+
+    engine = create_engine("sqlite:///:memory:", connect_args={"check_same_thread": False})
+    FinBase.metadata.create_all(engine)
+    Session = sessionmaker(bind=engine, autoflush=False, expire_on_commit=False)
+
+    monkeypatch.setattr(config.settings, "admin_tg_ids", ("999", "888", "999"))
+    monkeypatch.setattr(config.settings, "cfo_tg_ids", ("888", "777", "777"))
+
+    with Session() as db:
+        seed.seed_initial_data(db, include_starter_dicts=False)
+        users = {u.tg_user_id: u.role for u in db.scalars(select(FinUser)).all()}
+        assert users == {"999": "admin", "888": "admin", "777": "cfo"}
+
+

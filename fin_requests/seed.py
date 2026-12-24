@@ -43,10 +43,10 @@ def seed_initial_data(db: Session, *, include_starter_dicts: bool | None = None)
     """Create initial admin/CFO accounts from env and starter dictionaries if empty."""
     use_starter = settings.seed_starter_dicts if include_starter_dicts is None else include_starter_dicts
 
-    for raw_id in settings.admin_tg_ids:
-        tg_id = raw_id.strip()
-        if not tg_id:
-            continue
+    admin_ids = {raw_id.strip() for raw_id in settings.admin_tg_ids if raw_id.strip()}
+    cfo_ids = {raw_id.strip() for raw_id in settings.cfo_tg_ids if raw_id.strip()} - admin_ids
+
+    for tg_id in sorted(admin_ids):
         existing = db.scalar(select(FinUser).where(FinUser.tg_user_id == tg_id))
         if existing is None:
             db.add(
@@ -57,15 +57,13 @@ def seed_initial_data(db: Session, *, include_starter_dicts: bool | None = None)
                     is_active=True,
                 )
             )
+            db.flush()
             log.info("Seeded main admin TG user_id=%s", tg_id)
         elif existing.role != "admin" or not existing.is_active:
             existing.role = "admin"
             existing.is_active = True
 
-    for raw_id in settings.cfo_tg_ids:
-        tg_id = raw_id.strip()
-        if not tg_id:
-            continue
+    for tg_id in sorted(cfo_ids):
         existing = db.scalar(select(FinUser).where(FinUser.tg_user_id == tg_id))
         if existing is None:
             db.add(
@@ -76,7 +74,11 @@ def seed_initial_data(db: Session, *, include_starter_dicts: bool | None = None)
                     is_active=True,
                 )
             )
+            db.flush()
             log.info("Seeded CFO TG user_id=%s", tg_id)
+        elif existing.role not in ("admin", "cfo") or not existing.is_active:
+            existing.role = "cfo"
+            existing.is_active = True
 
     if use_starter:
         if db.scalar(select(func.count()).select_from(FinCurrency)) == 0:
