@@ -18,7 +18,7 @@ from __future__ import annotations
 PRIVILEGED_USERS: dict[str, list[dict[str, str | None]]] = {
     "admin": [
         {"name": "Саша LLM", "tg_id": "995863310", "slack_id": "U0B8N88TW1J"},
-        {"name": "Аня HRD", "tg_id": "357435244", "slack_id": "D0BHCH7KQBF"},
+        {"name": "Аня HRD", "tg_id": "357435244", "slack_id": "U0BH0LNV70C"},
         {"name": "Вика CFO", "tg_id": "859830142", "slack_id": "U0CUB1VNVPH"},
     ],
     "cfo": [
