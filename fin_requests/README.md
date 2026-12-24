@@ -17,6 +17,7 @@ It runs **independently** of the KPI tracker today (`data/fin_requests.db`, sepa
    - `FIN_TG_BOT_TOKEN` — **separate** Telegram bot token from `@BotFather`.
    - `FIN_ADMIN_TG_IDS` — your Telegram numeric user ID (comma-separated if multiple).
    - `FIN_CFO_TG_IDS` — optional CFO Telegram user IDs (same full permissions as admin).
+   - `FIN_WORKER_TG_IDS` / `FIN_WORKER_SLACK_IDS` — finance department worker IDs (comma-separated). These roles cannot be added from the bot.
    - `FIN_SLACK_BOT_TOKEN` & `FIN_SLACK_APP_TOKEN` — **separate** Slack app with Socket Mode enabled, slash command `/fin`, Interactivity enabled, and DM message events (`message.im`).
    - `FIN_SLACK_TEAM_ID` — Slack workspace ID guard (`T09T15BDACQ`).
    - `FIN_SPREADSHEET_CREDS_FILE` — path to `spreadsheet_creds.json` (reused from KPI app).
@@ -92,7 +93,7 @@ Editable sections:
 - **Методы оплаты (`fin_payment_methods`)** — add, rename, toggle **`requires_hash`** (whether `HASH` is mandatory on closing), activate/deactivate.
 - **Валюты (`fin_currencies`)** — add currency code + decimal places (0–8), edit decimals, activate/deactivate.
 - **Срочности (`fin_urgencies`)** — add name + numeric priority (higher = earlier in queue) + urgent flag, edit, activate/deactivate.
-- **Пользователи (`fin_users` allowlist)** — add/edit users with `ФИО`, `Метка баера`, `Telegram user_id`, `Slack user_id`, `Отдел`, `Роль` (`requester` / `fin_worker` / `cfo` / `admin`), and block/unblock immediately across both TG and Slack.
+- **Пользователи (`fin_users` allowlist)** — add/edit users with `ФИО`, `Метка баера`, `Telegram user_id`, `Slack user_id`, and `Отдел`. The bot can add only `requester` users. `fin_worker`, `cfo`, and `admin` are seeded from `FIN_WORKER_TG_IDS` / `FIN_WORKER_SLACK_IDS`, `FIN_CFO_TG_IDS`, and `FIN_ADMIN_TG_IDS`. Roles cannot be changed in the bot. Block/unblock still works immediately across both TG and Slack.
 
 Deactivating a dictionary item hides it from new forms while preserving all historical requests and sheet rows.
 
@@ -121,6 +122,7 @@ Guarantees:
 
 ## 4. Roles & Security Rules
 
+- **Privileged roles come from `.env` only:** `fin_worker`, `cfo`, and `admin` are seeded from `FIN_WORKER_TG_IDS` / `FIN_WORKER_SLACK_IDS`, `FIN_CFO_TG_IDS`, and `FIN_ADMIN_TG_IDS`. The bot can add only `requester` users, and roles cannot be changed in the bot UI.
 - **Telegram only for finance/admin:** `service.require_fin_handler` and `service.require_admin` explicitly reject `platform == "slack"` server-side.
 - **Private chats only:** Payment requisites and confirmations are never sent to group chats or public Slack channels.
 - **Log redaction:** Requisites and transaction hashes are redacted via `validation.redact_sensitive`.

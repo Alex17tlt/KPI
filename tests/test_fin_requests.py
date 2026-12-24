@@ -152,20 +152,22 @@ def env():
             db, "telegram", "1001", full_name="Anna Slack", role="requester",
             slack_user_id="U01234ANNA", department_id=dept.id, buyer_tag="ANN",
         )
-        fin1 = admin_create_user(
-            db, "telegram", "1001", full_name="Oleg Fin", role="fin_worker",
-            tg_user_id="3001", department_id=dept.id,
+        # Fin workers are env-seeded in production; insert directly in tests.
+        fin1 = FinUser(
+            full_name="Oleg Fin", role="fin_worker",
+            tg_user_id="3001", department_id=dept.id, is_active=True,
         )
-        fin2 = admin_create_user(
-            db, "telegram", "1001", full_name="Olga Fin", role="fin_worker",
-            tg_user_id="3002", department_id=dept.id,
+        fin2 = FinUser(
+            full_name="Olga Fin", role="fin_worker",
+            tg_user_id="3002", department_id=dept.id, is_active=True,
         )
-
         # Dual-platform fin worker to test Slack financial block
-        fin_dual = admin_create_user(
-            db, "telegram", "1001", full_name="Dual Fin", role="fin_worker",
-            tg_user_id="3003", slack_user_id="U01234DUAL", department_id=dept.id,
+        fin_dual = FinUser(
+            full_name="Dual Fin", role="fin_worker",
+            tg_user_id="3003", slack_user_id="U01234DUAL", department_id=dept.id, is_active=True,
         )
+        db.add_all([fin1, fin2, fin_dual])
+        db.commit()
 
         yield {
             "Session": Session,
@@ -542,10 +544,60 @@ def test_seed_handles_overlapping_and_duplicate_admin_cfo_ids(monkeypatch):
 
     monkeypatch.setattr(config.settings, "admin_tg_ids", ("999", "888", "999"))
     monkeypatch.setattr(config.settings, "cfo_tg_ids", ("888", "777", "777"))
+    monkeypatch.setattr(config.settings, "worker_tg_ids", ())
+    monkeypatch.setattr(config.settings, "worker_slack_ids", ())
 
     with Session() as db:
         seed.seed_initial_data(db, include_starter_dicts=False)
         users = {u.tg_user_id: u.role for u in db.scalars(select(FinUser)).all()}
         assert users == {"999": "admin", "888": "admin", "777": "cfo"}
+
+
+def test_seed_fin_workers_from_env_respects_role_priority(monkeypatch):
+    from fin_requests import config, seed
+    from fin_requests.models import FinUser
+
+    engine = create_engine("sqlite:///:memory:", connect_args={"check_same_thread": False})
+    FinBase.metadata.create_all(engine)
+    Session = sessionmaker(bind=engine, autoflush=False, expire_on_commit=False)
+
+    monkeypatch.setattr(config.settings, "admin_tg_ids", ("100",))
+    monkeypatch.setattr(config.settings, "cfo_tg_ids", ("200",))
+    monkeypatch.setattr(config.settings, "worker_tg_ids", ("100", "200", "300", "300"))
+    monkeypatch.setattr(config.settings, "worker_slack_ids", ("UWORKER1", "UWORKER1"))
+
+    with Session() as db:
+        seed.seed_initial_data(db, include_starter_dicts=False)
+        by_tg = {u.tg_user_id: u.role for u in db.scalars(select(FinUser)).all() if u.tg_user_id}
+        by_slack = {u.slack_user_id: u.role for u in db.scalars(select(FinUser)).all() if u.slack_user_id}
+        assert by_tg == {"100": "admin", "200": "cfo", "300": "fin_worker"}
+        assert by_slack == {"UWORKER1": "fin_worker"}
+
+
+def test_admin_create_user_rejects_env_only_roles(env):
+    db = env["db"]
+    with pytest.raises(ValidationError):
+        admin_create_user(
+            db, "telegram", "1001", full_name="Should Fail Admin", role="admin",
+            tg_user_id="4001",
+        )
+    with pytest.raises(ValidationError):
+        admin_create_user(
+            db, "telegram", "1001", full_name="Should Fail CFO", role="cfo",
+            tg_user_id="4002",
+        )
+    with pytest.raises(ValidationError):
+        admin_create_user(
+            db, "telegram", "1001", full_name="Should Fail Worker", role="fin_worker",
+            tg_user_id="4003",
+        )
+
+
+def test_admin_update_user_rejects_role_change(env):
+    db = env["db"]
+    with pytest.raises(ValidationError):
+        admin_update_user(db, "telegram", "1001", env["req_tg"].id, role="fin_worker")
+    db.refresh(env["req_tg"])
+    assert env["req_tg"].role == "requester"
 
 

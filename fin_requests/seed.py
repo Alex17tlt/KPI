@@ -1,4 +1,4 @@
-"""Bootstrap initial admin/CFO users and optional editable starter dictionaries."""
+"""Bootstrap privileged users from env and optional editable starter dictionaries."""
 from __future__ import annotations
 
 import logging
@@ -39,46 +39,75 @@ STARTER_METHODS = [
 ]
 
 
+def _env_ids(values: tuple[str, ...]) -> set[str]:
+    return {raw_id.strip() for raw_id in values if raw_id.strip()}
+
+
+def _seed_tg_user(db: Session, tg_id: str, *, role: str, label: str, keep_roles: tuple[str, ...]) -> None:
+    existing = db.scalar(select(FinUser).where(FinUser.tg_user_id == tg_id))
+    if existing is None:
+        db.add(
+            FinUser(
+                full_name=f"{label} ({tg_id})",
+                tg_user_id=tg_id,
+                role=role,
+                is_active=True,
+            )
+        )
+        db.flush()
+        log.info("Seeded %s TG user_id=%s", role, tg_id)
+        return
+    if existing.role not in keep_roles:
+        existing.role = role
+    if not existing.is_active:
+        existing.is_active = True
+
+
+def _seed_slack_worker(db: Session, slack_id: str) -> None:
+    existing = db.scalar(select(FinUser).where(FinUser.slack_user_id == slack_id))
+    if existing is None:
+        db.add(
+            FinUser(
+                full_name=f"Fin worker ({slack_id})",
+                slack_user_id=slack_id,
+                role="fin_worker",
+                is_active=True,
+            )
+        )
+        db.flush()
+        log.info("Seeded fin_worker Slack user_id=%s", slack_id)
+        return
+    if existing.role in ("admin", "cfo"):
+        return
+    if existing.role != "fin_worker":
+        existing.role = "fin_worker"
+    if not existing.is_active:
+        existing.is_active = True
+
+
 def seed_initial_data(db: Session, *, include_starter_dicts: bool | None = None) -> None:
-    """Create initial admin/CFO accounts from env and starter dictionaries if empty."""
+    """Create privileged accounts from env and starter dictionaries if empty."""
     use_starter = settings.seed_starter_dicts if include_starter_dicts is None else include_starter_dicts
 
-    admin_ids = {raw_id.strip() for raw_id in settings.admin_tg_ids if raw_id.strip()}
-    cfo_ids = {raw_id.strip() for raw_id in settings.cfo_tg_ids if raw_id.strip()} - admin_ids
+    admin_ids = _env_ids(settings.admin_tg_ids)
+    cfo_ids = _env_ids(settings.cfo_tg_ids) - admin_ids
+    worker_tg_ids = _env_ids(settings.worker_tg_ids) - admin_ids - cfo_ids
+    worker_slack_ids = _env_ids(settings.worker_slack_ids)
 
     for tg_id in sorted(admin_ids):
-        existing = db.scalar(select(FinUser).where(FinUser.tg_user_id == tg_id))
-        if existing is None:
-            db.add(
-                FinUser(
-                    full_name=f"Admin ({tg_id})",
-                    tg_user_id=tg_id,
-                    role="admin",
-                    is_active=True,
-                )
-            )
-            db.flush()
-            log.info("Seeded main admin TG user_id=%s", tg_id)
-        elif existing.role != "admin" or not existing.is_active:
-            existing.role = "admin"
-            existing.is_active = True
+        _seed_tg_user(db, tg_id, role="admin", label="Admin", keep_roles=("admin",))
 
     for tg_id in sorted(cfo_ids):
+        _seed_tg_user(db, tg_id, role="cfo", label="CFO", keep_roles=("admin", "cfo"))
+
+    for tg_id in sorted(worker_tg_ids):
         existing = db.scalar(select(FinUser).where(FinUser.tg_user_id == tg_id))
-        if existing is None:
-            db.add(
-                FinUser(
-                    full_name=f"CFO ({tg_id})",
-                    tg_user_id=tg_id,
-                    role="cfo",
-                    is_active=True,
-                )
-            )
-            db.flush()
-            log.info("Seeded CFO TG user_id=%s", tg_id)
-        elif existing.role not in ("admin", "cfo") or not existing.is_active:
-            existing.role = "cfo"
-            existing.is_active = True
+        if existing is not None and existing.role in ("admin", "cfo"):
+            continue
+        _seed_tg_user(db, tg_id, role="fin_worker", label="Fin worker", keep_roles=("fin_worker",))
+
+    for slack_id in sorted(worker_slack_ids):
+        _seed_slack_worker(db, slack_id)
 
     if use_starter:
         if db.scalar(select(func.count()).select_from(FinCurrency)) == 0:

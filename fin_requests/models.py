@@ -21,6 +21,8 @@ from fin_requests.validation import utcnow_iso
 #   cfo        - same full abilities as admin (per project decision)
 #   admin      - full admin panel + financial handling
 FIN_ROLES = ("requester", "fin_worker", "cfo", "admin")
+# The only role the bot admin panel may create. Privileged roles come from .env.
+CREATABLE_ROLES = ("requester",)
 HANDLER_ROLES = frozenset({"fin_worker", "cfo", "admin"})
 ADMIN_ROLES = frozenset({"cfo", "admin"})
 

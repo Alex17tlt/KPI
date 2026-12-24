@@ -29,7 +29,6 @@ from fin_requests.formatters import (
     status_badge,
 )
 from fin_requests.models import (
-    FIN_ROLES,
     ROLE_LABELS,
     STATUS_CANCELED,
     STATUS_COMPLETED,
@@ -671,6 +670,13 @@ class TelegramFinAdapter:
         )
         self._safe_send(chat_id, "<b>⚙️ Админ-панель (Admin / CFO)</b>\n\nВыберите справочник для редактирования:", kb)
 
+    def _prompt_new_user_department(self, db: Any, chat_id: str) -> None:
+        kb = self._types.InlineKeyboardMarkup(row_width=1)
+        for d in list_departments(db, active_only=False):
+            kb.add(self._types.InlineKeyboardButton(d.name, callback_data=f"adm:newu:d:{d.id}"))
+        kb.add(self._types.InlineKeyboardButton("Без отдела (выберет сам)", callback_data="adm:newu:d:0"))
+        self._safe_send(chat_id, "Выберите <b>отдел</b> пользователя:", kb)
+
     def _show_admin_list(self, db: Any, chat_id: str, tg_id: str, sec: str) -> None:
         require_admin(db, "telegram", tg_id)
         t = self._types
@@ -779,10 +785,7 @@ class TelegramFinAdapter:
                 t.InlineKeyboardButton("TG ID", callback_data=f"adm:usr:f:{item.id}:tg"),
                 t.InlineKeyboardButton("Slack ID", callback_data=f"adm:usr:f:{item.id}:sl"),
             )
-            kb.row(
-                t.InlineKeyboardButton("Роль", callback_data=f"adm:usr:f:{item.id}:role"),
-                t.InlineKeyboardButton("Отдел", callback_data=f"adm:usr:f:{item.id}:dept"),
-            )
+            kb.add(t.InlineKeyboardButton("Отдел", callback_data=f"adm:usr:f:{item.id}:dept"))
             kb.add(t.InlineKeyboardButton("🚫 Заблокировать" if item.is_active else "✅ Активировать", callback_data=f"adm:usr:f:{item.id}:tog"))
             text = (
                 f"<b>Пользователь:</b> {item.full_name}\n"
@@ -1031,11 +1034,13 @@ class TelegramFinAdapter:
             self._safe_send(chat_id, "Введите <b>Метку баера</b> (или <code>-</code>, чтобы оставить пустой):")
         elif step == "add_usr_tag":
             p["buyer_tag"] = "" if text.strip() == "-" else text.strip()
-            save_draft(db, "telegram", tg_id, kind="admin", step="add_usr_role", payload=p, chat_id=chat_id)
-            kb = self._types.InlineKeyboardMarkup(row_width=1)
-            for r in FIN_ROLES:
-                kb.add(self._types.InlineKeyboardButton(ROLE_LABELS[r], callback_data=f"adm:newu:r:{r}"))
-            self._safe_send(chat_id, "Выберите <b>роль</b>:", kb)
+            p["role"] = "requester"
+            save_draft(db, "telegram", tg_id, kind="admin", step="add_usr_dept", payload=p, chat_id=chat_id)
+            self._prompt_new_user_department(db, chat_id)
+        elif step == "add_usr_role":
+            p["role"] = "requester"
+            save_draft(db, "telegram", tg_id, kind="admin", step="add_usr_dept", payload=p, chat_id=chat_id)
+            self._prompt_new_user_department(db, chat_id)
         elif step == "edit_usr_field":
             uid = int(p["id"])
             fld = p["field"]
@@ -1326,18 +1331,16 @@ class TelegramFinAdapter:
                 raise FinError("Черновик добавления пользователя устарел.")
             p = dict(draft.payload_json)
             if parts[2] == "r":
-                p["role"] = parts[3]
+                if parts[3] != "requester":
+                    raise FinError("В боте можно добавить только заявителя. Финсотрудники, CFO и админы задаются в .env.")
+                p["role"] = "requester"
                 save_draft(db, "telegram", tg_id, kind="admin", step="add_usr_dept", payload=p, chat_id=chat_id)
-                kb = self._types.InlineKeyboardMarkup(row_width=1)
-                for d in list_departments(db, active_only=False):
-                    kb.add(self._types.InlineKeyboardButton(d.name, callback_data=f"adm:newu:d:{d.id}"))
-                kb.add(self._types.InlineKeyboardButton("Без отдела (выберет сам)", callback_data="adm:newu:d:0"))
-                self._safe_send(chat_id, "Выберите <b>отдел</b> пользователя:", kb)
+                self._prompt_new_user_department(db, chat_id)
             elif parts[2] == "d":
                 dep_id = None if parts[3] == "0" else int(parts[3])
                 admin_create_user(
                     db, "telegram", tg_id,
-                    full_name=p["full_name"], role=p["role"],
+                    full_name=p["full_name"], role="requester",
                     tg_user_id=p.get("tg_user_id"), slack_user_id=p.get("slack_user_id"),
                     department_id=dep_id, buyer_tag=p.get("buyer_tag", ""),
                 )
@@ -1409,10 +1412,7 @@ class TelegramFinAdapter:
                 admin_update_user(db, "telegram", tg_id, item_id, is_active=not item.is_active)
                 self._show_admin_item(db, chat_id, tg_id, "usr", item_id)
             elif fld == "role":
-                kb = self._types.InlineKeyboardMarkup(row_width=1)
-                for r in FIN_ROLES:
-                    kb.add(self._types.InlineKeyboardButton(ROLE_LABELS[r], callback_data=f"adm:usr:r:{item_id}:{r}"))
-                self._safe_send(chat_id, "Выберите новую роль:", kb)
+                raise FinError("Роль пользователя нельзя изменить в боте.")
             elif fld == "dept":
                 kb = self._types.InlineKeyboardMarkup(row_width=1)
                 for d in list_departments(db, active_only=False):
@@ -1424,8 +1424,7 @@ class TelegramFinAdapter:
                 save_draft(db, "telegram", tg_id, kind="admin", step="edit_usr_field", payload={"id": item_id, "field": fld}, chat_id=chat_id)
                 self._safe_send(chat_id, f"Введите новое значение ({labels.get(fld, fld)}):")
         elif sec == "usr" and sub == "r":
-            admin_update_user(db, "telegram", tg_id, item_id, role=parts[4])
-            self._show_admin_item(db, chat_id, tg_id, "usr", item_id)
+            raise FinError("Роль пользователя нельзя изменить в боте.")
         elif sec == "usr" and sub == "d":
             dep_val = int(parts[4])
             if dep_val == 0:

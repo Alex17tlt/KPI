@@ -55,6 +55,14 @@ class FinSettings:
     cfo_tg_ids: tuple[str, ...] = field(
         default_factory=lambda: _csv("FIN_CFO_TG_IDS")
     )
+    # Finance department worker Telegram user IDs (comma-separated)
+    worker_tg_ids: tuple[str, ...] = field(
+        default_factory=lambda: _csv("FIN_WORKER_TG_IDS")
+    )
+    # Finance department worker Slack user IDs (comma-separated)
+    worker_slack_ids: tuple[str, ...] = field(
+        default_factory=lambda: _csv("FIN_WORKER_SLACK_IDS")
+    )
 
     # Separate Slack app tokens (MUST differ from KPI's SLACK_BOT_TOKEN / SLACK_APP_TOKEN!)
     slack_bot_token: str = field(

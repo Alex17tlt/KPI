@@ -14,7 +14,7 @@ from fin_requests.config import settings
 from fin_requests.models import (
     ADMIN_ROLES,
     ALLOWED_TRANSITIONS,
-    FIN_ROLES,
+    CREATABLE_ROLES,
     HANDLER_ROLES,
     STATUS_CANCELED,
     STATUS_COMPLETED,
@@ -1548,8 +1548,10 @@ def admin_create_user(
     actor = require_admin(db, platform, ext_id)
     clean_name = require_non_empty_text(full_name, "ФИО", max_len=200)
     clean_role = (role or "requester").strip().lower()
-    if clean_role not in FIN_ROLES:
-        raise ValidationError("Недопустимая роль.")
+    if clean_role not in CREATABLE_ROLES:
+        raise ValidationError(
+            "В боте можно добавить только заявителя. Роли fin_worker, admin и cfo задаются в .env."
+        )
     tg = validate_tg_id(tg_user_id)
     sl = validate_slack_id(slack_user_id)
     if not tg and not sl:
@@ -1623,10 +1625,7 @@ def admin_update_user(
             raise ValidationError("Отдел не найден.")
         item.department_id = dept.id
     if role is not None:
-        clean_role = role.strip().lower()
-        if clean_role not in FIN_ROLES:
-            raise ValidationError("Недопустимая роль.")
-        item.role = clean_role
+        raise ValidationError("Роль пользователя нельзя изменить в боте. Привилегированные роли задаются в .env.")
     if is_active is not None:
         if item.id == actor.id and not is_active:
             raise ValidationError("Нельзя заблокировать самого себя.")
