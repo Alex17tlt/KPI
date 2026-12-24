@@ -28,6 +28,7 @@ from fin_requests.formatters import (
     format_edit_changes_html_lines,
     format_edit_preview_tg,
     format_request_card_tg,
+    slack_dm_url,
     status_badge,
 )
 from fin_requests.models import (
@@ -228,9 +229,14 @@ class TelegramFinAdapter:
             f"Статус: {status_badge(req.status)}",
             f"Отдел: {html.escape(req.department_name)}",
             f"Срочность: {html.escape(req.urgency_name)}",
+        ]
+        dm_url = slack_dm_url(req)
+        if dm_url:
+            lines.append(f'Источник: Slack — <a href="{html.escape(dm_url)}">Ссылка на Slack DM</a>')
+        lines.extend([
             "",
             f"Автор изменений: {html.escape(editor_name)}",
-        ]
+        ])
         if change_lines:
             lines.append("")
             lines.extend(f"• {line}" for line in change_lines)
@@ -263,8 +269,18 @@ class TelegramFinAdapter:
             reason = html.escape(str(payload.get("reason") or req.cancel_reason))
             self._safe_send(chat_id, f"<b>Заявка {html.escape(req.id)} отменена ⛔</b>\n\n<b>Причина:</b> {reason}")
             return
-        st_label = STATUS_LABELS.get(payload.get("status") or req.status, req.status)
-        lines = [f"<b>Статус заявки {html.escape(req.id)} изменён:</b> {status_badge(req.status)} ({html.escape(st_label)})"]
+        new_status = payload.get("status") or req.status
+        req_id_esc = html.escape(req.id)
+        if new_status == STATUS_IN_PROGRESS:
+            header = f"<b>🔵 Вашу заявку {req_id_esc} взяли в работу</b>"
+        elif new_status == STATUS_POSTPONED:
+            header = f"<b>⏸ Вашу заявку {req_id_esc} отложили</b>"
+        elif new_status == STATUS_QUEUED:
+            header = f"<b>🟡 Вашу заявку {req_id_esc} вернули в очередь</b>"
+        else:
+            st_label = STATUS_LABELS.get(new_status, new_status)
+            header = f"<b>Заявка {req_id_esc}:</b> {status_badge(new_status)} ({html.escape(st_label)})"
+        lines = [header]
         if payload.get("assignee_name"):
             lines.append(f"<b>Ответственный:</b> {html.escape(str(payload['assignee_name']))}")
         if payload.get("postpone_until"):

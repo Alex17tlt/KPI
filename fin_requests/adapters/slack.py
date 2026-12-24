@@ -27,8 +27,10 @@ from fin_requests.formatters import (
 from fin_requests.models import (
     ALL_STATUSES,
     EDITABLE_STATUSES,
+    STATUS_IN_PROGRESS,
     STATUS_LABELS,
     STATUS_POSTPONED,
+    STATUS_QUEUED,
     TERMINAL_STATUSES,
     FinRequest,
 )
@@ -247,14 +249,24 @@ class SlackFinAdapter:
             if req.source_platform == "slack" and req.source_user_id:
                 self._publish_home_view(req.source_user_id)
             return
-        st_label = STATUS_LABELS.get(payload.get("status") or req.status, req.status)
-        lines = [f"*Статус заявки {req.id} изменён:* {status_badge(req.status)} ({st_label})"]
+        new_status = payload.get("status") or req.status
+        req_id_esc = _esc_slack(req.id)
+        if new_status == STATUS_IN_PROGRESS:
+            header = f":large_blue_circle: *Вашу заявку {req_id_esc} взяли в работу*"
+        elif new_status == STATUS_POSTPONED:
+            header = f":pause_button: *Вашу заявку {req_id_esc} отложили*"
+        elif new_status == STATUS_QUEUED:
+            header = f":large_yellow_circle: *Вашу заявку {req_id_esc} вернули в очередь*"
+        else:
+            st_label = STATUS_LABELS.get(new_status, new_status)
+            header = f"*Заявка {req_id_esc}:* {status_badge(new_status)} ({st_label})"
+        lines = [header]
         if payload.get("assignee_name"):
-            lines.append(f"*Ответственный:* {payload['assignee_name']}")
+            lines.append(f"*Ответственный:* {_esc_slack(payload['assignee_name'])}")
         if payload.get("postpone_until"):
             lines.append(f"*Отложена до:* {format_date_ru(payload['postpone_until'])}")
         if payload.get("reason"):
-            lines.append(f"*Причина:* {payload['reason']}")
+            lines.append(f"*Причина:* {_esc_slack(payload['reason'])}")
         self._send_dm(channel_id, "\n".join(lines))
         if req.source_platform == "slack" and req.source_user_id:
             self._publish_home_view(req.source_user_id)

@@ -1928,6 +1928,96 @@ def test_slack_and_telegram_requester_edit_flows(env, monkeypatch):
     assert all(kb.buttons[0].callback_data == f"fc:{r_tg.id}" for _, _, kb in tg_sent)
 
 
+def test_notification_wording_and_slack_dm_link(env, monkeypatch):
+    from fin_requests import config as cfg_mod
+    from fin_requests.adapters import slack as slack_mod
+    from fin_requests.adapters import telegram as tg_mod
+    from fin_requests.formatters import format_request_card_tg, slack_dm_url
+
+    db = env["db"]
+    monkeypatch.setattr(cfg_mod.settings, "slack_team_id", "T01234TEAM")
+
+    r_sl, _ = confirm_request(
+        db,
+        platform="slack",
+        external_user_id="U01234ANNA",
+        chat_id="D_ANNA",
+        payload=_sample_payload(env, amount_raw="15.00"),
+        idempotency_key="sl-link-1",
+    )
+    r_tg, _ = confirm_request(
+        db,
+        platform="telegram",
+        external_user_id="2001",
+        chat_id="2001",
+        payload=_sample_payload(env, amount_raw="16.00"),
+        idempotency_key="tg-link-1",
+    )
+
+    # Slack DM link is HTTPS app_redirect targeting the requester's user ID + team ID
+    assert slack_dm_url(r_sl) == "https://slack.com/app_redirect?channel=U01234ANNA&team=T01234TEAM"
+    assert slack_dm_url(r_tg) is None
+
+    fin_card_sl = format_request_card_tg(r_sl, for_fin=True)
+    assert "Ссылка на Slack DM" in fin_card_sl
+    assert "https://slack.com/app_redirect?channel=U01234ANNA&amp;team=T01234TEAM" in fin_card_sl
+    assert "Ссылка на Slack DM" not in format_request_card_tg(r_sl, for_fin=False)
+    assert "Ссылка на Slack DM" not in format_request_card_tg(r_tg, for_fin=True)
+
+    # TG status wording
+    tg_adapter = tg_mod.TelegramFinAdapter()
+    tg_msgs: list[str] = []
+    tg_adapter._safe_send = lambda _cid, text, reply_markup=None: tg_msgs.append(text)
+    tg_adapter.notify_requester(db, r_tg, "status", {"status": STATUS_IN_PROGRESS, "assignee_name": "Oleg Fin"})
+    assert f"Вашу заявку {r_tg.id} взяли в работу" in tg_msgs[-1]
+    tg_adapter.notify_requester(db, r_tg, "status", {"status": STATUS_POSTPONED, "reason": "Ждём"})
+    assert f"Вашу заявку {r_tg.id} отложили" in tg_msgs[-1]
+    tg_adapter.notify_requester(db, r_tg, "status", {"status": STATUS_QUEUED, "reason": "Возврат"})
+    assert f"Вашу заявку {r_tg.id} вернули в очередь" in tg_msgs[-1]
+
+    # Slack status wording
+    slack_adapter = slack_mod.SlackFinAdapter()
+    sl_msgs: list[str] = []
+
+    class FakeClient:
+        def conversations_open(self, *, users):
+            return {"channel": {"id": "D_ANNA"}}
+
+        def chat_postMessage(self, **kwargs):
+            sl_msgs.append(kwargs["text"])
+            return {"ts": "1.0"}
+
+        def views_publish(self, **_kwargs):
+            pass
+
+    slack_adapter._client = FakeClient()
+    slack_adapter.notify_requester(db, r_sl, "status", {"status": STATUS_IN_PROGRESS, "assignee_name": "Oleg Fin"})
+    assert f"Вашу заявку {r_sl.id} взяли в работу" in sl_msgs[-1]
+    slack_adapter.notify_requester(db, r_sl, "status", {"status": STATUS_POSTPONED, "reason": "Ждём"})
+    assert f"Вашу заявку {r_sl.id} отложили" in sl_msgs[-1]
+    slack_adapter.notify_requester(db, r_sl, "status", {"status": STATUS_QUEUED, "reason": "Возврат"})
+    assert f"Вашу заявку {r_sl.id} вернули в очередь" in sl_msgs[-1]
+
+    # Fin edit notification for Slack-sourced request also includes the Slack DM link
+    class FakeTypes:
+        class InlineKeyboardMarkup:
+            def __init__(self, row_width=1):
+                self.buttons = []
+
+            def add(self, *btns):
+                self.buttons.extend(btns)
+
+        class InlineKeyboardButton:
+            def __init__(self, text, callback_data=""):
+                self.text = text
+                self.callback_data = callback_data
+
+    tg_adapter._types = FakeTypes
+    tg_msgs.clear()
+    tg_adapter.send_request_edited_to_fin(db, r_sl, {"editor_name": "Anna Slack", "changes": {}})
+    assert any("Ссылка на Slack DM" in m and "channel=U01234ANNA" in m for m in tg_msgs)
+
+
 
 
 

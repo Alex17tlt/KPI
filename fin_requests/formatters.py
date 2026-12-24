@@ -2,16 +2,31 @@
 from __future__ import annotations
 
 import html
+from urllib.parse import quote
 
+from fin_requests.config import settings
 from fin_requests.models import (
     STATUS_CANCELED,
     STATUS_COMPLETED,
+    STATUS_IN_PROGRESS,
     STATUS_LABELS,
     STATUS_POSTPONED,
+    STATUS_QUEUED,
     FinAuditLog,
     FinRequest,
 )
 from fin_requests.validation import format_date_ru, format_local_dt
+
+
+def slack_dm_url(req: FinRequest) -> str | None:
+    """Return an HTTPS Slack redirect URL opening a DM with the requester in desktop/web Slack."""
+    if req.source_platform != "slack" or not req.source_user_id:
+        return None
+    params = f"channel={quote(str(req.source_user_id).strip(), safe='')}"
+    team_id = (settings.slack_team_id or "").strip()
+    if team_id:
+        params += f"&team={quote(team_id, safe='')}"
+    return f"https://slack.com/app_redirect?{params}"
 
 
 def _esc_tg(value: object) -> str:
@@ -120,8 +135,14 @@ def format_request_card_tg(req: FinRequest, *, for_fin: bool = False) -> str:
     if req.assignee_name:
         lines.append(f"<b>Ответственный:</b> {_esc_tg(req.assignee_name)}")
     if for_fin:
-        src = "Telegram" if req.source_platform == "telegram" else "Slack"
-        lines.append(f"<b>Источник:</b> {src}")
+        if req.source_platform == "telegram":
+            lines.append("<b>Источник:</b> Telegram")
+        else:
+            dm_url = slack_dm_url(req)
+            if dm_url:
+                lines.append(f'<b>Источник:</b> Slack — <a href="{_esc_tg(dm_url)}">Ссылка на Slack DM</a>')
+            else:
+                lines.append("<b>Источник:</b> Slack")
     if req.status == STATUS_POSTPONED:
         lines.append("")
         lines.append(f"<b>Отложена до:</b> {_esc_tg(format_date_ru(req.postpone_until))}")
