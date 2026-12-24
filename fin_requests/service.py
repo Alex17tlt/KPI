@@ -176,34 +176,32 @@ def get_active_fin_workers(db: Session) -> list[FinUser]:
     return [user for user in users if user_can_handle_fin(user)]
 
 
-def list_regular_fin_workers(db: Session) -> list[tuple[FinUser, bool]]:
-    """Return all configured regular `fin_worker` users paired with `receives_requests` flag."""
-    users = db.scalars(
-        select(FinUser)
-        .where(FinUser.is_active.is_(True), FinUser.role == "fin_worker")
-        .order_by(FinUser.full_name, FinUser.id)
+def list_routable_handlers(db: Session) -> list[tuple[FinUser, bool]]:
+    """Return all configured handlers (`admin`, `cfo`, `fin_worker`) paired with `receives_requests` flag."""
+    role_order = {"admin": 0, "cfo": 1, "fin_worker": 2}
+    users = sorted(
+        get_active_fin_workers(db),
+        key=lambda u: (role_order.get(u.role, 9), u.full_name, u.id),
     )
     routing_map = {
         row.user_id: bool(row.receives_requests)
         for row in db.scalars(select(FinWorkerRouting))
     }
-    return [
-        (user, routing_map.get(user.id, True))
-        for user in users
-        if user_can_handle_fin(user)
-    ]
+    return [(user, routing_map.get(user.id, True)) for user in users]
+
+
+def list_regular_fin_workers(db: Session) -> list[tuple[FinUser, bool]]:
+    """Return all configured regular `fin_worker` users paired with `receives_requests` flag."""
+    return [(user, enabled) for user, enabled in list_routable_handlers(db) if user.role == "fin_worker"]
 
 
 def is_worker_receiving_requests(db: Session, user: FinUser) -> bool:
-    """Return True if a handler is currently enabled in the requests loop.
+    """Return True if a handler (`fin_worker`, `cfo`, `admin`) is enabled to receive request notifications.
 
-    Admins and CFOs remain enabled as supervisors; regular `fin_worker` users
-    follow their `FinWorkerRouting.receives_requests` flag (default True).
+    All handlers follow their `FinWorkerRouting.receives_requests` flag (default True).
     """
     if not user_can_handle_fin(user):
         return False
-    if user.role in ADMIN_ROLES:
-        return True
     row = db.get(FinWorkerRouting, user.id)
     return True if row is None else bool(row.receives_requests)
 
@@ -214,11 +212,11 @@ def get_request_recipients(db: Session) -> list[FinUser]:
         row.user_id: bool(row.receives_requests)
         for row in db.scalars(select(FinWorkerRouting))
     }
-    result: list[FinUser] = []
-    for user in get_active_fin_workers(db):
-        if user.role in ADMIN_ROLES or routing_map.get(user.id, True):
-            result.append(user)
-    return result
+    return [
+        user
+        for user in get_active_fin_workers(db)
+        if routing_map.get(user.id, True)
+    ]
 
 
 def admin_set_worker_routing(
@@ -229,11 +227,13 @@ def admin_set_worker_routing(
     *,
     receives_requests: bool,
 ) -> tuple[FinUser, bool]:
-    """Enable or disable a regular `fin_worker` in the requests loop (Admin/CFO only)."""
+    """Enable or disable a handler (`fin_worker`, `cfo`, `admin`) in request notifications (Admin/CFO only)."""
     actor = require_admin(db, platform, ext_id)
     target = db.get(FinUser, int(worker_user_id))
-    if target is None or target.role != "fin_worker" or not user_can_handle_fin(target):
-        raise ValidationError("Можно переключать получение заявок только для обычных финсотрудников (fin_worker).")
+    if target is None or not user_can_handle_fin(target):
+        raise ValidationError(
+            "Можно переключать уведомления о заявках только для финсотрудников, администраторов и CFO."
+        )
 
     enabled = bool(receives_requests)
     row = db.get(FinWorkerRouting, target.id)
@@ -259,6 +259,7 @@ def admin_set_worker_routing(
         details={
             "worker_user_id": target.id,
             "worker_name": target.full_name,
+            "worker_role": target.role,
             "receives_requests": enabled,
         },
     )
@@ -272,11 +273,13 @@ def admin_toggle_worker_routing(
     ext_id: str,
     worker_user_id: int,
 ) -> tuple[FinUser, bool]:
-    """Flip a regular `fin_worker`'s `receives_requests` check mark (Admin/CFO only)."""
+    """Flip a handler's (`fin_worker`, `cfo`, `admin`) `receives_requests` check mark (Admin/CFO only)."""
     require_admin(db, platform, ext_id)
     target = db.get(FinUser, int(worker_user_id))
-    if target is None or target.role != "fin_worker" or not user_can_handle_fin(target):
-        raise ValidationError("Можно переключать получение заявок только для обычных финсотрудников (fin_worker).")
+    if target is None or not user_can_handle_fin(target):
+        raise ValidationError(
+            "Можно переключать уведомления о заявках только для финсотрудников, администраторов и CFO."
+        )
     current = is_worker_receiving_requests(db, target)
     return admin_set_worker_routing(
         db, platform, ext_id, worker_user_id, receives_requests=not current
@@ -806,7 +809,7 @@ def take_in_work(
 ) -> FinRequest:
     """Atomically claim a QUEUED request. Prevents two fin workers from grabbing it."""
     actor = require_fin_handler(db, platform, external_user_id)
-    if not is_worker_receiving_requests(db, actor):
+    if actor.role not in ADMIN_ROLES and not is_worker_receiving_requests(db, actor):
         raise ForbiddenError(
             "Вы сейчас отключены от получения и взятия новых заявок. Обратитесь к администратору или CFO."
         )
@@ -1774,10 +1777,14 @@ def admin_update_user(
     if item is None:
         raise NotFoundError("Пользователь не найден.")
     if is_locked_privileged_user(item):
-        raise ValidationError(
-            "Пользователи с ролями admin, cfo и fin_worker задаются в fin_requests/privileged_users.py "
-            "и не могут быть изменены, заблокированы или удалены через бота."
+        has_locked_change = any(
+            v is not None for v in (full_name, buyer_tag, tg_user_id, slack_user_id, role, is_active)
         )
+        if has_locked_change:
+            raise ValidationError(
+                "Пользователи с ролями admin, cfo и fin_worker задаются в fin_requests/privileged_users.py "
+                "и не могут быть изменены, заблокированы или удалены через бота (кроме отдела)."
+            )
     if role is not None:
         raise ValidationError(
             "Роль пользователя нельзя изменить в боте. Привилегированные роли задаются в fin_requests/privileged_users.py."
@@ -1811,7 +1818,7 @@ def admin_update_user(
         dept = db.get(FinDepartment, int(department_id))
         if dept is None:
             raise ValidationError("Отдел не найден.")
-        if is_finance_department_name(dept.name):
+        if item.role == "requester" and is_finance_department_name(dept.name):
             raise ValidationError("Нельзя назначить заявителя в финансовый отдел.")
         item.department_id = dept.id
     if is_active is not None:
@@ -1822,7 +1829,7 @@ def admin_update_user(
 
     append_audit(db, actor=actor, actor_platform=platform, actor_external_id=ext_id,
                  action="admin_update_user",
-                 details={"user_id": item.id, "full_name": item.full_name, "role": item.role, "is_active": item.is_active})
+                 details={"user_id": item.id, "full_name": item.full_name, "role": item.role, "department_id": item.department_id, "is_active": item.is_active})
     db.commit()
     db.refresh(item)
     return item

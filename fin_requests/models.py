@@ -165,7 +165,7 @@ class FinUser(FinBase):
 
 
 class FinWorkerRouting(FinBase):
-    """Admin/CFO toggle controlling whether a regular fin_worker receives & claims requests."""
+    """Admin/CFO toggle controlling whether a handler (fin_worker, cfo, admin) receives request notifications."""
     __tablename__ = "fin_worker_routing"
 
     user_id: Mapped[int] = mapped_column(

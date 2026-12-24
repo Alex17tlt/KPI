@@ -80,8 +80,8 @@ from fin_requests.service import (
     list_departments_for_requester,
     list_methods,
     list_queue,
-    list_regular_fin_workers,
     list_requests_for_requester,
+    list_routable_handlers,
     list_urgencies,
     list_users,
     postpone_request,
@@ -682,24 +682,27 @@ class TelegramFinAdapter:
 
     def _render_worker_routing(self, db: Any) -> tuple[str, Any]:
         t = self._types
-        workers = list_regular_fin_workers(db)
+        handlers = list_routable_handlers(db)
+        role_tags = {"admin": "Админ", "cfo": "CFO", "fin_worker": "Фин"}
         kb = t.InlineKeyboardMarkup(row_width=1)
         enabled_count = 0
         lines = [
             "<b>📨 Кто получает заявки</b>",
             "",
-            "Нажмите на сотрудника, чтобы включить (✅) или выключить (⬜) получение заявок.",
-            "Выключенный сотрудник не получает уведомления (в т.ч. по заявкам из TG и Slack) "
-            "и не может брать или получать в переназначение новые заявки.",
+            "Нажмите на пользователя, чтобы включить (✅) или выключить (⬜) уведомления о заявках.",
+            "• <b>Финсотрудник</b>: выключение отключает уведомления, взятие новых заявок и переназначение.",
+            "• <b>Админ / CFO</b>: выключение отключает уведомления о заявках и переназначение, "
+            "но сохраняет доступ к очереди и системным оповещениям.",
         ]
-        if not workers:
+        if not handlers:
             lines.append("")
-            lines.append("<i>В fin_requests/privileged_users.py нет обычных fin_worker.</i>")
+            lines.append("<i>В fin_requests/privileged_users.py нет активных обработчиков.</i>")
         else:
-            for worker, is_on in workers:
+            for worker, is_on in handlers:
                 if is_on:
                     enabled_count += 1
                 mark = "✅" if is_on else "⬜"
+                role_tag = role_tags.get(worker.role, worker.role)
                 channels = []
                 if worker.tg_user_id:
                     channels.append("TG")
@@ -707,12 +710,12 @@ class TelegramFinAdapter:
                     channels.append("Slack")
                 ch_label = f" ({'+'.join(channels)})" if channels else " (нет ID)"
                 kb.add(t.InlineKeyboardButton(
-                    f"{mark} {worker.full_name}{ch_label}",
+                    f"{mark} {worker.full_name} · {role_tag}{ch_label}",
                     callback_data=f"adm:route:tog:{worker.id}",
                 ))
             if enabled_count == 0:
                 lines.append("")
-                lines.append("⚠️ <b>Сейчас ни один финсотрудник не получает заявки</b> — уведомления приходят только админам/CFO.")
+                lines.append("⚠️ <b>Сейчас никто не получает уведомления о новых заявках.</b>")
         kb.add(t.InlineKeyboardButton("⬅️ В админ-панель", callback_data="adm:home"))
         return "\n".join(lines), kb
 
@@ -850,16 +853,18 @@ class TelegramFinAdapter:
                     t.InlineKeyboardButton("🚫 Заблокировать" if item.is_active else "✅ Активировать", callback_data=f"adm:usr:f:{item.id}:tog"),
                     t.InlineKeyboardButton("🗑 Удалить", callback_data=f"adm:usr:del:{item.id}"),
                 )
+            else:
+                kb.add(t.InlineKeyboardButton("Отдел", callback_data=f"adm:usr:f:{item.id}:dept"))
             lock_note = (
-                "\n\n🔒 <i>Этот пользователь задан в fin_requests/privileged_users.py "
-                "и не может быть изменён, заблокирован или удалён через бота.</i>"
+                "\n\n🔒 <i>ФИО, ID, роль и статус этого пользователя задаются в "
+                "fin_requests/privileged_users.py (отдел можно назначить здесь).</i>"
                 if locked
                 else ""
             )
             routing_line = ""
-            if item.role == "fin_worker" and locked:
+            if locked and item.role in ("fin_worker", "cfo", "admin"):
                 rec_on = is_worker_receiving_requests(db, item)
-                routing_line = f"\nПолучает заявки: {'✅ Да' if rec_on else '⬜ Нет (отключён)'}"
+                routing_line = f"\nУведомления о заявках: {'✅ Вкл' if rec_on else '⬜ Выкл'}"
                 kb.add(t.InlineKeyboardButton("📨 Настроить получение заявок", callback_data="adm:route"))
             text = (
                 f"<b>Пользователь:</b> {item.full_name}\n"
@@ -1519,12 +1524,12 @@ class TelegramFinAdapter:
             self._show_admin_list(db, chat_id, tg_id, "usr")
         elif sec == "usr" and sub == "f":
             item = db.get(FinUser, item_id)
-            if item and is_locked_privileged_user(item):
+            fld = parts[4]
+            if item and is_locked_privileged_user(item) and fld != "dept":
                 raise FinError(
                     "Пользователи с ролями admin, cfo и fin_worker задаются в fin_requests/privileged_users.py "
-                    "и не могут быть изменены, заблокированы или удалены через бота."
+                    "и не могут быть изменены, заблокированы или удалены через бота (кроме отдела)."
                 )
-            fld = parts[4]
             if fld == "tog":
                 admin_update_user(db, "telegram", tg_id, item_id, is_active=not item.is_active)
                 self._show_admin_item(db, chat_id, tg_id, "usr", item_id)
@@ -1532,10 +1537,16 @@ class TelegramFinAdapter:
                 raise FinError("Роль пользователя нельзя изменить в боте.")
             elif fld == "dept":
                 kb = self._types.InlineKeyboardMarkup(row_width=1)
-                for d in list_departments_for_requester(db, active_only=False):
+                if item and item.role == "requester":
+                    depts = list_departments_for_requester(db, active_only=False)
+                    dept_prompt = "Выберите отдел заявителя (финансовый отдел недоступен):"
+                else:
+                    depts = list_departments(db, active_only=False)
+                    dept_prompt = "Выберите отдел:"
+                for d in depts:
                     kb.add(self._types.InlineKeyboardButton(d.name, callback_data=f"adm:usr:d:{item_id}:{d.id}"))
                 kb.add(self._types.InlineKeyboardButton("Снять отдел", callback_data=f"adm:usr:d:{item_id}:0"))
-                self._safe_send(chat_id, "Выберите отдел заявителя (финансовый отдел недоступен):", kb)
+                self._safe_send(chat_id, dept_prompt, kb)
             else:
                 labels = {"name": "ФИО", "tag": "метку баера (- для очистки)", "tg": "Telegram user_id (- для очистки)", "sl": "Slack user_id (- для очистки)"}
                 save_draft(db, "telegram", tg_id, kind="admin", step="edit_usr_field", payload={"id": item_id, "field": fld}, chat_id=chat_id)

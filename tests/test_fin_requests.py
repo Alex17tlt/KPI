@@ -715,6 +715,21 @@ def test_privileged_users_cannot_be_edited_or_blocked_via_bot(env):
         with pytest.raises(ValidationError):
             admin_update_user(db, "telegram", "1001", u.id, role="requester")
 
+    # Department (including Finance) CAN be assigned and cleared for admin/cfo/fin_worker
+    fin_dept = admin_create_department(db, "telegram", "1001", "Финансовый отдел")
+    for user_key in ("admin", "cfo", "fin1"):
+        u = env[user_key]
+        updated = admin_update_user(db, "telegram", "1001", u.id, department_id=fin_dept.id)
+        assert updated.department_id == fin_dept.id
+        cleared = admin_update_user(db, "telegram", "1001", u.id, clear_department=True)
+        assert cleared.department_id is None
+        reassigned = admin_update_user(db, "telegram", "1001", u.id, department_id=env["dept"].id)
+        assert reassigned.department_id == env["dept"].id
+
+    # Combined locked + department edit is still rejected
+    with pytest.raises(ValidationError):
+        admin_update_user(db, "telegram", "1001", env["admin"].id, full_name="Hacked", department_id=env["dept"].id)
+
 
 def test_requester_cannot_be_assigned_to_finance_department(env):
     from fin_requests.service import list_departments_for_requester, set_own_department
@@ -766,13 +781,46 @@ def test_worker_routing_toggle_controls_notifications_claim_and_reassign(env):
     with pytest.raises(ForbiddenError):
         admin_toggle_worker_routing(db, "telegram", "2001", fin2.id)
 
-    # Cannot toggle admin/cfo/requester
-    with pytest.raises(ValidationError):
-        admin_set_worker_routing(db, "telegram", "1001", env["admin"].id, receives_requests=False)
-    with pytest.raises(ValidationError):
-        admin_set_worker_routing(db, "telegram", "1001", env["cfo"].id, receives_requests=False)
+    # Cannot toggle requester
     with pytest.raises(ValidationError):
         admin_set_worker_routing(db, "telegram", "1001", env["req_tg"].id, receives_requests=False)
+
+    # Admin and CFO CAN toggle request notifications for themselves (and each other)
+    from fin_requests.service import get_active_admins, list_routable_handlers
+
+    routable = {u.id: enabled for u, enabled in list_routable_handlers(db)}
+    assert {env["admin"].id, env["cfo"].id, fin1.id, fin2.id}.issubset(routable)
+
+    _, admin_state = admin_toggle_worker_routing(db, "telegram", "1001", env["admin"].id)
+    assert admin_state is False
+    assert env["admin"].id not in {u.id for u in get_request_recipients(db)}
+    assert is_worker_receiving_requests(db, env["admin"]) is False
+    # System alerts still reach active admin/cfo
+    assert env["admin"].id in {u.id for u in get_active_admins(db)}
+
+    _, cfo_state = admin_toggle_worker_routing(db, "telegram", "1002", env["cfo"].id)
+    assert cfo_state is False
+    assert env["cfo"].id not in {u.id for u in get_request_recipients(db)}
+    assert env["cfo"].id in {u.id for u in get_active_admins(db)}
+
+    # Admin/CFO with notifications disabled can still manually take requests as supervisors,
+    # but cannot be pushed requests via reassignment
+    req_sup, _ = confirm_request(
+        db, platform="telegram", external_user_id="2001", chat_id="2001",
+        payload=_sample_payload(env), idempotency_key="k-route-sup",
+    )
+    taken_sup = take_in_work(db, platform="telegram", external_user_id="1001", request_id=req_sup.id)
+    assert taken_sup.assignee_user_id == env["admin"].id
+    with pytest.raises(ValidationError):
+        reassign_request(
+            db, platform="telegram", external_user_id="1001", request_id=req_sup.id,
+            new_assignee_user_id=env["cfo"].id, reason="Передать CFO",
+        )
+
+    # Admin re-enables both admin and cfo -> back in notification recipients
+    assert admin_toggle_worker_routing(db, "telegram", "1001", env["admin"].id)[1] is True
+    assert admin_toggle_worker_routing(db, "telegram", "1002", env["cfo"].id)[1] is True
+    assert {env["admin"].id, env["cfo"].id}.issubset({u.id for u in get_request_recipients(db)})
 
     # CFO disables fin1
     target, state = admin_toggle_worker_routing(db, "telegram", "1002", fin1.id)
@@ -813,11 +861,11 @@ def test_worker_routing_toggle_controls_notifications_claim_and_reassign(env):
     taken = take_in_work(db, platform="telegram", external_user_id="3001", request_id=req_tg.id)
     assert taken.assignee_user_id == fin1.id
 
-    # Audit log recorded both toggles
+    # Audit log recorded all toggles (admin off, cfo off, admin on, cfo on, fin1 off, fin1 on)
     toggles = [
         h for h in db.scalars(select(FinAuditLog).where(FinAuditLog.action == "admin_set_worker_routing"))
     ]
-    assert [t.details_json["receives_requests"] for t in toggles] == [False, True]
+    assert [t.details_json["receives_requests"] for t in toggles] == [False, False, True, True, False, True]
 
 
 def test_admin_delete_user_hard_deletes_requester_and_protects_history_and_privileged(env):
@@ -1139,6 +1187,46 @@ def test_slack_my_requests_home_and_dm_and_post_submit_flow(env, monkeypatch):
         )
     )
     assert len(sync_jobs) == 1
+
+
+def test_telegram_render_worker_routing_includes_admins_and_cfo(env):
+    from fin_requests.adapters.telegram import TelegramFinAdapter
+    from fin_requests.service import admin_set_worker_routing, list_routable_handlers
+
+    class FakeButton:
+        def __init__(self, text: str, callback_data: str = "") -> None:
+            self.text = text
+            self.callback_data = callback_data
+
+    class FakeMarkup:
+        def __init__(self, row_width: int = 1) -> None:
+            self.buttons: list[FakeButton] = []
+
+        def add(self, *btns: FakeButton) -> None:
+            self.buttons.extend(btns)
+
+    class FakeTypes:
+        InlineKeyboardButton = FakeButton
+        InlineKeyboardMarkup = FakeMarkup
+
+    adapter = TelegramFinAdapter()
+    adapter._types = FakeTypes
+
+    db = env["db"]
+    text, kb = adapter._render_worker_routing(db)
+    labels = [b.text for b in kb.buttons]
+    assert any("Main Admin" in l and "Админ" in l for l in labels)
+    assert any("Main CFO" in l and "CFO" in l for l in labels)
+    assert any("Oleg Fin" in l and "Фин" in l for l in labels)
+    assert "никто не получает" not in text
+
+    # Turn everyone off -> shows zero-recipient warning
+    for u, _ in list_routable_handlers(db):
+        admin_set_worker_routing(db, "telegram", "1001", u.id, receives_requests=False)
+    text_off, kb_off = adapter._render_worker_routing(db)
+    assert "никто не получает" in text_off
+    assert all(b.text.startswith("⬜") for b in kb_off.buttons if b.callback_data.startswith("adm:route:tog:"))
+
 
 
 
