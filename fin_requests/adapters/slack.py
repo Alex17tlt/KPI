@@ -239,17 +239,32 @@ class SlackFinAdapter:
                         user = set_own_department(db, "slack", user_id, int(raw_payload["department_id"]))
                     clean = validate_create_payload(db, user, raw_payload)
                     channel_id = self._open_dm(user_id)
-                    draft = save_draft(
+                    # Modal submit == final submission: create the request directly
+                    # (previously this only saved a draft and required a second
+                    # "Подтвердить" click in DM, which users missed).
+                    req, created = confirm_request(
                         db,
-                        "slack",
-                        user_id,
-                        kind="create",
-                        step="preview",
-                        payload=clean,
+                        platform="slack",
+                        external_user_id=user_id,
                         chat_id=channel_id,
+                        payload=clean,
+                        idempotency_key=f"slack:modal:{user_id}:{view.get('id')}",
                     )
                     ack()
-                    self._send_preview_dm(channel_id, draft.payload_json, draft.version)
+                    card_text = format_request_card_slack(req)
+                    card_blocks = [{"type": "section", "text": {"type": "mrkdwn", "text": card_text[:2900]}}]
+                    new_ts = self._send_dm(channel_id, card_text, card_blocks)
+                    register_card(
+                        db,
+                        request_id=req.id,
+                        platform="slack",
+                        chat_id=channel_id,
+                        message_id=new_ts,
+                        card_role="requester",
+                        user_id=req.requester_user_id,
+                    )
+                self._send_post_submit_menu(channel_id, user_id)
+                self._publish_home_view(user_id)
             except ValidationError as exc:
                 ack(response_action="errors", errors={"amount_block": str(exc)})
             except FinError as exc:
