@@ -1376,8 +1376,8 @@ def edit_request(
         changes["urgency_name"] = {"old": req.urgency_name, "new": clean["urgency_name"]}
     if req.requisites != clean["requisites"]:
         changes["requisites"] = {
-            "old": redact_sensitive(req.requisites),
-            "new": redact_sensitive(clean["requisites"]),
+            "old": req.requisites,
+            "new": clean["requisites"],
         }
     if req.requester_comment != clean["requester_comment"]:
         changes["requester_comment"] = {
@@ -1387,6 +1387,18 @@ def edit_request(
 
     if not changes:
         return req, {}
+
+    audit_changes = {
+        key: (
+            {
+                "old": redact_sensitive(val["old"]),
+                "new": redact_sensitive(val["new"]),
+            }
+            if key == "requisites"
+            else val
+        )
+        for key, val in changes.items()
+    }
 
     old_status = req.status
     now = utcnow_iso()
@@ -1441,7 +1453,7 @@ def edit_request(
         to_status=old_status,
         details={
             "source_platform": platform,
-            "changes": changes,
+            "changes": audit_changes,
         },
     )
     _enqueue_sheet_sync(db, fresh.id, fresh.version)

@@ -255,6 +255,32 @@ def format_edit_changes_lines(changes: dict) -> list[str]:
     return lines
 
 
+def format_edit_changes_html_lines(changes: dict) -> list[str]:
+    lines: list[str] = []
+    for key, diff in (changes or {}).items():
+        label = _esc_tg(EDIT_FIELD_LABELS.get(key, key))
+        old_val = _esc_tg(diff.get("old") or "—")
+        new_val = _esc_tg(diff.get("new") or "—")
+        if key == "requisites":
+            lines.append(f"{label}: <code>{old_val}</code> → <code>{new_val}</code>")
+        else:
+            lines.append(f"{label}: {old_val} → {new_val}")
+    return lines
+
+
+def format_edit_changes_slack_lines(changes: dict) -> list[str]:
+    lines: list[str] = []
+    for key, diff in (changes or {}).items():
+        label = _esc_slack(EDIT_FIELD_LABELS.get(key, key))
+        old_val = _esc_slack(diff.get("old") or "—")
+        new_val = _esc_slack(diff.get("new") or "—")
+        if key == "requisites":
+            lines.append(f"{label}: `{old_val}` → `{new_val}`")
+        else:
+            lines.append(f"{label}: {old_val} → {new_val}")
+    return lines
+
+
 def format_edit_preview_tg(req: FinRequest, payload: dict) -> str:
     buyer_val = payload.get("buyer_tag") or "—"
     return (

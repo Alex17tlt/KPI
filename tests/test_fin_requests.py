@@ -1578,9 +1578,9 @@ def test_edit_request_rules_sheets_sync_and_notifications(env):
         "requisites",
         "requester_comment",
     }
-    # Audit & notification changes must redact sensitive requisites
-    assert "NEW_SECRET_WALLET_999" not in changes["requisites"]["new"]
-    assert "OLD_WALLET_123456" not in changes["requisites"]["old"]
+    # Returned changes show real values for private requester/fin messages
+    assert changes["requisites"]["old"] == "OLD_WALLET_123456"
+    assert changes["requisites"]["new"] == "NEW_SECRET_WALLET_999"
 
     # Stale expected_version is rejected
     with pytest.raises(ConflictError):
@@ -1849,6 +1849,7 @@ def test_slack_and_telegram_requester_edit_flows(env, monkeypatch):
     assert r_sl_q.buyer_tag == "REQ_ONLY_TAG"
     assert r_sl_q.requester_comment == "Edited via Slack"
     assert env["req_sl"].buyer_tag == "ANN"  # profile default untouched
+    assert any("`TAbc123Wallet` → `TNewWallet`" in dm["text"] and "REDACTED" not in dm["text"] for dm in sent_dms)
 
     # ---- Telegram edit flow ----
     r_tg, _ = confirm_request(
@@ -1907,19 +1908,23 @@ def test_slack_and_telegram_requester_edit_flows(env, monkeypatch):
     assert r_tg.requester_comment == "Edited in TG"
     assert get_draft(db, "telegram", "2001") is None
 
-    # Notification helper sends redacted edit alert to fin handlers with Open button
+    # Notification helper sends full edit diff (including requisites) to fin handlers with Open button
     tg_sent.clear()
     tg_adapter.send_request_edited_to_fin(
         db,
         r_tg,
         {
             "editor_name": "Ivan Buyer",
-            "changes": {"amount": {"old": "12.00 USD", "new": "25.75 USD"}},
+            "changes": {
+                "amount": {"old": "12.00 USD", "new": "25.75 USD"},
+                "requisites": {"old": "OLD_ADDR", "new": "NEW_ADDR_12345"},
+            },
         },
     )
     assert len(tg_sent) >= 1
-    assert all(r_tg.requisites not in msg for _, msg, _ in tg_sent)
     assert all("25.75 USD" in msg for _, msg, _ in tg_sent)
+    assert all("<code>OLD_ADDR</code> → <code>NEW_ADDR_12345</code>" in msg for _, msg, _ in tg_sent)
+    assert all("REDACTED" not in msg for _, msg, _ in tg_sent)
     assert all(kb.buttons[0].callback_data == f"fc:{r_tg.id}" for _, _, kb in tg_sent)
 
 

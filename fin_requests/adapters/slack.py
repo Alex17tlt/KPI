@@ -20,7 +20,7 @@ from fin_requests.formatters import (
     _esc_slack,
     format_completion_notice_slack,
     format_draft_preview_slack,
-    format_edit_changes_lines,
+    format_edit_changes_slack_lines,
     format_request_card_slack,
     status_badge,
 )
@@ -481,14 +481,14 @@ class SlackFinAdapter:
                         self._send_dm(channel_id, f"Заявка *{req.id}* не изменилась.")
                         return
                     self.refresh_request_cards(db, req)
-                    diff_lines = format_edit_changes_lines(changes)
+                    diff_lines = format_edit_changes_slack_lines(changes)
                     summary = [
                         f"*Заявка {_esc_slack(req.id)} обновлена* :pencil2:",
                         "Финсотрудники уведомлены, таблица будет обновлена.",
                     ]
                     if diff_lines:
                         summary.append("")
-                        summary.extend(f"• {_esc_slack(line)}" for line in diff_lines)
+                        summary.extend(f"• {line}" for line in diff_lines)
                     self._send_dm(channel_id, "\n".join(summary))
             except ValidationError as exc:
                 ack(response_action="errors", errors={self._validation_error_block(str(exc)): str(exc)})

@@ -25,7 +25,7 @@ from fin_requests.formatters import (
     format_completion_notice_tg,
     format_completion_preview_tg,
     format_draft_preview_tg,
-    format_edit_changes_lines,
+    format_edit_changes_html_lines,
     format_edit_preview_tg,
     format_request_card_tg,
     status_badge,
@@ -220,16 +220,21 @@ class TelegramFinAdapter:
             log.warning("No enabled fin recipients to notify about edit of %s", req.id)
             return
         editor_name = str(payload.get("editor_name") or req.requester_name)
-        change_lines = format_edit_changes_lines(payload.get("changes") or {})
-        detail_lines = [f"Автор изменений: {editor_name}"]
+        change_lines = format_edit_changes_html_lines(payload.get("changes") or {})
+        lines = [
+            "<b>✏️ Заявка изменена заявителем</b>",
+            "",
+            f"ID: <code>{html.escape(req.id)}</code>",
+            f"Статус: {status_badge(req.status)}",
+            f"Отдел: {html.escape(req.department_name)}",
+            f"Срочность: {html.escape(req.urgency_name)}",
+            "",
+            f"Автор изменений: {html.escape(editor_name)}",
+        ]
         if change_lines:
-            detail_lines.append("")
-            detail_lines.extend(f"• {line}" for line in change_lines)
-        text = format_alert_no_requisites(
-            "✏️ Заявка изменена заявителем",
-            req=req,
-            details="\n".join(detail_lines),
-        )
+            lines.append("")
+            lines.extend(f"• {line}" for line in change_lines)
+        text = "\n".join(lines)
         kb = self._types.InlineKeyboardMarkup()
         kb.add(self._types.InlineKeyboardButton(f"Открыть {req.id}", callback_data=f"fc:{req.id}"))
         for worker in targets_by_id.values():
@@ -1546,14 +1551,14 @@ class TelegramFinAdapter:
             if not changes:
                 self._safe_send(chat_id, f"Заявка <b>{updated.id}</b> не изменилась.", self._main_menu_markup(user))
                 return
-            diff_lines = format_edit_changes_lines(changes)
+            diff_lines = format_edit_changes_html_lines(changes)
             lines = [
                 f"✅ Заявка <b>{html.escape(updated.id)}</b> обновлена.",
                 "Финсотрудники уведомлены, таблица будет обновлена.",
             ]
             if diff_lines:
                 lines.append("")
-                lines.extend(f"• {html.escape(line)}" for line in diff_lines)
+                lines.extend(f"• {line}" for line in diff_lines)
             self._safe_send(chat_id, "\n".join(lines), self._main_menu_markup(user))
             return
         else:
