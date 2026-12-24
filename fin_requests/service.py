@@ -6,7 +6,7 @@ from datetime import timedelta
 from decimal import Decimal
 from typing import Any
 
-from sqlalchemy import and_, or_, select, update
+from sqlalchemy import and_, delete, func, or_, select, update
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
@@ -37,6 +37,7 @@ from fin_requests.models import (
     FinSequence,
     FinUrgency,
     FinUser,
+    FinWorkerRouting,
 )
 from fin_requests.seed import is_finance_department_name, iter_configured_privileged_users
 from fin_requests.validation import (
@@ -173,6 +174,113 @@ def get_active_fin_workers(db: Session) -> list[FinUser]:
         .order_by(FinUser.full_name, FinUser.id)
     )
     return [user for user in users if user_can_handle_fin(user)]
+
+
+def list_regular_fin_workers(db: Session) -> list[tuple[FinUser, bool]]:
+    """Return all configured regular `fin_worker` users paired with `receives_requests` flag."""
+    users = db.scalars(
+        select(FinUser)
+        .where(FinUser.is_active.is_(True), FinUser.role == "fin_worker")
+        .order_by(FinUser.full_name, FinUser.id)
+    )
+    routing_map = {
+        row.user_id: bool(row.receives_requests)
+        for row in db.scalars(select(FinWorkerRouting))
+    }
+    return [
+        (user, routing_map.get(user.id, True))
+        for user in users
+        if user_can_handle_fin(user)
+    ]
+
+
+def is_worker_receiving_requests(db: Session, user: FinUser) -> bool:
+    """Return True if a handler is currently enabled in the requests loop.
+
+    Admins and CFOs remain enabled as supervisors; regular `fin_worker` users
+    follow their `FinWorkerRouting.receives_requests` flag (default True).
+    """
+    if not user_can_handle_fin(user):
+        return False
+    if user.role in ADMIN_ROLES:
+        return True
+    row = db.get(FinWorkerRouting, user.id)
+    return True if row is None else bool(row.receives_requests)
+
+
+def get_request_recipients(db: Session) -> list[FinUser]:
+    """Return handlers who should receive new requests and can be assigned work."""
+    routing_map = {
+        row.user_id: bool(row.receives_requests)
+        for row in db.scalars(select(FinWorkerRouting))
+    }
+    result: list[FinUser] = []
+    for user in get_active_fin_workers(db):
+        if user.role in ADMIN_ROLES or routing_map.get(user.id, True):
+            result.append(user)
+    return result
+
+
+def admin_set_worker_routing(
+    db: Session,
+    platform: str,
+    ext_id: str,
+    worker_user_id: int,
+    *,
+    receives_requests: bool,
+) -> tuple[FinUser, bool]:
+    """Enable or disable a regular `fin_worker` in the requests loop (Admin/CFO only)."""
+    actor = require_admin(db, platform, ext_id)
+    target = db.get(FinUser, int(worker_user_id))
+    if target is None or target.role != "fin_worker" or not user_can_handle_fin(target):
+        raise ValidationError("Можно переключать получение заявок только для обычных финсотрудников (fin_worker).")
+
+    enabled = bool(receives_requests)
+    row = db.get(FinWorkerRouting, target.id)
+    if row is None:
+        row = FinWorkerRouting(
+            user_id=target.id,
+            receives_requests=enabled,
+            updated_by_id=actor.id,
+            updated_at=utcnow_iso(),
+        )
+        db.add(row)
+    else:
+        row.receives_requests = enabled
+        row.updated_by_id = actor.id
+        row.updated_at = utcnow_iso()
+
+    append_audit(
+        db,
+        actor=actor,
+        actor_platform=platform,
+        actor_external_id=str(ext_id),
+        action="admin_set_worker_routing",
+        details={
+            "worker_user_id": target.id,
+            "worker_name": target.full_name,
+            "receives_requests": enabled,
+        },
+    )
+    db.commit()
+    return target, enabled
+
+
+def admin_toggle_worker_routing(
+    db: Session,
+    platform: str,
+    ext_id: str,
+    worker_user_id: int,
+) -> tuple[FinUser, bool]:
+    """Flip a regular `fin_worker`'s `receives_requests` check mark (Admin/CFO only)."""
+    require_admin(db, platform, ext_id)
+    target = db.get(FinUser, int(worker_user_id))
+    if target is None or target.role != "fin_worker" or not user_can_handle_fin(target):
+        raise ValidationError("Можно переключать получение заявок только для обычных финсотрудников (fin_worker).")
+    current = is_worker_receiving_requests(db, target)
+    return admin_set_worker_routing(
+        db, platform, ext_id, worker_user_id, receives_requests=not current
+    )
 
 
 def get_active_admins(db: Session) -> list[FinUser]:
@@ -693,6 +801,10 @@ def take_in_work(
 ) -> FinRequest:
     """Atomically claim a QUEUED request. Prevents two fin workers from grabbing it."""
     actor = require_fin_handler(db, platform, external_user_id)
+    if not is_worker_receiving_requests(db, actor):
+        raise ForbiddenError(
+            "Вы сейчас отключены от получения и взятия новых заявок. Обратитесь к администратору или CFO."
+        )
     req = db.get(FinRequest, request_id)
     if req is None:
         raise NotFoundError(f"Заявка {request_id} не найдена.")
@@ -999,6 +1111,10 @@ def reassign_request(
     new_assignee = db.get(FinUser, int(new_assignee_user_id))
     if new_assignee is None or not user_can_handle_fin(new_assignee):
         raise ValidationError("Новый ответственный должен быть активным финсотрудником.")
+    if not is_worker_receiving_requests(db, new_assignee):
+        raise ValidationError(
+            f"{new_assignee.full_name} сейчас отключён(а) от получения заявок. Включите галочку в админ-панели."
+        )
 
     old_assignee = req.assignee_name
     now = utcnow_iso()
@@ -1708,6 +1824,73 @@ def admin_update_user(
     db.commit()
     db.refresh(item)
     return item
+
+
+def admin_delete_user(
+    db: Session,
+    platform: str,
+    ext_id: str,
+    user_id: int,
+) -> dict[str, Any]:
+    """Permanently delete a requester from the allowlist (Admin/CFO only).
+
+    Privileged users (`admin`, `cfo`, `fin_worker`) cannot be deleted in the bot UI.
+    Requesters with existing historical requests cannot be hard-deleted because
+    `fin_requests.requester_user_id` is RESTRICT-protected.
+    """
+    actor = require_admin(db, platform, ext_id)
+    item = db.get(FinUser, int(user_id))
+    if item is None:
+        raise NotFoundError("Пользователь не найден.")
+    if is_locked_privileged_user(item):
+        raise ValidationError(
+            "Пользователи с ролями admin, cfo и fin_worker задаются в fin_requests/privileged_users.py "
+            "и не могут быть удалены через бота."
+        )
+
+    req_count = db.scalar(
+        select(func.count()).select_from(FinRequest).where(FinRequest.requester_user_id == item.id)
+    ) or 0
+    if req_count > 0:
+        raise ValidationError(
+            f"Нельзя полностью удалить «{item.full_name}»: за пользователем уже числится заявок: {req_count}. "
+            "Заблокируйте его, чтобы сохранить историю заявок."
+        )
+
+    deleted_info = {
+        "user_id": item.id,
+        "full_name": item.full_name,
+        "role": item.role,
+        "tg_user_id": item.tg_user_id,
+        "slack_user_id": item.slack_user_id,
+    }
+
+    if item.tg_user_id:
+        db.execute(
+            delete(FinDraft).where(
+                FinDraft.platform == "telegram",
+                FinDraft.external_user_id == item.tg_user_id,
+            )
+        )
+    if item.slack_user_id:
+        db.execute(
+            delete(FinDraft).where(
+                FinDraft.platform == "slack",
+                FinDraft.external_user_id == item.slack_user_id,
+            )
+        )
+
+    db.delete(item)
+    append_audit(
+        db,
+        actor=actor,
+        actor_platform=platform,
+        actor_external_id=str(ext_id),
+        action="admin_delete_user",
+        details=deleted_info,
+    )
+    db.commit()
+    return deleted_info
 
 
 def compute_backoff_seconds(attempts: int) -> int:

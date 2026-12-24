@@ -53,6 +53,8 @@ from fin_requests.service import (
     admin_create_method,
     admin_create_urgency,
     admin_create_user,
+    admin_delete_user,
+    admin_toggle_worker_routing,
     admin_update_category,
     admin_update_currency,
     admin_update_department,
@@ -69,16 +71,19 @@ from fin_requests.service import (
     get_cards_for_request,
     get_draft,
     get_request,
+    get_request_recipients,
+    is_locked_privileged_user,
+    is_worker_receiving_requests,
     list_categories,
     list_currencies,
     list_departments,
     list_departments_for_requester,
     list_methods,
     list_queue,
+    list_regular_fin_workers,
     list_requests_for_requester,
     list_urgencies,
     list_users,
-    is_locked_privileged_user,
     postpone_request,
     reassign_request,
     register_card,
@@ -172,9 +177,9 @@ class TelegramFinAdapter:
             raise
 
     def send_new_request_to_fin(self, db: Any, req: FinRequest) -> None:
-        workers = get_active_fin_workers(db)
+        workers = get_request_recipients(db)
         if not workers:
-            log.warning("No active fin workers with TG ID to notify for %s", req.id)
+            log.warning("No enabled fin request recipients to notify for %s", req.id)
             return
         text = format_request_card_tg(req, for_fin=True)
         markup = self._fin_card_markup(req)
@@ -229,10 +234,10 @@ class TelegramFinAdapter:
         targets = []
         if req.assignee_user_id:
             u = db.get(FinUser, req.assignee_user_id)
-            if u and u.is_active and u.tg_user_id:
+            if u and u.tg_user_id and is_worker_receiving_requests(db, u):
                 targets = [u]
         if not targets:
-            targets = [w for w in get_active_fin_workers(db) if w.tg_user_id]
+            targets = [w for w in get_request_recipients(db) if w.tg_user_id]
         text = format_alert_no_requisites(
             "⏰ Срок отложенной заявки наступил",
             req=req,
@@ -672,7 +677,54 @@ class TelegramFinAdapter:
             t.InlineKeyboardButton("⚡ Срочности", callback_data="adm:urg"),
             t.InlineKeyboardButton("👥 Пользователи", callback_data="adm:usr"),
         )
+        kb.add(t.InlineKeyboardButton("📨 Кто получает заявки", callback_data="adm:route"))
         self._safe_send(chat_id, "<b>⚙️ Админ-панель (Admin / CFO)</b>\n\nВыберите справочник для редактирования:", kb)
+
+    def _render_worker_routing(self, db: Any) -> tuple[str, Any]:
+        t = self._types
+        workers = list_regular_fin_workers(db)
+        kb = t.InlineKeyboardMarkup(row_width=1)
+        enabled_count = 0
+        lines = [
+            "<b>📨 Кто получает заявки</b>",
+            "",
+            "Нажмите на сотрудника, чтобы включить (✅) или выключить (⬜) получение заявок.",
+            "Выключенный сотрудник не получает уведомления (в т.ч. по заявкам из TG и Slack) "
+            "и не может брать или получать в переназначение новые заявки.",
+        ]
+        if not workers:
+            lines.append("")
+            lines.append("<i>В fin_requests/privileged_users.py нет обычных fin_worker.</i>")
+        else:
+            for worker, is_on in workers:
+                if is_on:
+                    enabled_count += 1
+                mark = "✅" if is_on else "⬜"
+                channels = []
+                if worker.tg_user_id:
+                    channels.append("TG")
+                if worker.slack_user_id:
+                    channels.append("Slack")
+                ch_label = f" ({'+'.join(channels)})" if channels else " (нет ID)"
+                kb.add(t.InlineKeyboardButton(
+                    f"{mark} {worker.full_name}{ch_label}",
+                    callback_data=f"adm:route:tog:{worker.id}",
+                ))
+            if enabled_count == 0:
+                lines.append("")
+                lines.append("⚠️ <b>Сейчас ни один финсотрудник не получает заявки</b> — уведомления приходят только админам/CFO.")
+        kb.add(t.InlineKeyboardButton("⬅️ В админ-панель", callback_data="adm:home"))
+        return "\n".join(lines), kb
+
+    def _show_worker_routing(
+        self, db: Any, chat_id: str, tg_id: str, *, edit_message_id: int | None = None
+    ) -> None:
+        require_admin(db, "telegram", tg_id)
+        text, kb = self._render_worker_routing(db)
+        if edit_message_id is not None:
+            self._safe_edit(chat_id, edit_message_id, text, kb)
+        else:
+            self._safe_send(chat_id, text, kb)
 
     def _prompt_new_user_department(self, db: Any, chat_id: str) -> None:
         kb = self._types.InlineKeyboardMarkup(row_width=1)
@@ -794,13 +846,21 @@ class TelegramFinAdapter:
                     t.InlineKeyboardButton("Slack ID", callback_data=f"adm:usr:f:{item.id}:sl"),
                 )
                 kb.add(t.InlineKeyboardButton("Отдел", callback_data=f"adm:usr:f:{item.id}:dept"))
-                kb.add(t.InlineKeyboardButton("🚫 Заблокировать" if item.is_active else "✅ Активировать", callback_data=f"adm:usr:f:{item.id}:tog"))
+                kb.row(
+                    t.InlineKeyboardButton("🚫 Заблокировать" if item.is_active else "✅ Активировать", callback_data=f"adm:usr:f:{item.id}:tog"),
+                    t.InlineKeyboardButton("🗑 Удалить", callback_data=f"adm:usr:del:{item.id}"),
+                )
             lock_note = (
                 "\n\n🔒 <i>Этот пользователь задан в fin_requests/privileged_users.py "
                 "и не может быть изменён, заблокирован или удалён через бота.</i>"
                 if locked
                 else ""
             )
+            routing_line = ""
+            if item.role == "fin_worker" and locked:
+                rec_on = is_worker_receiving_requests(db, item)
+                routing_line = f"\nПолучает заявки: {'✅ Да' if rec_on else '⬜ Нет (отключён)'}"
+                kb.add(t.InlineKeyboardButton("📨 Настроить получение заявок", callback_data="adm:route"))
             text = (
                 f"<b>Пользователь:</b> {item.full_name}\n"
                 f"Роль: {ROLE_LABELS.get(item.role, item.role)}\n"
@@ -809,6 +869,7 @@ class TelegramFinAdapter:
                 f"TG ID: <code>{item.tg_user_id or '—'}</code>\n"
                 f"Slack ID: <code>{item.slack_user_id or '—'}</code>\n"
                 f"Статус: {'Активен' if item.is_active else 'Заблокирован'}"
+                f"{routing_line}"
                 f"{lock_note}"
             )
         else:
@@ -1153,7 +1214,7 @@ class TelegramFinAdapter:
             return
 
         if parts[0] == "adm":
-            self._handle_admin_cb(db, chat_id, tg_id, parts)
+            self._handle_admin_cb(db, chat_id, tg_id, parts, msg_id=msg_id)
             return
 
     def _handle_create_cb(self, db: Any, chat_id: str, tg_id: str, user: FinUser, parts: list[str]) -> None:
@@ -1242,9 +1303,9 @@ class TelegramFinAdapter:
             self._safe_send(chat_id, f"Отмена заявки <b>{req_id}</b>.\nУкажите обязательную <b>причину отмены</b>:")
             return
         if action == "rea":
-            workers = [w for w in get_active_fin_workers(db) if w.id != actor.id]
+            workers = [w for w in get_request_recipients(db) if w.id != actor.id]
             if not workers:
-                raise FinError("Нет других активных финсотрудников для переназначения.")
+                raise FinError("Нет других активных финсотрудников, включённых в получение заявок.")
             save_draft(db, "telegram", tg_id, kind="reassign", step="pick", payload={},
                        chat_id=chat_id, target_request_id=req_id, target_version=ver)
             kb = self._types.InlineKeyboardMarkup(row_width=1)
@@ -1317,11 +1378,19 @@ class TelegramFinAdapter:
                 f"✅ Заявка <b>{closed.id}</b> закрыта.\nОтбивка заявителю отправляется в исходный канал.",
             )
 
-    def _handle_admin_cb(self, db: Any, chat_id: str, tg_id: str, parts: list[str]) -> None:
+    def _handle_admin_cb(self, db: Any, chat_id: str, tg_id: str, parts: list[str], *, msg_id: int | None = None) -> None:
         require_admin(db, "telegram", tg_id)
         if parts[1] == "home":
             clear_draft(db, "telegram", tg_id)
             self._show_admin_home(db, chat_id, tg_id)
+            return
+
+        if parts[1] == "route":
+            if len(parts) >= 4 and parts[2] == "tog":
+                admin_toggle_worker_routing(db, "telegram", tg_id, int(parts[3]))
+                self._show_worker_routing(db, chat_id, tg_id, edit_message_id=msg_id)
+                return
+            self._show_worker_routing(db, chat_id, tg_id)
             return
 
         if parts[1] == "newm" and parts[2] == "h":
@@ -1420,6 +1489,33 @@ class TelegramFinAdapter:
             item = db.get(FinUrgency, item_id)
             admin_update_urgency(db, "telegram", tg_id, item_id, is_urgent=not item.is_urgent)
             self._show_admin_item(db, chat_id, tg_id, "urg", item_id)
+        elif sec == "usr" and sub == "del":
+            item = db.get(FinUser, item_id)
+            if not item:
+                raise FinError("Пользователь не найден.")
+            if is_locked_privileged_user(item):
+                raise FinError(
+                    "Пользователи с ролями admin, cfo и fin_worker задаются в fin_requests/privileged_users.py "
+                    "и не могут быть удалены через бота."
+                )
+            kb = self._types.InlineKeyboardMarkup(row_width=2)
+            kb.row(
+                self._types.InlineKeyboardButton("✅ Да, удалить навсегда", callback_data=f"adm:usr:delok:{item.id}"),
+                self._types.InlineKeyboardButton("❌ Отмена", callback_data=f"adm:usr:v:{item.id}"),
+            )
+            self._safe_send(
+                chat_id,
+                f"🗑 <b>Удалить пользователя навсегда?</b>\n\n"
+                f"<b>{html.escape(item.full_name)}</b>\n"
+                f"TG ID: <code>{item.tg_user_id or '—'}</code>\n"
+                f"Slack ID: <code>{item.slack_user_id or '—'}</code>\n\n"
+                "Запись будет полностью удалена из allowlist.",
+                kb,
+            )
+        elif sec == "usr" and sub == "delok":
+            deleted = admin_delete_user(db, "telegram", tg_id, item_id)
+            self._safe_send(chat_id, f"✅ Пользователь «{html.escape(str(deleted['full_name']))}» полностью удалён.")
+            self._show_admin_list(db, chat_id, tg_id, "usr")
         elif sec == "usr" and sub == "f":
             item = db.get(FinUser, item_id)
             if item and is_locked_privileged_user(item):

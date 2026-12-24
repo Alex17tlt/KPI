@@ -91,7 +91,8 @@ Editable sections:
 - **Методы оплаты (`fin_payment_methods`)** — add, rename, toggle **`requires_hash`** (whether `HASH` is mandatory on closing), activate/deactivate.
 - **Валюты (`fin_currencies`)** — add currency code + decimal places (0–8), edit decimals, activate/deactivate.
 - **Срочности (`fin_urgencies`)** — add name + numeric priority (higher = earlier in queue) + urgent flag, edit, activate/deactivate.
-- **Пользователи (`fin_users` allowlist)** — add/edit **requesters only** (`ФИО`, `Метка баера`, `Telegram user_id`, `Slack user_id`, `Отдел`, block/unblock). Requesters cannot be assigned to the Finance department. Hard-coded `admin`, `cfo`, and `fin_worker` accounts come from `fin_requests/privileged_users.py` and are shown read-only (cannot be added, edited, blocked, or removed from the bot UI).
+- **Пользователи (`fin_users` allowlist)** — add/edit/block/permanently delete **requesters only** (`ФИО`, `Метка баера`, `Telegram user_id`, `Slack user_id`, `Отдел`). Permanent deletion asks for confirmation and works for requesters with no historical requests; requesters with existing requests must be blocked instead to preserve history. Requesters cannot be assigned to the Finance department. Hard-coded `admin`, `cfo`, and `fin_worker` accounts come from `fin_requests/privileged_users.py` and are shown read-only (cannot be added, edited, blocked, or removed from the bot UI).
+- **📨 Кто получает заявки (`fin_worker_routing`)** — instant `✅` / `⬜` checklist for regular `fin_worker` accounts. Unchecking a worker removes them from the requests loop: they stop receiving new request notifications (whether submitted in TG or Slack), cannot claim new requests, cannot be chosen as a reassignment target, and postpone reminders reroute to enabled handlers. Admins and CFOs remain enabled as supervisors.
 
 Deactivating a dictionary item hides it from new forms while preserving all historical requests and sheet rows.
 

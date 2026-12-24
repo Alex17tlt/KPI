@@ -164,6 +164,18 @@ class FinUser(FinBase):
         return self.is_active and self.role in ADMIN_ROLES
 
 
+class FinWorkerRouting(FinBase):
+    """Admin/CFO toggle controlling whether a regular fin_worker receives & claims requests."""
+    __tablename__ = "fin_worker_routing"
+
+    user_id: Mapped[int] = mapped_column(
+        ForeignKey("fin_users.id", ondelete="CASCADE"), primary_key=True
+    )
+    receives_requests: Mapped[bool] = mapped_column(Boolean, default=True, nullable=False)
+    updated_by_id: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    updated_at: Mapped[str] = mapped_column(String(40), default=utcnow_iso, onupdate=utcnow_iso, nullable=False)
+
+
 class FinSequence(FinBase):
     """Monotonic sequence counter for human-readable request IDs (e.g. FIN-0001)."""
     __tablename__ = "fin_sequences"

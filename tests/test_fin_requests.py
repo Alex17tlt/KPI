@@ -740,4 +740,128 @@ def test_requester_cannot_be_assigned_to_finance_department(env):
             set_own_department(db, "telegram", "2001", bad_dept.id)
 
 
+def test_worker_routing_toggle_controls_notifications_claim_and_reassign(env):
+    from fin_requests.service import (
+        admin_set_worker_routing,
+        admin_toggle_worker_routing,
+        get_request_recipients,
+        is_worker_receiving_requests,
+        list_regular_fin_workers,
+    )
+
+    db = env["db"]
+    fin1 = env["fin1"]
+    fin2 = env["fin2"]
+
+    # Default: all regular fin_workers receive requests
+    pairs = {u.id: enabled for u, enabled in list_regular_fin_workers(db)}
+    assert pairs[fin1.id] is True
+    assert pairs[fin2.id] is True
+    recipient_ids = {u.id for u in get_request_recipients(db)}
+    assert {env["admin"].id, env["cfo"].id, fin1.id, fin2.id}.issubset(recipient_ids)
+
+    # Regular fin_worker and requester cannot toggle routing
+    with pytest.raises(ForbiddenError):
+        admin_toggle_worker_routing(db, "telegram", "3001", fin2.id)
+    with pytest.raises(ForbiddenError):
+        admin_toggle_worker_routing(db, "telegram", "2001", fin2.id)
+
+    # Cannot toggle admin/cfo/requester
+    with pytest.raises(ValidationError):
+        admin_set_worker_routing(db, "telegram", "1001", env["admin"].id, receives_requests=False)
+    with pytest.raises(ValidationError):
+        admin_set_worker_routing(db, "telegram", "1001", env["cfo"].id, receives_requests=False)
+    with pytest.raises(ValidationError):
+        admin_set_worker_routing(db, "telegram", "1001", env["req_tg"].id, receives_requests=False)
+
+    # CFO disables fin1
+    target, state = admin_toggle_worker_routing(db, "telegram", "1002", fin1.id)
+    assert target.id == fin1.id
+    assert state is False
+    assert is_worker_receiving_requests(db, fin1) is False
+    assert fin1.id not in {u.id for u in get_request_recipients(db)}
+    assert fin2.id in {u.id for u in get_request_recipients(db)}
+
+    # Both TG- and Slack-originated requests exclude disabled fin1
+    req_tg, _ = confirm_request(
+        db, platform="telegram", external_user_id="2001", chat_id="2001",
+        payload=_sample_payload(env), idempotency_key="k-route-tg",
+    )
+    req_sl, _ = confirm_request(
+        db, platform="slack", external_user_id="U01234ANNA", chat_id="D001",
+        payload=_sample_payload(env), idempotency_key="k-route-sl",
+    )
+
+    # Disabled fin1 cannot take requests
+    with pytest.raises(ForbiddenError):
+        take_in_work(db, platform="telegram", external_user_id="3001", request_id=req_tg.id)
+    with pytest.raises(ForbiddenError):
+        take_in_work(db, platform="telegram", external_user_id="3001", request_id=req_sl.id)
+
+    # Enabled fin2 can take the Slack request, but cannot reassign it to disabled fin1
+    take_in_work(db, platform="telegram", external_user_id="3002", request_id=req_sl.id)
+    with pytest.raises(ValidationError):
+        reassign_request(
+            db, platform="telegram", external_user_id="3002", request_id=req_sl.id,
+            new_assignee_user_id=fin1.id, reason="Передать",
+        )
+
+    # Admin re-enables fin1 -> immediately back in loop
+    _, state2 = admin_toggle_worker_routing(db, "telegram", "1001", fin1.id)
+    assert state2 is True
+    assert fin1.id in {u.id for u in get_request_recipients(db)}
+    taken = take_in_work(db, platform="telegram", external_user_id="3001", request_id=req_tg.id)
+    assert taken.assignee_user_id == fin1.id
+
+    # Audit log recorded both toggles
+    toggles = [
+        h for h in db.scalars(select(FinAuditLog).where(FinAuditLog.action == "admin_set_worker_routing"))
+    ]
+    assert [t.details_json["receives_requests"] for t in toggles] == [False, True]
+
+
+def test_admin_delete_user_hard_deletes_requester_and_protects_history_and_privileged(env):
+    from fin_requests.models import FinDraft, FinUser
+    from fin_requests.service import admin_delete_user, save_draft
+
+    db = env["db"]
+
+    # Non-privileged cannot delete
+    with pytest.raises(ForbiddenError):
+        admin_delete_user(db, "telegram", "3001", env["req_sl"].id)
+    with pytest.raises(ForbiddenError):
+        admin_delete_user(db, "telegram", "2001", env["req_sl"].id)
+
+    # Privileged users cannot be deleted
+    for key in ("admin", "cfo", "fin1"):
+        with pytest.raises(ValidationError):
+            admin_delete_user(db, "telegram", "1001", env[key].id)
+
+    # Requester WITH historical requests cannot be hard-deleted
+    confirm_request(
+        db, platform="telegram", external_user_id="2001", chat_id="2001",
+        payload=_sample_payload(env), idempotency_key="k-del-hist",
+    )
+    with pytest.raises(ValidationError):
+        admin_delete_user(db, "telegram", "1001", env["req_tg"].id)
+    assert db.get(FinUser, env["req_tg"].id) is not None
+
+    # Requester WITHOUT requests IS completely removed (including drafts), by CFO or Admin
+    save_draft(db, "slack", "U01234ANNA", kind="create", step="amount", payload={})
+    deleted = admin_delete_user(db, "telegram", "1002", env["req_sl"].id)
+    assert deleted["full_name"] == "Anna Slack"
+    assert db.get(FinUser, env["req_sl"].id) is None
+    assert db.scalars(select(FinDraft).where(FinDraft.external_user_id == "U01234ANNA")).all() == []
+    with pytest.raises(UnauthorizedError):
+        confirm_request(
+            db, platform="slack", external_user_id="U01234ANNA", chat_id="D001",
+            payload=_sample_payload(env), idempotency_key="k-after-del",
+        )
+    audit = list(db.scalars(select(FinAuditLog).where(FinAuditLog.action == "admin_delete_user")))
+    assert len(audit) == 1
+    assert audit[0].details_json["slack_user_id"] == "U01234ANNA"
+
+
+
+
 
