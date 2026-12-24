@@ -283,7 +283,7 @@ def test_accounting_department_end_to_end(client, db, admin, monkeypatch):
     assert "Подтверждённый коммерческий спенд" in page.text
     assert "Подробная статистика по заявкам" in page.text
     assert 'id="buying-requests"' in page.text
-    assert "<details class=\"card req-panel\" id=\"buying-requests\"" in page.text
+    assert "<details class=\"card req-panel\" id=\"buying-requests\" open" in page.text
     assert "Выполнение заявок баинга" in page.text
     assert "300 000" in page.text and "750" in page.text and "80 000" in page.text
     dept_id = s.scalar(select(Department.id).where(Department.slug == "akkaunting"))

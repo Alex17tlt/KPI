@@ -115,7 +115,7 @@ def test_requests_page_requires_login_and_works_for_other_dept_employee(ui_env):
     body = resp.text
     assert "Заявки баинга" in body
     assert "Подробная статистика по заявкам" in body
-    assert '<details class="card req-panel" id="buying-requests"' in body
+    assert '<details class="card req-panel" id="buying-requests" open' in body
     assert "Среднее время решения" in body
     assert "Медиана решения" not in body
     assert "Первый ответ (среднее)" not in body
@@ -226,7 +226,7 @@ def test_requests_panel_endpoint_and_unresolved_block(ui_env):
     assert "<!doctype html>" not in body.lower()  # fragment only
     assert 'data-req-base="/requests"' in body   # unsafe base sanitized
     assert "Подробная статистика по заявкам" in body
-    assert '<details class="card req-panel" id="buying-requests"' in body
+    assert '<details class="card req-panel" id="buying-requests" open' in body
     assert 'class="req-panel-body"' in body
     assert 'id="unresolved-requests"' in body
     assert "Нерешенные задачи" in body
@@ -394,6 +394,7 @@ def test_requests_invite_link_grants_guest_access_without_account(ui_env):
     page = client.get("/requests?req_period=day&req_date=2026-12-16")
     assert page.status_code == 200
     assert "Заявки баинга" in page.text
+    assert '<details class="card req-panel" id="buying-requests" open' in page.text
     assert "Замените прокси" in page.text
     assert "Выйти" not in page.text
     assert "Дашборд" not in page.text
