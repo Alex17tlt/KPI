@@ -86,6 +86,7 @@ class MonthState:
     metrics: dict[str, MetricValue] = field(default_factory=dict)
     closure: Closure | None = None
     awaiting: set[str] = field(default_factory=set)  # submitted, founder has not accepted yet
+    awaiting_at: dict[str, datetime] = field(default_factory=dict)  # when each awaiting task was submitted
 
 
 @dataclass
@@ -305,14 +306,21 @@ def calculate_month(state: MonthState, now=None, history: list[Issue] | tuple = 
     today = local_date(effective, tzname)
     start, month_last = parse_date(state.start_date), last_date(state.month)
     results = []
+    late_ids: set[str] = set()
     for t in tasks:
         sub = state.submissions.get(t.id)
         status = task_status(t, sub, effective)
         # Accepted work is the only submission the score sees. Until the founder
         # answers, an already submitted task stays pending instead of becoming overdue.
+        # A submission made after the deadline is still a violation while it awaits review.
+        late_awaiting = False
         if sub is None and t.id in state.awaiting and status == "overdue":
-            status = "pending"
+            at = state.awaiting_at.get(t.id)
+            late_awaiting = at is not None and at > t.deadline
+            status = "violation" if late_awaiting else "pending"
         results.append(TaskResult(t, sub, status))
+        if late_awaiting:
+            late_ids.add(t.id)
 
     ids = [b.id for b in rules.blocks]
     violations = {i: set() for i in ids}
@@ -331,7 +339,7 @@ def calculate_month(state: MonthState, now=None, history: list[Issue] | tuple = 
         past = effective > t.deadline
         on_review = s is None and t.id in state.awaiting
         missed = not s and past and not on_review
-        if t.zero_block_if_late and ((s and s.at > t.deadline) or missed):
+        if t.zero_block_if_late and ((s and s.at > t.deadline) or missed or t.id in late_ids):
             zeroed.setdefault(t.block, t.zero_reason or f"Просрочена задача «{t.title}»: блок обнулён")
         for ac in t.also_counts:
             eligible[ac.block].add(t.id)
