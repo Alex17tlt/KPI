@@ -50,6 +50,7 @@ ALL_STATUSES = (
 )
 
 TERMINAL_STATUSES = frozenset({STATUS_COMPLETED, STATUS_CANCELED})
+EDITABLE_STATUSES = frozenset({STATUS_QUEUED, STATUS_POSTPONED})
 
 STATUS_LABELS = {
     STATUS_QUEUED: "В очереди",
@@ -211,7 +212,7 @@ class FinRequest(FinBase):
     )
     department_name: Mapped[str] = mapped_column(String(200), nullable=False)
 
-    # Request fields (immutable after confirmation)
+    # Request fields (editable by requester only in QUEUED / POSTPONED)
     category_id: Mapped[int | None] = mapped_column(
         ForeignKey("fin_expense_categories.id", ondelete="SET NULL"), nullable=True, index=True
     )
@@ -290,7 +291,7 @@ class FinDraft(FinBase):
     external_user_id: Mapped[str] = mapped_column(String(64), nullable=False)
     chat_id: Mapped[str] = mapped_column(String(64), default="", nullable=False)
     kind: Mapped[str] = mapped_column(String(40), nullable=False)
-    # create | complete | postpone | cancel | return_queue | reassign | search | admin
+    # create | edit | complete | postpone | cancel | return_queue | reassign | search | admin
     step: Mapped[str] = mapped_column(String(60), nullable=False)
     target_request_id: Mapped[str | None] = mapped_column(String(32), nullable=True)
     target_version: Mapped[int | None] = mapped_column(Integer, nullable=True)
@@ -361,7 +362,7 @@ class FinOutbox(FinBase):
 
     id: Mapped[int] = mapped_column(Integer, primary_key=True)
     kind: Mapped[str] = mapped_column(String(40), nullable=False)
-    # sheet_sync | notify_fin_new | notify_requester_status | notify_requester_completed
+    # sheet_sync | notify_fin_new | notify_fin_edited | notify_requester_status | notify_requester_completed
     # | notify_requester_canceled | notify_fin_postpone_due | refresh_cards | alert_admins
     request_id: Mapped[str | None] = mapped_column(String(32), nullable=True, index=True)
     dedup_key: Mapped[str | None] = mapped_column(String(160), unique=True, nullable=True)

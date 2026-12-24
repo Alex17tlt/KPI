@@ -234,6 +234,44 @@ def format_alert_no_requisites(title: str, req: FinRequest | None = None, detail
     return "\n\n".join(parts)
 
 
+EDIT_FIELD_LABELS = {
+    "buyer_tag": "Тэг баера",
+    "category_name": "Категория расхода",
+    "method_name": "Метод",
+    "amount": "Сумма",
+    "urgency_name": "Срочность",
+    "requisites": "Реквизиты",
+    "requester_comment": "Комментарий",
+}
+
+
+def format_edit_changes_lines(changes: dict) -> list[str]:
+    lines: list[str] = []
+    for key, diff in (changes or {}).items():
+        label = EDIT_FIELD_LABELS.get(key, key)
+        old_val = diff.get("old") or "—"
+        new_val = diff.get("new") or "—"
+        lines.append(f"{label}: {old_val} → {new_val}")
+    return lines
+
+
+def format_edit_preview_tg(req: FinRequest, payload: dict) -> str:
+    buyer_val = payload.get("buyer_tag") or "—"
+    return (
+        f"<b>Редактирование заявки {_esc_tg(req.id)}</b>\n"
+        f"<b>Статус:</b> {status_badge(req.status)}\n\n"
+        f"<b>Отдел:</b> {_esc_tg(req.department_name)} <i>(не меняется)</i>\n"
+        f"<b>Тэг баера:</b> {_esc_tg(buyer_val)}\n"
+        f"<b>Категория расхода:</b> {_esc_tg(payload.get('category_name'))}\n"
+        f"<b>Метод:</b> {_esc_tg(payload.get('method_name'))}\n"
+        f"<b>Сумма:</b> {_esc_tg(payload.get('amount_str'))} {_esc_tg(payload.get('currency_code'))}\n"
+        f"<b>Срочность:</b> {_esc_tg(payload.get('urgency_name'))}\n"
+        f"<b>Реквизиты:</b> <code>{_esc_tg(payload.get('requisites'))}</code>\n"
+        f"<b>Комментарий:</b> {_esc_tg(payload.get('requester_comment'))}\n\n"
+        "Выберите поле для изменения или нажмите «Сохранить изменения»."
+    )
+
+
 def format_audit_history_tg(request_id: str, entries: list[FinAuditLog]) -> str:
     if not entries:
         return f"<b>История заявки {_esc_tg(request_id)}</b>\n\nЗаписей пока нет."
@@ -248,5 +286,9 @@ def format_audit_history_tg(request_id: str, entries: list[FinAuditLog]) -> str:
         line = f"• {when} — <b>{_esc_tg(row.action)}</b>{_esc_tg(transition)} — {_esc_tg(row.actor_name)}"
         if row.reason:
             line += f"\n  <i>Причина:</i> {_esc_tg(row.reason)}"
+        if row.action == "edit_request":
+            change_lines = format_edit_changes_lines((row.details_json or {}).get("changes") or {})
+            if change_lines:
+                line += "\n  <i>Изменения:</i> " + "; ".join(_esc_tg(c) for c in change_lines)
         lines.append(line)
     return "\n".join(lines)

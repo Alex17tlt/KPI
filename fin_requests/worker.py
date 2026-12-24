@@ -137,6 +137,12 @@ def _execute_job(
         tg_adapter.send_new_request_to_fin(db, req)
         return
 
+    if kind == "notify_fin_edited":
+        if req is None or tg_adapter is None:
+            return
+        tg_adapter.send_request_edited_to_fin(db, req, job.payload_json)
+        return
+
     if kind == "refresh_cards":
         if req is None:
             return

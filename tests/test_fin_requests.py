@@ -1158,10 +1158,10 @@ def test_slack_my_requests_home_and_dm_and_post_submit_flow(env, monkeypatch):
         {"value": str(draft.version)},
     )
     assert acked == [True]
-    # Preview message updated WITH explicit blocks (so old preview buttons are replaced)
+    # Preview message updated WITH explicit blocks (old preview buttons replaced by requester edit button)
     assert len(updated_dms) == 1
     assert "blocks" in updated_dms[0]
-    assert _action_ids(updated_dms[0]["blocks"]) == []
+    assert _action_ids(updated_dms[0]["blocks"]) == ["fin_edit_request"]
 
     # Post-submit DM includes active requests and action buttons
     assert len(sent_dms) == 1
@@ -1476,6 +1476,452 @@ def test_admin_delete_department_unassigns_users_and_keeps_request_snapshot(env)
 
     leftover = db.scalar(select(FinUser).where(FinUser.id == env["req_tg"].id))
     assert leftover is not None
+
+
+def test_edit_request_rules_sheets_sync_and_notifications(env):
+    from fin_requests.service import edit_request
+
+    db = env["db"]
+    cat2 = admin_create_category(db, "telegram", "1001", "Proxies")
+    other_dept = admin_create_department(db, "telegram", "1001", "Other Dept")
+    req, _ = confirm_request(
+        db,
+        platform="telegram",
+        external_user_id="2001",
+        chat_id="2001",
+        payload=_sample_payload(env, amount_raw="100.00", requisites="OLD_WALLET_123456"),
+        idempotency_key="k-edit-1",
+    )
+    sheet = FakeSpreadsheet()
+    edited_notifs: list[tuple[str, dict[str, Any]]] = []
+    refreshed: list[str] = []
+
+    class FakeTg:
+        def send_new_request_to_fin(self, _db, _req):
+            pass
+
+        def send_request_edited_to_fin(self, _db, r, payload):
+            edited_notifs.append((r.id, payload))
+
+        def refresh_request_cards(self, _db, r):
+            refreshed.append(r.id)
+
+        def notify_requester(self, _db, _r, _ev, _p):
+            pass
+
+    # Process initial creation jobs so row lands in Google Sheet first
+    process_outbox_once(sheets_client=sheet, tg_adapter=FakeTg(), session_factory=env["Session"])
+    assert len(sheet.sheets[ALL_REQUESTS_SHEET_NAME].rows) == 2
+    assert len(sheet.sheets[STATUS_SHEET_NAMES[STATUS_QUEUED]].rows) == 2
+    assert sheet.sheets[ALL_REQUESTS_SHEET_NAME].rows[1][7] == 100
+
+    # Non-owner cannot edit
+    with pytest.raises(ForbiddenError):
+        edit_request(
+            db,
+            platform="slack",
+            external_user_id="U01234ANNA",
+            request_id=req.id,
+            payload={"amount_raw": "200.00"},
+        )
+
+    # No-op edit does not bump version or enqueue notifications/sync
+    same_req, no_changes = edit_request(
+        db,
+        platform="telegram",
+        external_user_id="2001",
+        request_id=req.id,
+        payload={"amount_raw": "100.00"},
+        expected_version=req.version,
+    )
+    assert no_changes == {}
+    assert same_req.version == 1
+
+    # Valid edit in QUEUED updates all fields EXCEPT department, even if department_id is passed
+    updated, changes = edit_request(
+        db,
+        platform="telegram",
+        external_user_id="2001",
+        request_id=req.id,
+        payload={
+            "department_id": other_dept.id,
+            "buyer_tag": "NEW_TAG",
+            "category_id": cat2.id,
+            "method_id": env["met_bank"].id,
+            "currency_code": "BTC",
+            "amount_raw": "0.00500000",
+            "urgency_id": env["urg_high"].id,
+            "requisites": "NEW_SECRET_WALLET_999",
+            "requester_comment": "Обновлённый комментарий",
+        },
+        expected_version=req.version,
+    )
+    assert updated.version == 2
+    assert updated.department_id == env["dept"].id
+    assert updated.department_name == "Buying"
+    assert updated.buyer_tag == "NEW_TAG"
+    assert updated.category_name == "Proxies"
+    assert updated.method_name == "Bank Wire"
+    assert updated.requires_hash is False
+    assert updated.amount_str == "0.00500000"
+    assert updated.currency_code == "BTC"
+    assert updated.urgency_name == "Срочная"
+    assert updated.is_urgent is True
+    assert updated.requisites == "NEW_SECRET_WALLET_999"
+    assert updated.requester_comment == "Обновлённый комментарий"
+    assert set(changes.keys()) == {
+        "buyer_tag",
+        "category_name",
+        "method_name",
+        "amount",
+        "urgency_name",
+        "requisites",
+        "requester_comment",
+    }
+    # Audit & notification changes must redact sensitive requisites
+    assert "NEW_SECRET_WALLET_999" not in changes["requisites"]["new"]
+    assert "OLD_WALLET_123456" not in changes["requisites"]["old"]
+
+    # Stale expected_version is rejected
+    with pytest.raises(ConflictError):
+        edit_request(
+            db,
+            platform="telegram",
+            external_user_id="2001",
+            request_id=req.id,
+            payload={"amount_raw": "0.00600000"},
+            expected_version=1,
+        )
+
+    # Worker updates Google Sheet row IN PLACE (no duplicate row) and notifies fin workers
+    process_outbox_once(sheets_client=sheet, tg_adapter=FakeTg(), session_factory=env["Session"])
+    assert len(sheet.sheets[ALL_REQUESTS_SHEET_NAME].rows) == 2
+    assert len(sheet.sheets[STATUS_SHEET_NAMES[STATUS_QUEUED]].rows) == 2
+    row_all = sheet.sheets[ALL_REQUESTS_SHEET_NAME].rows[1]
+    assert row_all[0] == req.id
+    assert row_all[3] == "NEW_TAG"
+    assert row_all[4] == "Buying"
+    assert row_all[5] == "Proxies"
+    assert row_all[6] == "Bank Wire"
+    assert row_all[7] == 0.005
+    assert row_all[8] == "BTC"
+    assert row_all[10] == "NEW_SECRET_WALLET_999"
+    assert row_all[11] == "Обновлённый комментарий"
+    assert row_all[13] == "Срочная"
+    assert len(edited_notifs) == 1
+    assert edited_notifs[0][0] == req.id
+    assert refreshed == [req.id]
+
+    # Audit trail records edit_request with redacted requisites
+    history = get_audit_history(db, req.id)
+    edit_entries = [h for h in history if h.action == "edit_request"]
+    assert len(edit_entries) == 1
+    assert "NEW_SECRET_WALLET_999" not in str(edit_entries[0].details_json)
+
+    # Works in POSTPONED too
+    postponed = postpone_request(
+        db,
+        platform="telegram",
+        external_user_id="3001",
+        request_id=req.id,
+        reason="Ждём подтверждение",
+        return_date_raw=(today_local() + timedelta(days=2)).strftime("%d.%m.%Y"),
+    )
+    edited_post, _ = edit_request(
+        db,
+        platform="telegram",
+        external_user_id="2001",
+        request_id=postponed.id,
+        payload={"requester_comment": "Уточнение по отложенной"},
+    )
+    assert edited_post.status == STATUS_POSTPONED
+    assert edited_post.requester_comment == "Уточнение по отложенной"
+
+    process_outbox_once(sheets_client=sheet, tg_adapter=FakeTg(), session_factory=env["Session"])
+    assert len(sheet.sheets[STATUS_SHEET_NAMES[STATUS_POSTPONED]].rows) == 2
+    assert sheet.sheets[STATUS_SHEET_NAMES[STATUS_POSTPONED]].rows[1][11] == "Уточнение по отложенной"
+
+    # Cannot edit in IN_PROGRESS
+    in_prog = resume_request(db, platform="telegram", external_user_id="3001", request_id=req.id)
+    assert in_prog.status == STATUS_IN_PROGRESS
+    with pytest.raises(ConflictError):
+        edit_request(
+            db,
+            platform="telegram",
+            external_user_id="2001",
+            request_id=req.id,
+            payload={"requester_comment": "Нельзя"},
+        )
+
+    # Cannot edit in COMPLETED
+    complete_request(
+        db,
+        platform="telegram",
+        external_user_id="3001",
+        request_id=req.id,
+        payload={
+            "fact_amount_raw": "0.00500000",
+            "actual_currency_code": "BTC",
+            "payment_hash": "HASH-BTC-1",
+            "completion_comment": "Done",
+        },
+    )
+    with pytest.raises(ConflictError):
+        edit_request(
+            db,
+            platform="telegram",
+            external_user_id="2001",
+            request_id=req.id,
+            payload={"requester_comment": "Нельзя после закрытия"},
+        )
+
+    # Cannot edit in CANCELED
+    req_can, _ = confirm_request(
+        db,
+        platform="telegram",
+        external_user_id="2001",
+        chat_id="2001",
+        payload=_sample_payload(env),
+        idempotency_key="k-edit-can",
+    )
+    cancel_request(db, platform="telegram", external_user_id="3001", request_id=req_can.id, reason="Дубль")
+    with pytest.raises(ConflictError):
+        edit_request(
+            db,
+            platform="telegram",
+            external_user_id="2001",
+            request_id=req_can.id,
+            payload={"requester_comment": "Нельзя после отмены"},
+        )
+
+
+def test_slack_and_telegram_requester_edit_flows(env, monkeypatch):
+    from fin_requests.adapters import slack as slack_mod
+    from fin_requests.adapters import telegram as tg_mod
+
+    db = env["db"]
+    monkeypatch.setattr(slack_mod, "SessionLocal", env["Session"])
+    cat2 = admin_create_category(db, "telegram", "1001", "Domains")
+
+    # ---- Slack edit flow ----
+    r_sl_q, _ = confirm_request(
+        db,
+        platform="slack",
+        external_user_id="U01234ANNA",
+        chat_id="D_ANNA",
+        payload=_sample_payload(env, amount_raw="50.00"),
+        idempotency_key="sl-edit-q",
+    )
+    r_sl_p, _ = confirm_request(
+        db,
+        platform="slack",
+        external_user_id="U01234ANNA",
+        chat_id="D_ANNA",
+        payload=_sample_payload(env, amount_raw="60.00"),
+        idempotency_key="sl-edit-p",
+    )
+    take_in_work(db, platform="telegram", external_user_id="3001", request_id=r_sl_p.id)
+    r_sl_post, _ = confirm_request(
+        db,
+        platform="slack",
+        external_user_id="U01234ANNA",
+        chat_id="D_ANNA",
+        payload=_sample_payload(env, amount_raw="70.00"),
+        idempotency_key="sl-edit-post",
+    )
+    postpone_request(
+        db,
+        platform="telegram",
+        external_user_id="3001",
+        request_id=r_sl_post.id,
+        reason="Later",
+        return_date_raw=(today_local() + timedelta(days=1)).strftime("%d.%m.%Y"),
+    )
+
+    opened_views: list[dict[str, Any]] = []
+    sent_dms: list[dict[str, Any]] = []
+    updated_dms: list[dict[str, Any]] = []
+    published_views: list[dict[str, Any]] = []
+
+    class FakeSlackClient:
+        def conversations_open(self, *, users):
+            return {"channel": {"id": f"D_{users[0]}"}}
+
+        def chat_postMessage(self, **kwargs):
+            sent_dms.append(kwargs)
+            return {"ts": f"{len(sent_dms)}.000"}
+
+        def chat_update(self, **kwargs):
+            updated_dms.append(kwargs)
+
+        def views_open(self, **kwargs):
+            opened_views.append(kwargs)
+
+        def views_publish(self, **kwargs):
+            published_views.append(kwargs)
+
+    class FakeApp:
+        def __init__(self):
+            self.actions: dict[str, Any] = {}
+            self.views: dict[str, Any] = {}
+
+        def command(self, _name):
+            return lambda fn: fn
+
+        def event(self, _name):
+            return lambda fn: fn
+
+        def view(self, name):
+            def _dec(fn):
+                self.views[name] = fn
+                return fn
+            return _dec
+
+        def action(self, key):
+            def _dec(fn):
+                if isinstance(key, str):
+                    self.actions[key] = fn
+                return fn
+            return _dec
+
+    slack_adapter = slack_mod.SlackFinAdapter()
+    slack_adapter._client = FakeSlackClient()
+    app = FakeApp()
+    slack_adapter._register_handlers(app)
+
+    # Home view shows Edit accessory ONLY on QUEUED & POSTPONED, not IN_PROGRESS
+    home = slack_adapter._build_home_view("U01234ANNA")
+    edit_vals = [
+        b["accessory"]["value"].split(":")[0]
+        for b in home["blocks"]
+        if b.get("accessory", {}).get("action_id") == "fin_edit_request"
+    ]
+    assert set(edit_vals) == {r_sl_q.id, r_sl_post.id}
+    assert r_sl_p.id not in edit_vals
+
+    # Clicking edit on IN_PROGRESS sends warning DM and opens no modal
+    app.actions["fin_edit_request"](
+        lambda: None,
+        {"user": {"id": "U01234ANNA"}, "trigger_id": "T1"},
+        {"value": f"{r_sl_p.id}:{r_sl_p.version}"},
+    )
+    assert opened_views == []
+    assert any("нельзя редактировать" in dm["text"] for dm in sent_dms)
+
+    # Clicking edit on QUEUED opens prefilled modal without department select
+    app.actions["fin_edit_request"](
+        lambda: None,
+        {"user": {"id": "U01234ANNA"}, "trigger_id": "T2"},
+        {"value": f"{r_sl_q.id}:{r_sl_q.version}"},
+    )
+    assert len(opened_views) == 1
+    modal_view = opened_views[0]["view"]
+    assert modal_view["callback_id"] == "fin_edit_modal"
+    assert modal_view["private_metadata"] == f"{r_sl_q.id}:{r_sl_q.version}"
+    assert not any(b.get("block_id") == "department_block" for b in modal_view["blocks"])
+
+    # Submitting edit modal updates the request without mutating user.buyer_tag
+    acks: list[dict[str, Any]] = []
+    app.views["fin_edit_modal"](
+        lambda **kw: acks.append(kw),
+        {"user": {"id": "U01234ANNA"}},
+        {
+            "private_metadata": modal_view["private_metadata"],
+            "state": {
+                "values": {
+                    "buyer_tag_block": {"buyer_tag_input": {"value": "REQ_ONLY_TAG"}},
+                    "category_block": {"category_input": {"selected_option": {"value": str(cat2.id)}}},
+                    "method_block": {"method_input": {"selected_option": {"value": str(env["met_hash"].id)}}},
+                    "amount_block": {"amount_input": {"value": "99.50"}},
+                    "currency_block": {"currency_input": {"selected_option": {"value": "USD"}}},
+                    "urgency_block": {"urgency_input": {"selected_option": {"value": str(env["urg_high"].id)}}},
+                    "requisites_block": {"requisites_input": {"value": "TNewWallet"}},
+                    "comment_block": {"comment_input": {"value": "Edited via Slack"}},
+                }
+            },
+        },
+    )
+    assert acks == [{}]
+    db.refresh(r_sl_q)
+    db.refresh(env["req_sl"])
+    assert r_sl_q.amount_str == "99.50"
+    assert r_sl_q.category_name == "Domains"
+    assert r_sl_q.buyer_tag == "REQ_ONLY_TAG"
+    assert r_sl_q.requester_comment == "Edited via Slack"
+    assert env["req_sl"].buyer_tag == "ANN"  # profile default untouched
+
+    # ---- Telegram edit flow ----
+    r_tg, _ = confirm_request(
+        db,
+        platform="telegram",
+        external_user_id="2001",
+        chat_id="2001",
+        payload=_sample_payload(env, amount_raw="12.00"),
+        idempotency_key="tg-edit-1",
+    )
+    tg_adapter = tg_mod.TelegramFinAdapter()
+
+    class FakeTypes:
+        class InlineKeyboardMarkup:
+            def __init__(self, row_width=1):
+                self.buttons = []
+
+            def add(self, *btns):
+                self.buttons.extend(btns)
+
+            def row(self, *btns):
+                self.buttons.extend(btns)
+
+        class InlineKeyboardButton:
+            def __init__(self, text, callback_data=""):
+                self.text = text
+                self.callback_data = callback_data
+
+    tg_adapter._types = FakeTypes
+    tg_sent: list[tuple[str, str, Any]] = []
+    tg_adapter._safe_send = lambda chat_id, text, reply_markup=None: tg_sent.append((str(chat_id), text, reply_markup))
+
+    assert tg_adapter._requester_card_markup(r_tg) is not None
+    assert tg_adapter._requester_card_markup(r_sl_post) is not None
+    assert tg_adapter._requester_card_markup(r_sl_p) is None
+
+    # Open edit menu, change amount & comment, save
+    tg_adapter._handle_callback(db, None, "2001", "2001", 10, f"req:edit:{r_tg.id}:{r_tg.version}")
+    from fin_requests.service import get_draft
+
+    draft = get_draft(db, "telegram", "2001")
+    assert draft is not None and draft.kind == "edit"
+    tg_adapter._handle_callback(db, None, "2001", "2001", 11, "ed:f:amount")
+    draft = get_draft(db, "telegram", "2001")
+    tg_adapter._handle_draft_text(db, "2001", "2001", env["req_tg"], draft, "25.75")
+    draft = get_draft(db, "telegram", "2001")
+    tg_adapter._handle_callback(db, None, "2001", "2001", 12, "ed:f:requester_comment")
+    draft = get_draft(db, "telegram", "2001")
+    tg_adapter._handle_draft_text(db, "2001", "2001", env["req_tg"], draft, "Edited in TG")
+    draft = get_draft(db, "telegram", "2001")
+    tg_adapter._main_menu_markup = lambda _u: None
+    tg_adapter._handle_callback(db, None, "2001", "2001", 13, f"ed:save:{draft.version}")
+
+    db.refresh(r_tg)
+    assert r_tg.amount_str == "25.75"
+    assert r_tg.requester_comment == "Edited in TG"
+    assert get_draft(db, "telegram", "2001") is None
+
+    # Notification helper sends redacted edit alert to fin handlers with Open button
+    tg_sent.clear()
+    tg_adapter.send_request_edited_to_fin(
+        db,
+        r_tg,
+        {
+            "editor_name": "Ivan Buyer",
+            "changes": {"amount": {"old": "12.00 USD", "new": "25.75 USD"}},
+        },
+    )
+    assert len(tg_sent) >= 1
+    assert all(r_tg.requisites not in msg for _, msg, _ in tg_sent)
+    assert all("25.75 USD" in msg for _, msg, _ in tg_sent)
+    assert all(kb.buttons[0].callback_data == f"fc:{r_tg.id}" for _, _, kb in tg_sent)
+
 
 
 

@@ -15,6 +15,7 @@ from fin_requests.models import (
     ADMIN_ROLES,
     ALLOWED_TRANSITIONS,
     CREATABLE_ROLES,
+    EDITABLE_STATUSES,
     HANDLER_ROLES,
     PRIVILEGED_ROLES,
     STATUS_CANCELED,
@@ -629,24 +630,8 @@ def clear_draft(db: Session, platform: str, external_user_id: str) -> None:
 # Request creation & idempotent confirmation
 # ---------------------------------------------------------------------------
 
-def validate_create_payload(
-    db: Session,
-    user: FinUser,
-    payload: dict[str, Any],
-    *,
-    initial_department_id: int | None = None,
-) -> dict[str, Any]:
-    """Validate every required field against active dictionaries and decimal rules."""
-    # Department is taken from the user's profile; initial_department_id is allowed only when unset.
-    dept_id = user.department_id or initial_department_id
-    if not dept_id:
-        raise ValidationError("Отдел не указан. Выберите ваш отдел при первом входе или обратитесь к администратору.")
-    dept = db.get(FinDepartment, int(dept_id))
-    if dept is None or not dept.is_active:
-        raise ValidationError("Выбранный отдел недоступен. Обратитесь к администратору.")
-    if user.role == "requester" and is_finance_department_name(dept.name):
-        raise ValidationError("Заявитель не может подать заявку от финансового отдела.")
-
+def _validate_request_fields(db: Session, payload: dict[str, Any]) -> dict[str, Any]:
+    """Validate editable request fields against active dictionaries and decimal rules."""
     cat_id = payload.get("category_id")
     if not cat_id:
         raise ValidationError("Выберите категорию расхода.")
@@ -668,7 +653,9 @@ def validate_create_payload(
     if currency is None:
         raise ValidationError("Выберите активную валюту из справочника.")
 
-    amount_str, _amount_dec = parse_amount(payload.get("amount_raw") or payload.get("amount_str") or "", currency.decimals)
+    amount_str, _amount_dec = parse_amount(
+        payload.get("amount_raw") or payload.get("amount_str") or "", currency.decimals
+    )
 
     urgency_id = payload.get("urgency_id")
     if not urgency_id:
@@ -682,16 +669,7 @@ def validate_create_payload(
         payload.get("requester_comment"), "Комментарий заявителя", max_len=2000
     )
 
-    buyer_tag = (
-        str(payload.get("buyer_tag") or "").strip()[:100]
-        if "buyer_tag" in payload
-        else (user.buyer_tag or "")
-    )
     return {
-        "requester_name": user.full_name,
-        "buyer_tag": buyer_tag,
-        "department_id": dept.id,
-        "department_name": dept.name,
         "category_id": category.id,
         "category_name": category.name,
         "method_id": method.id,
@@ -707,6 +685,79 @@ def validate_create_payload(
         "requisites": requisites,
         "requester_comment": requester_comment,
     }
+
+
+def validate_create_payload(
+    db: Session,
+    user: FinUser,
+    payload: dict[str, Any],
+    *,
+    initial_department_id: int | None = None,
+) -> dict[str, Any]:
+    """Validate every required field against active dictionaries and decimal rules."""
+    # Department is taken from the user's profile; initial_department_id is allowed only when unset.
+    dept_id = user.department_id or initial_department_id
+    if not dept_id:
+        raise ValidationError("Отдел не указан. Выберите ваш отдел при первом входе или обратитесь к администратору.")
+    dept = db.get(FinDepartment, int(dept_id))
+    if dept is None or not dept.is_active:
+        raise ValidationError("Выбранный отдел недоступен. Обратитесь к администратору.")
+    if user.role == "requester" and is_finance_department_name(dept.name):
+        raise ValidationError("Заявитель не может подать заявку от финансового отдела.")
+
+    fields = _validate_request_fields(db, payload)
+    buyer_tag = (
+        str(payload.get("buyer_tag") or "").strip()[:100]
+        if "buyer_tag" in payload
+        else (user.buyer_tag or "")
+    )
+    return {
+        "requester_name": user.full_name,
+        "buyer_tag": buyer_tag,
+        "department_id": dept.id,
+        "department_name": dept.name,
+        **fields,
+    }
+
+
+def validate_edit_payload(
+    db: Session,
+    req: FinRequest,
+    payload: dict[str, Any],
+) -> dict[str, Any]:
+    """Validate editable fields for an existing request (department stays untouched)."""
+    merged = {
+        "category_id": payload.get("category_id", req.category_id),
+        "method_id": payload.get("method_id", req.method_id),
+        "currency_code": payload.get("currency_code", req.currency_code),
+        "amount_raw": (
+            payload["amount_raw"]
+            if "amount_raw" in payload
+            else payload.get("amount_str", req.amount_str)
+        ),
+        "urgency_id": payload.get("urgency_id", req.urgency_id),
+        "requisites": payload.get("requisites", req.requisites),
+        "requester_comment": payload.get("requester_comment", req.requester_comment),
+    }
+    fields = _validate_request_fields(db, merged)
+    buyer_tag = (
+        str(payload.get("buyer_tag") or "").strip()[:100]
+        if "buyer_tag" in payload
+        else (req.buyer_tag or "")
+    )
+    return {
+        "buyer_tag": buyer_tag,
+        **fields,
+    }
+
+
+def can_requester_edit_request(req: FinRequest, user: FinUser) -> bool:
+    """Return True if the requester owns the request and its status allows editing."""
+    return (
+        req.requester_user_id == user.id
+        and req.status in EDITABLE_STATUSES
+        and not req.paid_at
+    )
 
 
 def confirm_request(
@@ -1265,6 +1316,156 @@ def reassign_request(
     db.commit()
     db.refresh(fresh)
     return fresh
+
+
+def edit_request(
+    db: Session,
+    *,
+    platform: str,
+    external_user_id: str,
+    request_id: str,
+    payload: dict[str, Any],
+    expected_version: int | None = None,
+) -> tuple[FinRequest, dict[str, dict[str, str]]]:
+    """Allow the requester to edit a QUEUED or POSTPONED request.
+
+    Department is never modified. Updates version, logs redacted field diff in
+    `fin_audit_log`, refreshes bot cards, syncs Google Sheets, and notifies fin
+    handlers.
+
+    Returns `(request, changes)` where `changes` is empty if nothing changed.
+    """
+    user = require_active_user(db, platform, external_user_id)
+    req = db.get(FinRequest, request_id)
+    if req is None:
+        raise NotFoundError(f"Заявка {request_id} не найдена.")
+    if req.requester_user_id != user.id:
+        raise ForbiddenError("Редактировать заявку может только её автор.")
+    if req.status not in EDITABLE_STATUSES or req.paid_at:
+        raise ConflictError(
+            f"Редактировать можно только заявки в статусах «В очереди» или «Отложенные» "
+            f"(сейчас: «{STATUS_LABELS.get(req.status, req.status)}»)."
+        )
+    if expected_version is not None and req.version != expected_version:
+        raise ConflictError("Заявка уже изменилась. Откройте её заново и попробуйте снова.")
+
+    clean = validate_edit_payload(db, req, payload)
+
+    changes: dict[str, dict[str, str]] = {}
+    if (req.buyer_tag or "") != clean["buyer_tag"]:
+        changes["buyer_tag"] = {"old": req.buyer_tag or "", "new": clean["buyer_tag"]}
+    if req.category_id != clean["category_id"] or req.category_name != clean["category_name"]:
+        changes["category_name"] = {"old": req.category_name, "new": clean["category_name"]}
+    if (
+        req.method_id != clean["method_id"]
+        or req.method_name != clean["method_name"]
+        or bool(req.requires_hash) != clean["requires_hash"]
+    ):
+        changes["method_name"] = {"old": req.method_name, "new": clean["method_name"]}
+    if req.amount_str != clean["amount_str"] or req.currency_code != clean["currency_code"]:
+        changes["amount"] = {
+            "old": f"{req.amount_str} {req.currency_code}",
+            "new": f"{clean['amount_str']} {clean['currency_code']}",
+        }
+    if (
+        req.urgency_id != clean["urgency_id"]
+        or req.urgency_name != clean["urgency_name"]
+        or req.urgency_priority != clean["urgency_priority"]
+        or bool(req.is_urgent) != clean["is_urgent"]
+    ):
+        changes["urgency_name"] = {"old": req.urgency_name, "new": clean["urgency_name"]}
+    if req.requisites != clean["requisites"]:
+        changes["requisites"] = {
+            "old": redact_sensitive(req.requisites),
+            "new": redact_sensitive(clean["requisites"]),
+        }
+    if req.requester_comment != clean["requester_comment"]:
+        changes["requester_comment"] = {
+            "old": req.requester_comment,
+            "new": clean["requester_comment"],
+        }
+
+    if not changes:
+        return req, {}
+
+    old_status = req.status
+    now = utcnow_iso()
+    where_clauses = [
+        FinRequest.id == request_id,
+        FinRequest.requester_user_id == user.id,
+        FinRequest.status.in_(EDITABLE_STATUSES),
+        FinRequest.paid_at.is_(None),
+    ]
+    if expected_version is not None:
+        where_clauses.append(FinRequest.version == expected_version)
+
+    result = db.execute(
+        update(FinRequest)
+        .where(and_(*where_clauses))
+        .values(
+            buyer_tag=clean["buyer_tag"],
+            category_id=clean["category_id"],
+            category_name=clean["category_name"],
+            method_id=clean["method_id"],
+            method_name=clean["method_name"],
+            requires_hash=clean["requires_hash"],
+            amount_str=clean["amount_str"],
+            currency_code=clean["currency_code"],
+            currency_decimals=clean["currency_decimals"],
+            urgency_id=clean["urgency_id"],
+            urgency_name=clean["urgency_name"],
+            urgency_priority=clean["urgency_priority"],
+            is_urgent=clean["is_urgent"],
+            requisites=clean["requisites"],
+            requester_comment=clean["requester_comment"],
+            version=FinRequest.version + 1,
+            updated_at=now,
+        )
+    )
+    if result.rowcount != 1:
+        db.rollback()
+        raise ConflictError("Заявка уже изменилась и не может быть отредактирована. Откройте её заново.")
+
+    db.expire_all()
+    fresh = db.get(FinRequest, request_id)
+    assert fresh is not None
+
+    append_audit(
+        db,
+        request_id=fresh.id,
+        actor=user,
+        actor_platform=platform,
+        actor_external_id=str(external_user_id),
+        action="edit_request",
+        from_status=old_status,
+        to_status=old_status,
+        details={
+            "source_platform": platform,
+            "changes": changes,
+        },
+    )
+    _enqueue_sheet_sync(db, fresh.id, fresh.version)
+    _enqueue_card_refresh(db, fresh.id, fresh.version)
+    enqueue_outbox(
+        db,
+        "notify_fin_edited",
+        request_id=fresh.id,
+        payload={
+            "editor_name": user.full_name,
+            "changes": changes,
+            "urgent": fresh.is_urgent,
+        },
+        dedup_key=f"notify_fin_edited:{fresh.id}:v{fresh.version}",
+    )
+    db.commit()
+    db.refresh(fresh)
+    log.info(
+        "Edited fin request id=%s platform=%s fields=%s",
+        fresh.id,
+        platform,
+        sorted(changes.keys()),
+    )
+    return fresh, changes
 
 
 def cancel_request(

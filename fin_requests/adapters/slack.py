@@ -20,23 +20,29 @@ from fin_requests.formatters import (
     _esc_slack,
     format_completion_notice_slack,
     format_draft_preview_slack,
+    format_edit_changes_lines,
     format_request_card_slack,
     status_badge,
 )
 from fin_requests.models import (
     ALL_STATUSES,
+    EDITABLE_STATUSES,
     STATUS_LABELS,
     STATUS_POSTPONED,
     TERMINAL_STATUSES,
     FinRequest,
 )
 from fin_requests.service import (
+    ConflictError,
     FinError,
     UnauthorizedError,
     auto_enroll_slack_requester,
+    can_requester_edit_request,
     confirm_request,
+    edit_request,
     get_cards_for_request,
     get_draft,
+    get_request,
     list_categories,
     list_currencies,
     list_departments_for_requester,
@@ -183,13 +189,39 @@ class SlackFinAdapter:
             kwargs["blocks"] = blocks
         self._client.chat_update(**kwargs)
 
+    @staticmethod
+    def _is_editable(req: FinRequest) -> bool:
+        return req.status in EDITABLE_STATUSES and not req.paid_at
+
+    @classmethod
+    def _request_card_blocks(cls, req: FinRequest) -> list[dict[str, Any]]:
+        text = format_request_card_slack(req)
+        blocks: list[dict[str, Any]] = [
+            {"type": "section", "text": {"type": "mrkdwn", "text": text[:2900]}}
+        ]
+        if cls._is_editable(req):
+            blocks.append(
+                {
+                    "type": "actions",
+                    "elements": [
+                        {
+                            "type": "button",
+                            "text": {"type": "plain_text", "text": "Изменить заявку"},
+                            "action_id": "fin_edit_request",
+                            "value": f"{req.id}:{req.version}",
+                        }
+                    ],
+                }
+            )
+        return blocks
+
     def refresh_request_cards(self, db: Any, req: FinRequest) -> None:
         if not self._client:
             return
         cards = [c for c in get_cards_for_request(db, req.id) if c.platform == "slack"]
         if cards:
             text = format_request_card_slack(req)
-            blocks = [{"type": "section", "text": {"type": "mrkdwn", "text": text[:2900]}}]
+            blocks = self._request_card_blocks(req)
             for card in cards:
                 try:
                     self._update_dm(card.chat_id, card.message_id, text, blocks)
@@ -317,7 +349,7 @@ class SlackFinAdapter:
                     )
                     ack()
                     card_text = format_request_card_slack(req)
-                    card_blocks = [{"type": "section", "text": {"type": "mrkdwn", "text": card_text[:2900]}}]
+                    card_blocks = self._request_card_blocks(req)
                     new_ts = self._send_dm(channel_id, card_text, card_blocks)
                     register_card(
                         db,
@@ -365,7 +397,7 @@ class SlackFinAdapter:
                         idempotency_key=idem_key,
                     )
                     card_text = format_request_card_slack(req)
-                    card_blocks = [{"type": "section", "text": {"type": "mrkdwn", "text": card_text[:2900]}}]
+                    card_blocks = self._request_card_blocks(req)
                     if msg_ts:
                         self._update_dm(channel_id, msg_ts, card_text, card_blocks)
                         register_card(
@@ -407,6 +439,67 @@ class SlackFinAdapter:
                 draft = get_draft(db, "slack", user_id)
                 prefill = draft.payload_json if draft else None
             self._open_create_modal(user_id, trigger_id, prefill=prefill)
+
+        @app.action("fin_edit_request")
+        def on_edit_request(ack, body, action):
+            ack()
+            if not self._check_team(body):
+                return
+            user_id = str((body.get("user") or {}).get("id") or "")
+            trigger_id = body.get("trigger_id")
+            raw_val = str((action or {}).get("value") or "")
+            req_id = raw_val.split(":", 1)[0].strip()
+            if not req_id:
+                return
+            self._open_edit_modal(user_id, trigger_id, req_id)
+
+        @app.view("fin_edit_modal")
+        def on_edit_modal_submit(ack, body, view):
+            if not self._check_team(body):
+                ack()
+                return
+            user_id = str((body.get("user") or {}).get("id") or "")
+            meta = str(view.get("private_metadata") or "")
+            meta_parts = meta.split(":", 1)
+            req_id = meta_parts[0].strip()
+            expected_version = int(meta_parts[1]) if len(meta_parts) > 1 and meta_parts[1].isdigit() else None
+            values = view.get("state", {}).get("values", {})
+            raw_payload = self._extract_modal_values(values)
+            try:
+                with SessionLocal() as db:
+                    req, changes = edit_request(
+                        db,
+                        platform="slack",
+                        external_user_id=user_id,
+                        request_id=req_id,
+                        payload=raw_payload,
+                        expected_version=expected_version,
+                    )
+                    ack()
+                    channel_id = req.source_chat_id or self._open_dm(user_id)
+                    if not changes:
+                        self._send_dm(channel_id, f"Заявка *{req.id}* не изменилась.")
+                        return
+                    self.refresh_request_cards(db, req)
+                    diff_lines = format_edit_changes_lines(changes)
+                    summary = [
+                        f"*Заявка {_esc_slack(req.id)} обновлена* :pencil2:",
+                        "Финсотрудники уведомлены, таблица будет обновлена.",
+                    ]
+                    if diff_lines:
+                        summary.append("")
+                        summary.extend(f"• {_esc_slack(line)}" for line in diff_lines)
+                    self._send_dm(channel_id, "\n".join(summary))
+            except ValidationError as exc:
+                ack(response_action="errors", errors={self._validation_error_block(str(exc)): str(exc)})
+            except FinError as exc:
+                ack()
+                try:
+                    channel_id = self._open_dm(user_id)
+                    self._send_dm(channel_id, f":warning: {exc}")
+                    self._publish_home_view(user_id)
+                except Exception:
+                    log.exception("Failed sending Slack edit error DM")
 
         @app.action("fin_cancel_create")
         def on_cancel_create(ack, body):
@@ -521,9 +614,25 @@ class SlackFinAdapter:
         )
         blocks: list[dict[str, Any]] = []
         if active:
-            lines = ["*Заявки в работе / активные сейчас:*", ""]
-            lines.extend(self._format_request_line(r) for r in active)
-            blocks.extend(self._mrkdwn_blocks(lines))
+            blocks.append(
+                {
+                    "type": "section",
+                    "text": {"type": "mrkdwn", "text": "*Заявки в работе / активные сейчас:*"},
+                }
+            )
+            for r in active:
+                sec_block: dict[str, Any] = {
+                    "type": "section",
+                    "text": {"type": "mrkdwn", "text": self._format_request_line(r)},
+                }
+                if self._is_editable(r):
+                    sec_block["accessory"] = {
+                        "type": "button",
+                        "text": {"type": "plain_text", "text": "Изменить"},
+                        "action_id": "fin_edit_request",
+                        "value": f"{r.id}:{r.version}",
+                    }
+                blocks.append(sec_block)
         else:
             blocks.append(
                 {
@@ -623,6 +732,135 @@ class SlackFinAdapter:
         blocks = [*req_blocks, self._action_buttons_block()]
         self._send_dm(channel_id, "Ваши заявки", blocks)
 
+    def _editable_form_blocks(
+        self,
+        *,
+        cat_opts: list[tuple[str, str]],
+        method_opts: list[tuple[str, str]],
+        currency_opts: list[tuple[str, str]],
+        urgency_opts: list[tuple[str, str]],
+        pre: dict[str, Any],
+        default_buyer_tag: str,
+    ) -> list[dict[str, Any]]:
+        initial_buyer_tag = str(pre["buyer_tag"]) if "buyer_tag" in pre else default_buyer_tag
+        return [
+            _input_block(
+                "buyer_tag_block",
+                "buyer_tag_input",
+                "Тэг баера (если актуально)",
+                "Например: IVN (необязательно)",
+                initial_buyer_tag,
+                optional=True,
+            ),
+            _select_block("category_block", "category_input", "Категория расхода", cat_opts, str(pre.get("category_id") or "")),
+            _select_block("method_block", "method_input", "Метод оплаты", method_opts, str(pre.get("method_id") or "")),
+            _input_block("amount_block", "amount_input", "Сумма", "Например: 1500.50", pre.get("amount_str") or ""),
+            _select_block("currency_block", "currency_input", "Валюта", currency_opts, pre.get("currency_code") or ""),
+            _select_block("urgency_block", "urgency_input", "Срочность", urgency_opts, str(pre.get("urgency_id") or "")),
+            _input_block("requisites_block", "requisites_input", "Реквизиты", "Кошелёк / карта / счёт", pre.get("requisites") or "", multiline=True),
+            _input_block("comment_block", "comment_input", "Комментарий заявителя", "Назначение платежа (только текст)", pre.get("requester_comment") or "", multiline=True),
+        ]
+
+    @staticmethod
+    def _validation_error_block(msg: str) -> str:
+        low = msg.lower()
+        if "категор" in low:
+            return "category_block"
+        if "метод" in low:
+            return "method_block"
+        if "валют" in low:
+            return "currency_block"
+        if "срочност" in low:
+            return "urgency_block"
+        if "реквизит" in low:
+            return "requisites_block"
+        if "комментар" in low:
+            return "comment_block"
+        return "amount_block"
+
+    def _open_edit_modal(
+        self, slack_user_id: str, trigger_id: str | None, request_id: str
+    ) -> None:
+        if not trigger_id:
+            return
+        with SessionLocal() as db:
+            try:
+                user = self._ensure_slack_user(db, slack_user_id)
+                req = get_request(db, request_id)
+                if req is None or req.requester_user_id != user.id:
+                    raise FinError("Заявка не найдена.")
+                if not can_requester_edit_request(req, user):
+                    raise ConflictError(
+                        f"Заявку {req.id} нельзя редактировать в статусе "
+                        f"«{STATUS_LABELS.get(req.status, req.status)}». "
+                        "Доступно только для заявок «В очереди» и «Отложенные»."
+                    )
+            except FinError as exc:
+                ch = self._open_dm(slack_user_id)
+                self._send_dm(ch, f":warning: {exc}")
+                self._publish_home_view(slack_user_id)
+                return
+
+            dept_name = req.department_name
+            user_name = user.full_name
+            cat_opts = [(str(c.id), c.name) for c in list_categories(db)]
+            method_opts = [(str(m.id), m.name) for m in list_methods(db)]
+            currency_opts = [
+                (c.code, f"{c.code} ({c.name})" if c.name else c.code)
+                for c in list_currencies(db)
+            ]
+            urgency_opts = [(str(u.id), u.name) for u in list_urgencies(db)]
+            pre = {
+                "buyer_tag": req.buyer_tag or "",
+                "category_id": req.category_id,
+                "method_id": req.method_id,
+                "amount_str": req.amount_str,
+                "currency_code": req.currency_code,
+                "urgency_id": req.urgency_id,
+                "requisites": req.requisites,
+                "requester_comment": req.requester_comment,
+            }
+            req_id_s = req.id
+            req_ver = req.version
+
+        if not (cat_opts and method_opts and currency_opts and urgency_opts):
+            ch = self._open_dm(slack_user_id)
+            self._send_dm(ch, "Справочники ещё не заполнены администратором. Попробуйте позже.")
+            return
+
+        blocks: list[dict[str, Any]] = [
+            {
+                "type": "context",
+                "elements": [
+                    {
+                        "type": "mrkdwn",
+                        "text": f"Заявка: *{req_id_s}*  |  ФИО: *{user_name}*  |  Отдел: *{dept_name}* _(не меняется)_",
+                    }
+                ],
+            },
+            *self._editable_form_blocks(
+                cat_opts=cat_opts,
+                method_opts=method_opts,
+                currency_opts=currency_opts,
+                urgency_opts=urgency_opts,
+                pre=pre,
+                default_buyer_tag=pre["buyer_tag"],
+            ),
+        ]
+
+        self._client.views_open(
+            trigger_id=trigger_id,
+            view={
+                "type": "modal",
+                "callback_id": "fin_edit_modal",
+                "private_metadata": f"{req_id_s}:{req_ver}",
+                "title": {"type": "plain_text", "text": "Изменить заявку"},
+                "submit": {"type": "plain_text", "text": "Сохранить"},
+                "close": {"type": "plain_text", "text": "Отмена"},
+                "blocks": blocks,
+            },
+        )
+
     def _open_create_modal(
         self, slack_user_id: str, trigger_id: str | None, prefill: dict[str, Any] | None = None
     ) -> None:
@@ -669,24 +907,16 @@ class SlackFinAdapter:
         else:
             blocks.append({"type": "context", "elements": [{"type": "mrkdwn", "text": f"Отдел: *{user_dept_name}*"}]})
 
-        initial_buyer_tag = str(pre["buyer_tag"]) if "buyer_tag" in pre else user_buyer_tag
-        blocks.extend([
-            _input_block(
-                "buyer_tag_block",
-                "buyer_tag_input",
-                "Тэг баера (если актуально)",
-                "Например: IVN (необязательно)",
-                initial_buyer_tag,
-                optional=True,
-            ),
-            _select_block("category_block", "category_input", "Категория расхода", cat_opts, str(pre.get("category_id") or "")),
-            _select_block("method_block", "method_input", "Метод оплаты", method_opts, str(pre.get("method_id") or "")),
-            _input_block("amount_block", "amount_input", "Сумма", "Например: 1500.50", pre.get("amount_str") or ""),
-            _select_block("currency_block", "currency_input", "Валюта", currency_opts, pre.get("currency_code") or ""),
-            _select_block("urgency_block", "urgency_input", "Срочность", urgency_opts, str(pre.get("urgency_id") or "")),
-            _input_block("requisites_block", "requisites_input", "Реквизиты", "Кошелёк / карта / счёт", pre.get("requisites") or "", multiline=True),
-            _input_block("comment_block", "comment_input", "Комментарий заявителя", "Назначение платежа (только текст)", pre.get("requester_comment") or "", multiline=True),
-        ])
+        blocks.extend(
+            self._editable_form_blocks(
+                cat_opts=cat_opts,
+                method_opts=method_opts,
+                currency_opts=currency_opts,
+                urgency_opts=urgency_opts,
+                pre=pre,
+                default_buyer_tag=user_buyer_tag,
+            )
+        )
 
         self._client.views_open(
             trigger_id=trigger_id,
@@ -694,7 +924,7 @@ class SlackFinAdapter:
                 "type": "modal",
                 "callback_id": "fin_create_modal",
                 "title": {"type": "plain_text", "text": "Новая заявка"},
-                "submit": {"type": "plain_text", "text": "К проверке"},
+                "submit": {"type": "plain_text", "text": "Отправить"},
                 "close": {"type": "plain_text", "text": "Отмена"},
                 "blocks": blocks,
             },

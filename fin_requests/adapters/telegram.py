@@ -25,10 +25,13 @@ from fin_requests.formatters import (
     format_completion_notice_tg,
     format_completion_preview_tg,
     format_draft_preview_tg,
+    format_edit_changes_lines,
+    format_edit_preview_tg,
     format_request_card_tg,
     status_badge,
 )
 from fin_requests.models import (
+    EDITABLE_STATUSES,
     ROLE_LABELS,
     STATUS_CANCELED,
     STATUS_COMPLETED,
@@ -45,6 +48,7 @@ from fin_requests.models import (
     FinUser,
 )
 from fin_requests.service import (
+    ConflictError,
     DuplicateHashError,
     FinError,
     admin_create_category,
@@ -63,9 +67,11 @@ from fin_requests.service import (
     admin_update_urgency,
     admin_update_user,
     cancel_request,
+    can_requester_edit_request,
     clear_draft,
     complete_request,
     confirm_request,
+    edit_request,
     get_active_admins,
     get_active_fin_workers,
     get_audit_history,
@@ -201,12 +207,43 @@ class TelegramFinAdapter:
             except Exception:
                 log.exception("Failed notifying fin worker user_id=%s about %s", worker.id, req.id)
 
+    def send_request_edited_to_fin(self, db: Any, req: FinRequest, payload: dict[str, Any]) -> None:
+        targets_by_id: dict[int, FinUser] = {}
+        if req.assignee_user_id:
+            assignee = db.get(FinUser, req.assignee_user_id)
+            if assignee and assignee.is_active and assignee.tg_user_id:
+                targets_by_id[assignee.id] = assignee
+        for worker in get_request_recipients(db):
+            if worker.tg_user_id:
+                targets_by_id[worker.id] = worker
+        if not targets_by_id:
+            log.warning("No enabled fin recipients to notify about edit of %s", req.id)
+            return
+        editor_name = str(payload.get("editor_name") or req.requester_name)
+        change_lines = format_edit_changes_lines(payload.get("changes") or {})
+        detail_lines = [f"Автор изменений: {editor_name}"]
+        if change_lines:
+            detail_lines.append("")
+            detail_lines.extend(f"• {line}" for line in change_lines)
+        text = format_alert_no_requisites(
+            "✏️ Заявка изменена заявителем",
+            req=req,
+            details="\n".join(detail_lines),
+        )
+        kb = self._types.InlineKeyboardMarkup()
+        kb.add(self._types.InlineKeyboardButton(f"Открыть {req.id}", callback_data=f"fc:{req.id}"))
+        for worker in targets_by_id.values():
+            try:
+                self._safe_send(worker.tg_user_id, text, kb)
+            except Exception:
+                log.exception("Failed notifying fin worker user_id=%s about edit of %s", worker.id, req.id)
+
     def refresh_request_cards(self, db: Any, req: FinRequest) -> None:
         cards = [c for c in get_cards_for_request(db, req.id) if c.platform == "telegram"]
         for card in cards:
             is_fin = card.card_role == "fin_worker"
             text = format_request_card_tg(req, for_fin=is_fin)
-            markup = self._fin_card_markup(req) if is_fin else None
+            markup = self._fin_card_markup(req) if is_fin else self._requester_card_markup(req)
             try:
                 self._safe_edit(card.chat_id, card.message_id, text, markup)
             except Exception:
@@ -282,6 +319,14 @@ class TelegramFinAdapter:
             kb.row("🔎 Поиск по ID")
         if user_can_admin(user):
             kb.row("⚙️ Админ-панель")
+        return kb
+
+    def _requester_card_markup(self, req: FinRequest) -> Any:
+        if req.status not in EDITABLE_STATUSES or req.paid_at:
+            return None
+        t = self._types
+        kb = t.InlineKeyboardMarkup(row_width=1)
+        kb.add(t.InlineKeyboardButton("✏️ Изменить заявку", callback_data=f"req:edit:{req.id}:{req.version}"))
         return kb
 
     def _fin_card_markup(self, req: FinRequest) -> Any:
@@ -393,7 +438,7 @@ class TelegramFinAdapter:
                     )
                     self._safe_send(message.chat.id, f"Файл прикреплён ({ref}).\n\nВведите <b>комментарий выполненной задачи</b>:")
                     return
-                if draft is not None and draft.kind == "create" and draft.step == "requester_comment":
+                if draft is not None and draft.kind in ("create", "edit") and draft.step == "requester_comment":
                     self._safe_send(message.chat.id, "Комментарий заявителя должен быть <b>только текстом</b>. Введите текстовое пояснение назначения платежа.")
                     return
                 self._safe_send(message.chat.id, "Для подачи заявки используйте кнопку «➕ Новая заявка» — произвольные сообщения и вложения не создают заявку.")
@@ -578,6 +623,108 @@ class TelegramFinAdapter:
                 callback_data=f"req:view:{r.id}",
             ))
         self._safe_send(chat_id, "<b>Ваши последние заявки:</b>", kb)
+
+    # ------------------------------------------------------------------
+    # Requester: edit existing request (QUEUED / POSTPONED only)
+    # ------------------------------------------------------------------
+
+    def _start_edit_flow(self, db: Any, chat_id: str, tg_id: str, user: FinUser, request_id: str) -> None:
+        req = get_request(db, request_id)
+        if req is None or req.requester_user_id != user.id:
+            raise FinError("Заявка не найдена.")
+        if not can_requester_edit_request(req, user):
+            raise ConflictError(
+                f"Заявку {req.id} нельзя редактировать в статусе «{STATUS_LABELS.get(req.status, req.status)}». "
+                "Доступно только для заявок «В очереди» и «Отложенные»."
+            )
+        payload = {
+            "buyer_tag": req.buyer_tag or "",
+            "category_id": req.category_id,
+            "category_name": req.category_name,
+            "method_id": req.method_id,
+            "method_name": req.method_name,
+            "currency_code": req.currency_code,
+            "amount_str": req.amount_str,
+            "amount_raw": req.amount_str,
+            "urgency_id": req.urgency_id,
+            "urgency_name": req.urgency_name,
+            "requisites": req.requisites,
+            "requester_comment": req.requester_comment,
+        }
+        draft = save_draft(
+            db,
+            "telegram",
+            tg_id,
+            kind="edit",
+            step="menu",
+            payload=payload,
+            chat_id=chat_id,
+            target_request_id=req.id,
+            target_version=req.version,
+        )
+        self._show_edit_menu(chat_id, req, payload, draft.version)
+
+    def _show_edit_menu(self, chat_id: str, req: FinRequest, payload: dict[str, Any], draft_version: int) -> None:
+        t = self._types
+        kb = t.InlineKeyboardMarkup(row_width=2)
+        kb.row(
+            t.InlineKeyboardButton("Категория", callback_data="ed:f:category"),
+            t.InlineKeyboardButton("Метод", callback_data="ed:f:method"),
+        )
+        kb.row(
+            t.InlineKeyboardButton("Валюта", callback_data="ed:f:currency"),
+            t.InlineKeyboardButton("Сумма", callback_data="ed:f:amount"),
+        )
+        kb.row(
+            t.InlineKeyboardButton("Срочность", callback_data="ed:f:urgency"),
+            t.InlineKeyboardButton("Тэг баера", callback_data="ed:f:buyer_tag"),
+        )
+        kb.row(
+            t.InlineKeyboardButton("Реквизиты", callback_data="ed:f:requisites"),
+            t.InlineKeyboardButton("Комментарий", callback_data="ed:f:requester_comment"),
+        )
+        kb.add(t.InlineKeyboardButton("✅ Сохранить изменения", callback_data=f"ed:save:{draft_version}"))
+        kb.add(t.InlineKeyboardButton("❌ Отменить", callback_data="ed:cancel"))
+        self._safe_send(chat_id, format_edit_preview_tg(req, payload), kb)
+
+    def _prompt_edit_field(self, db: Any, chat_id: str, fld: str, payload: dict[str, Any]) -> None:
+        t = self._types
+        if fld == "department":
+            raise FinError("Отдел закреплён за вашим профилем и не меняется.")
+        if fld == "category":
+            kb = t.InlineKeyboardMarkup(row_width=1)
+            for c in list_categories(db):
+                kb.add(t.InlineKeyboardButton(c.name, callback_data=f"ed:cat:{c.id}"))
+            kb.add(t.InlineKeyboardButton("⬅️ Назад", callback_data="ed:back"))
+            self._safe_send(chat_id, "Выберите новую <b>категорию расхода</b>:", kb)
+        elif fld == "method":
+            kb = t.InlineKeyboardMarkup(row_width=1)
+            for m in list_methods(db):
+                kb.add(t.InlineKeyboardButton(m.name, callback_data=f"ed:met:{m.id}"))
+            kb.add(t.InlineKeyboardButton("⬅️ Назад", callback_data="ed:back"))
+            self._safe_send(chat_id, "Выберите новый <b>метод оплаты</b>:", kb)
+        elif fld == "currency":
+            kb = t.InlineKeyboardMarkup(row_width=2)
+            for c in list_currencies(db):
+                label = f"{c.code} ({c.name})" if c.name else c.code
+                kb.add(t.InlineKeyboardButton(label, callback_data=f"ed:cur:{c.code}"))
+            kb.add(t.InlineKeyboardButton("⬅️ Назад", callback_data="ed:back"))
+            self._safe_send(chat_id, "Выберите новую <b>валюту заявки</b>:", kb)
+        elif fld == "urgency":
+            kb = t.InlineKeyboardMarkup(row_width=1)
+            for u in list_urgencies(db):
+                kb.add(t.InlineKeyboardButton(u.name, callback_data=f"ed:urg:{u.id}"))
+            kb.add(t.InlineKeyboardButton("⬅️ Назад", callback_data="ed:back"))
+            self._safe_send(chat_id, "Выберите новую <b>срочность</b>:", kb)
+        elif fld == "amount":
+            cur = payload.get("currency_code") or ""
+            self._safe_send(chat_id, f"Введите новую <b>сумму</b> ({cur}, число больше нуля):")
+        elif fld == "buyer_tag":
+            self._safe_send(chat_id, "Введите новый <b>тэг баера</b> (или <code>-</code>, чтобы очистить):")
+        elif fld == "requisites":
+            self._safe_send(chat_id, "Введите новые <b>реквизиты</b> (кошелёк / карта / счёт):")
+        elif fld == "requester_comment":
+            self._safe_send(chat_id, "Введите новый <b>комментарий заявителя</b> (только текст):")
 
     # ------------------------------------------------------------------
     # Fin worker: queue, filters, search, cards
@@ -918,6 +1065,36 @@ class TelegramFinAdapter:
             self._safe_send(chat_id, "Пожалуйста, выберите вариант с помощью кнопок выше или /cancel.")
             return
 
+        if draft.kind == "edit":
+            req = get_request(db, draft.target_request_id or "")
+            if req is None or req.requester_user_id != user.id:
+                clear_draft(db, "telegram", tg_id)
+                raise FinError("Заявка не найдена.")
+            if draft.step == "amount":
+                cur_code = payload.get("currency_code") or req.currency_code
+                cur = next((c for c in list_currencies(db) if c.code == cur_code), None)
+                if cur is None:
+                    raise ValidationError("Валюта не выбрана.")
+                canonical, _ = parse_amount(text, cur.decimals)
+                payload["amount_str"] = canonical
+                payload["amount_raw"] = canonical
+            elif draft.step == "buyer_tag":
+                payload["buyer_tag"] = "" if text.strip() == "-" else text.strip()[:100]
+            elif draft.step == "requisites":
+                payload["requisites"] = require_non_empty_text(text, "Реквизиты", max_len=2000)
+            elif draft.step == "requester_comment":
+                payload["requester_comment"] = require_non_empty_text(text, "Комментарий заявителя", max_len=2000)
+            else:
+                self._safe_send(chat_id, "Выберите поле кнопками выше или нажмите «Сохранить изменения» / /cancel.")
+                return
+            new_draft = save_draft(
+                db, "telegram", tg_id, kind="edit", step="menu",
+                payload=payload, chat_id=chat_id,
+                target_request_id=draft.target_request_id, target_version=draft.target_version,
+            )
+            self._show_edit_menu(chat_id, req, payload, new_draft.version)
+            return
+
         if draft.kind == "complete":
             req = get_request(db, draft.target_request_id or "")
             if req is None:
@@ -1159,9 +1336,17 @@ class TelegramFinAdapter:
             req = get_request(db, parts[2])
             if req is None or req.requester_user_id != user.id:
                 raise FinError("Заявка не найдена.")
-            msg = self._safe_send(chat_id, format_request_card_tg(req, for_fin=False))
+            msg = self._safe_send(chat_id, format_request_card_tg(req, for_fin=False), self._requester_card_markup(req))
             register_card(db, request_id=req.id, platform="telegram", chat_id=chat_id,
                           message_id=str(msg.message_id), card_role="requester", user_id=user.id)
+            return
+
+        if parts[0] == "req" and parts[1] == "edit":
+            self._start_edit_flow(db, chat_id, tg_id, user, parts[2])
+            return
+
+        if parts[0] == "ed":
+            self._handle_edit_cb(db, chat_id, tg_id, user, parts)
             return
 
         if parts[0] == "c":
@@ -1271,11 +1456,115 @@ class TelegramFinAdapter:
                 db, platform="telegram", external_user_id=tg_id, chat_id=chat_id,
                 payload=p, idempotency_key=idem_key,
             )
-            msg = self._safe_send(chat_id, format_request_card_tg(req, for_fin=False))
+            msg = self._safe_send(chat_id, format_request_card_tg(req, for_fin=False), self._requester_card_markup(req))
             register_card(db, request_id=req.id, platform="telegram", chat_id=chat_id,
                           message_id=str(msg.message_id), card_role="requester", user_id=user.id)
             if not created:
                 self._safe_send(chat_id, f"Эта заявка уже была создана ранее: <b>{req.id}</b>.")
+
+    def _handle_edit_cb(self, db: Any, chat_id: str, tg_id: str, user: FinUser, parts: list[str]) -> None:
+        if parts[1] == "cancel":
+            clear_draft(db, "telegram", tg_id)
+            self._safe_send(chat_id, "Редактирование заявки отменено.", self._main_menu_markup(user))
+            return
+        draft = get_draft(db, "telegram", tg_id)
+        if draft is None or draft.kind != "edit":
+            raise FinError("Черновик редактирования не найден или устарел. Откройте заявку заново.")
+        req = get_request(db, draft.target_request_id or "")
+        if req is None or req.requester_user_id != user.id:
+            clear_draft(db, "telegram", tg_id)
+            raise FinError("Заявка не найдена.")
+        p = dict(draft.payload_json or {})
+
+        if parts[1] == "back":
+            new_draft = save_draft(
+                db, "telegram", tg_id, kind="edit", step="menu",
+                payload=p, chat_id=chat_id,
+                target_request_id=draft.target_request_id, target_version=draft.target_version,
+            )
+            self._show_edit_menu(chat_id, req, p, new_draft.version)
+            return
+        if parts[1] == "f":
+            fld = parts[2]
+            if fld == "department":
+                raise FinError("Отдел закреплён за вашим профилем и не меняется.")
+            save_draft(
+                db, "telegram", tg_id, kind="edit", step=fld,
+                payload=p, chat_id=chat_id,
+                target_request_id=draft.target_request_id, target_version=draft.target_version,
+            )
+            self._prompt_edit_field(db, chat_id, fld, p)
+            return
+        if parts[1] == "cat":
+            cat = db.get(FinExpenseCategory, int(parts[2]))
+            if cat is None or not cat.is_active:
+                raise ValidationError("Выбранная категория расхода недоступна.")
+            p["category_id"] = cat.id
+            p["category_name"] = cat.name
+        elif parts[1] == "met":
+            met = db.get(FinPaymentMethod, int(parts[2]))
+            if met is None or not met.is_active:
+                raise ValidationError("Выбранный метод оплаты недоступен.")
+            p["method_id"] = met.id
+            p["method_name"] = met.name
+        elif parts[1] == "cur":
+            cur_code = parts[2].strip().upper()
+            cur = next((c for c in list_currencies(db) if c.code == cur_code), None)
+            if cur is None:
+                raise ValidationError("Выбранная валюта недоступна.")
+            p["currency_code"] = cur.code
+            try:
+                parse_amount(p.get("amount_str") or "", cur.decimals)
+            except ValidationError:
+                save_draft(
+                    db, "telegram", tg_id, kind="edit", step="amount",
+                    payload=p, chat_id=chat_id,
+                    target_request_id=draft.target_request_id, target_version=draft.target_version,
+                )
+                self._safe_send(
+                    chat_id,
+                    f"Валюта изменена на <b>{cur.code}</b> (знаков после запятой: {cur.decimals}).\n"
+                    f"Введите корректную <b>сумму</b> в {cur.code}:",
+                )
+                return
+        elif parts[1] == "urg":
+            urg = db.get(FinUrgency, int(parts[2]))
+            if urg is None or not urg.is_active:
+                raise ValidationError("Выбранная срочность недоступна.")
+            p["urgency_id"] = urg.id
+            p["urgency_name"] = urg.name
+        elif parts[1] == "save":
+            updated, changes = edit_request(
+                db,
+                platform="telegram",
+                external_user_id=tg_id,
+                request_id=draft.target_request_id or "",
+                payload=p,
+                expected_version=draft.target_version,
+            )
+            clear_draft(db, "telegram", tg_id)
+            if not changes:
+                self._safe_send(chat_id, f"Заявка <b>{updated.id}</b> не изменилась.", self._main_menu_markup(user))
+                return
+            diff_lines = format_edit_changes_lines(changes)
+            lines = [
+                f"✅ Заявка <b>{html.escape(updated.id)}</b> обновлена.",
+                "Финсотрудники уведомлены, таблица будет обновлена.",
+            ]
+            if diff_lines:
+                lines.append("")
+                lines.extend(f"• {html.escape(line)}" for line in diff_lines)
+            self._safe_send(chat_id, "\n".join(lines), self._main_menu_markup(user))
+            return
+        else:
+            return
+
+        new_draft = save_draft(
+            db, "telegram", tg_id, kind="edit", step="menu",
+            payload=p, chat_id=chat_id,
+            target_request_id=draft.target_request_id, target_version=draft.target_version,
+        )
+        self._show_edit_menu(chat_id, req, p, new_draft.version)
 
     def _handle_fin_action_cb(self, db: Any, chat_id: str, tg_id: str, parts: list[str]) -> None:
         actor = require_fin_handler(db, "telegram", tg_id)
