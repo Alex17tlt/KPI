@@ -39,7 +39,7 @@ def status_badge(status: str) -> str:
 
 
 def format_draft_preview_tg(payload: dict) -> str:
-    buyer_line = f"<b>Метка баера:</b> {_esc_tg(payload['buyer_tag'])}\n" if payload.get("buyer_tag") else ""
+    buyer_line = f"<b>Тэг баера:</b> {_esc_tg(payload['buyer_tag'])}\n" if payload.get("buyer_tag") else ""
     return (
         "<b>Проверьте заявку перед отправкой</b>\n\n"
         f"<b>ФИО:</b> {_esc_tg(payload.get('requester_name'))}\n"
@@ -62,7 +62,7 @@ def format_draft_preview_slack(payload: dict) -> str:
         f"*ФИО:* {_esc_slack(payload.get('requester_name'))}",
     ]
     if payload.get("buyer_tag"):
-        lines.append(f"*Метка баера:* {_esc_slack(payload['buyer_tag'])}")
+        lines.append(f"*Тэг баера:* {_esc_slack(payload['buyer_tag'])}")
     lines.extend([
         f"*Отдел:* {_esc_slack(payload.get('department_name'))}",
         f"*Категория расхода:* {_esc_slack(payload.get('category_name'))}",
@@ -107,7 +107,7 @@ def format_request_card_tg(req: FinRequest, *, for_fin: bool = False) -> str:
         f"<b>ФИО:</b> {_esc_tg(req.requester_name)}",
     ]
     if req.buyer_tag:
-        lines.append(f"<b>Метка баера:</b> {_esc_tg(req.buyer_tag)}")
+        lines.append(f"<b>Тэг баера:</b> {_esc_tg(req.buyer_tag)}")
     lines.extend([
         f"<b>Отдел:</b> {_esc_tg(req.department_name)}",
         f"<b>Категория расхода:</b> {_esc_tg(req.category_name)}",
@@ -156,7 +156,7 @@ def format_request_card_slack(req: FinRequest) -> str:
         f"*ФИО:* {_esc_slack(req.requester_name)}",
     ]
     if req.buyer_tag:
-        lines.append(f"*Метка баера:* {_esc_slack(req.buyer_tag)}")
+        lines.append(f"*Тэг баера:* {_esc_slack(req.buyer_tag)}")
     lines.extend([
         f"*Отдел:* {_esc_slack(req.department_name)}",
         f"*Категория расхода:* {_esc_slack(req.category_name)}",

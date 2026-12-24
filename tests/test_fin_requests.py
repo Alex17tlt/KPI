@@ -61,7 +61,7 @@ EXACT_HEADERS = [
     "id задачи",
     "Дата",
     "ФИ",
-    "Метка баера",
+    "Тэг баера",
     "Отдел",
     "Категория расхода",
     "Метод",
@@ -485,7 +485,7 @@ def test_ac05_ac09_ac10_google_sheets_sync_and_outbox_retry(env):
     assert all_rows[0] == EXACT_HEADERS  # headers NEVER modified
     assert len(all_rows) == 2            # 1 header + 1 row for FIN-0001
     assert all_rows[1][0] == req.id
-    assert all_rows[1][3] == "IVN"       # Метка баера
+    assert all_rows[1][3] == "IVN"       # Тэг баера
     assert all_rows[1][7] == 150.25      # numeric Сумма
     assert all_rows[1][9] == ""          # Converted $ intentionally blank
     assert all_rows[1][10] == "=SUM(1,2)"

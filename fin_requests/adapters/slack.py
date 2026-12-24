@@ -674,7 +674,7 @@ class SlackFinAdapter:
             _input_block(
                 "buyer_tag_block",
                 "buyer_tag_input",
-                "Метка баера (если актуально)",
+                "Тэг баера (если актуально)",
                 "Например: IVN (необязательно)",
                 initial_buyer_tag,
                 optional=True,

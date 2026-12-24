@@ -844,7 +844,7 @@ class TelegramFinAdapter:
             if not locked:
                 kb.row(
                     t.InlineKeyboardButton("✏️ ФИО", callback_data=f"adm:usr:f:{item.id}:name"),
-                    t.InlineKeyboardButton("🏷 Метка баера", callback_data=f"adm:usr:f:{item.id}:tag"),
+                    t.InlineKeyboardButton("🏷 Тэг баера", callback_data=f"adm:usr:f:{item.id}:tag"),
                 )
                 kb.row(
                     t.InlineKeyboardButton("TG ID", callback_data=f"adm:usr:f:{item.id}:tg"),
@@ -872,7 +872,7 @@ class TelegramFinAdapter:
                 f"<b>Пользователь:</b> {item.full_name}\n"
                 f"Роль: {ROLE_LABELS.get(item.role, item.role)}\n"
                 f"Отдел: {dept_name}\n"
-                f"Метка баера: {item.buyer_tag or '—'}\n"
+                f"Тэг баера: {item.buyer_tag or '—'}\n"
                 f"TG ID: <code>{item.tg_user_id or '—'}</code>\n"
                 f"Slack ID: <code>{item.slack_user_id or '—'}</code>\n"
                 f"Статус: {'Активен' if item.is_active else 'Заблокирован'}"
@@ -1114,7 +1114,7 @@ class TelegramFinAdapter:
         elif step == "add_usr_sl":
             p["slack_user_id"] = None if text.strip() == "-" else text.strip()
             save_draft(db, "telegram", tg_id, kind="admin", step="add_usr_tag", payload=p, chat_id=chat_id)
-            self._safe_send(chat_id, "Введите <b>Метку баера</b> (или <code>-</code>, чтобы оставить пустой):")
+            self._safe_send(chat_id, "Введите <b>Тэг баера</b> (или <code>-</code>, чтобы оставить пустой):")
         elif step == "add_usr_tag":
             p["buyer_tag"] = "" if text.strip() == "-" else text.strip()
             p["role"] = "requester"
@@ -1571,7 +1571,7 @@ class TelegramFinAdapter:
                 kb.add(self._types.InlineKeyboardButton("Снять отдел", callback_data=f"adm:usr:d:{item_id}:0"))
                 self._safe_send(chat_id, dept_prompt, kb)
             else:
-                labels = {"name": "ФИО", "tag": "метку баера (- для очистки)", "tg": "Telegram user_id (- для очистки)", "sl": "Slack user_id (- для очистки)"}
+                labels = {"name": "ФИО", "tag": "тэг баера (- для очистки)", "tg": "Telegram user_id (- для очистки)", "sl": "Slack user_id (- для очистки)"}
                 save_draft(db, "telegram", tg_id, kind="admin", step="edit_usr_field", payload={"id": item_id, "field": fld}, chat_id=chat_id)
                 self._safe_send(chat_id, f"Введите новое значение ({labels.get(fld, fld)}):")
         elif sec == "usr" and sub == "r":

@@ -72,7 +72,9 @@ def request_to_field_map(req: FinRequest) -> dict[str, Any]:
         "id задачи": str(req.id),
         "дата": format_local_dt(req.created_at),
         "фи": str(req.requester_name or ""),
-        "метка баера": str(req.buyer_tag or ""),
+        "тэг баера": str(req.buyer_tag or ""),
+        "тег баера": str(req.buyer_tag or ""),
+        "метка баера": str(req.buyer_tag or ""),  # existing sheet header alias
         "отдел": str(req.department_name or ""),
         "категория расхода": str(req.category_name or ""),
         "метод": str(req.method_name or ""),
