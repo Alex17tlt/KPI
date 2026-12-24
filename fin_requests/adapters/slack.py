@@ -168,6 +168,17 @@ class SlackFinAdapter:
             user_id = str(body.get("user_id") or "")
             self._send_main_menu(user_id)
 
+        @app.event("app_home_opened")
+        def on_app_home_opened(event, body):
+            if not self._check_team(body):
+                return
+            if event.get("tab") != "home":
+                return
+            user_id = str(event.get("user") or "")
+            if not user_id:
+                return
+            self._publish_home_view(user_id)
+
         @app.event("message")
         def on_dm_message(event, body):
             if not self._check_team(body):
@@ -324,17 +335,8 @@ class SlackFinAdapter:
             except Exception:
                 pass
 
-    def _send_main_menu(self, slack_user_id: str) -> None:
-        channel_id = self._open_dm(slack_user_id)
-        try:
-            with SessionLocal() as db:
-                user = require_active_user(db, "slack", slack_user_id)
-                name = user.full_name
-        except FinError as exc:
-            self._send_dm(channel_id, f":no_entry: {exc}")
-            return
-
-        blocks = [
+    def _menu_blocks(self, name: str) -> list[dict[str, Any]]:
+        return [
             {
                 "type": "section",
                 "text": {
@@ -363,7 +365,48 @@ class SlackFinAdapter:
                 ],
             },
         ]
-        self._send_dm(channel_id, "Меню финансовых заявок", blocks)
+
+    def _build_home_view(self, slack_user_id: str) -> dict[str, Any]:
+        try:
+            with SessionLocal() as db:
+                user = require_active_user(db, "slack", slack_user_id)
+                name = user.full_name
+                blocks = [
+                    {
+                        "type": "header",
+                        "text": {"type": "plain_text", "text": "Финансовые заявки"},
+                    },
+                    *self._menu_blocks(name),
+                ]
+        except FinError as exc:
+            blocks = [
+                {
+                    "type": "section",
+                    "text": {"type": "mrkdwn", "text": f":no_entry: {exc}"},
+                }
+            ]
+        return {"type": "home", "blocks": blocks}
+
+    def _publish_home_view(self, slack_user_id: str) -> None:
+        if not self._client:
+            return
+        try:
+            view = self._build_home_view(slack_user_id)
+            self._client.views_publish(user_id=slack_user_id, view=view)
+        except Exception:
+            log.exception("Failed publishing Slack Home tab for user=%s", slack_user_id)
+
+    def _send_main_menu(self, slack_user_id: str) -> None:
+        channel_id = self._open_dm(slack_user_id)
+        try:
+            with SessionLocal() as db:
+                user = require_active_user(db, "slack", slack_user_id)
+                name = user.full_name
+        except FinError as exc:
+            self._send_dm(channel_id, f":no_entry: {exc}")
+            return
+
+        self._send_dm(channel_id, "Меню финансовых заявок", self._menu_blocks(name))
 
     def _send_my_requests(self, slack_user_id: str) -> None:
         channel_id = self._open_dm(slack_user_id)

@@ -898,6 +898,28 @@ def test_requester_department_locked_after_initial_choice_and_not_editable_in_fo
     assert new_req.department_id == dept2.id
 
 
+def test_slack_home_view_authorized_and_unauthorized(env, monkeypatch):
+    from fin_requests.adapters import slack as slack_mod
+
+    monkeypatch.setattr(slack_mod, "SessionLocal", env["Session"])
+    adapter = slack_mod.SlackFinAdapter()
+
+    ok_view = adapter._build_home_view("U01234ANNA")
+    assert ok_view["type"] == "home"
+    action_ids = [
+        el["action_id"]
+        for block in ok_view["blocks"]
+        if block.get("type") == "actions"
+        for el in block.get("elements", [])
+    ]
+    assert action_ids == ["fin_new_request", "fin_my_requests"]
+
+    denied_view = adapter._build_home_view("UUNKNOWN999")
+    assert denied_view["type"] == "home"
+    assert "no_entry" in denied_view["blocks"][0]["text"]["text"]
+
+
+
 
 
 
