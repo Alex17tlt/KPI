@@ -160,16 +160,27 @@ def _remove_from_worksheet(worksheet: Any, request_id: str) -> None:
         worksheet.delete_rows(row_idx)
 
 
+_missing_all_tab_warned = False
+
+
 def sync_request_to_spreadsheet(spreadsheet: Any, req: FinRequest) -> None:
-    """Sync one `FinRequest` into `Все заявки` and its single current status tab."""
+    """Sync one `FinRequest` into `Все заявки` (if present) and its single current status tab."""
+    global _missing_all_tab_warned
     field_map = request_to_field_map(req)
     target_tab_name = STATUS_SHEET_NAMES[req.status]
 
+    all_ws = None
     try:
         all_ws = spreadsheet.worksheet(ALL_REQUESTS_SHEET_NAME)
-    except Exception as exc:
-        raise SheetsError(f"Не найден лист «{ALL_REQUESTS_SHEET_NAME}».") from exc
-    _upsert_in_worksheet(all_ws, req.id, field_map)
+    except Exception:
+        if not _missing_all_tab_warned:
+            _missing_all_tab_warned = True
+            log.warning(
+                "Optional registry tab '%s' not found; syncing only the 5 status tabs until it is created.",
+                ALL_REQUESTS_SHEET_NAME,
+            )
+    if all_ws is not None:
+        _upsert_in_worksheet(all_ws, req.id, field_map)
 
     try:
         target_ws = spreadsheet.worksheet(target_tab_name)

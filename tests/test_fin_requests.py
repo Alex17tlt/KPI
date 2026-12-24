@@ -512,3 +512,22 @@ def test_cancel_flow_and_redaction(env):
     assert canceled.cancel_reason == "Дубликат"
     assert "SECRET" not in redact_sensitive("4111-SECRET-CARD-9999")
     assert "SECRET" not in str(db.scalars(select(FinAuditLog)).all()[0].details_json)
+
+
+def test_five_status_tabs_only_without_all_requests_tab(env):
+    db = env["db"]
+    sheet = FakeSpreadsheet()
+    del sheet.sheets[ALL_REQUESTS_SHEET_NAME]  # simulate spreadsheet with ONLY the 5 status tabs
+
+    req, _ = confirm_request(
+        db, platform="telegram", external_user_id="2001", chat_id="2001",
+        payload=_sample_payload(env), idempotency_key="k-five-tabs",
+    )
+    sheet.sync_request(req)
+    assert [r[0] for r in sheet.sheets["В очереди"].rows[1:]] == [req.id]
+
+    taken = take_in_work(db, platform="telegram", external_user_id="3001", request_id=req.id)
+    sheet.sync_request(taken)
+    assert sheet.sheets["В очереди"].rows[1:] == []
+    assert [r[0] for r in sheet.sheets["В работе"].rows[1:]] == [req.id]
+
