@@ -1,0 +1,1 @@
+{"agentType":"claude-code-guide","isBuiltIn":true,"launchedWithDefaults":true,"description":"Check Claude Code export/resume instructions","toolUseId":"call_5021341546488025476","spawnDepth":1,"requestShape":"background","requestNonInteractive":true,"model":"google/gemini-helium","modelNotNamed":true,"pickedEffortModel":"google/gemini-helium[1m]","finished":true}

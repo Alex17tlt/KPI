@@ -1,0 +1,88 @@
+# Financial Requests Bot Service (`fin_requests`)
+
+Standalone Telegram + Slack + Google Sheets service for digitized financial department requests, built according to `7CFO - ТЗ на разработку FIN-бота _ v1.0.txt`.
+
+It runs **independently** of the KPI tracker today (`data/fin_requests.db`, separate bot tokens) and is structured for a clean merge into `app/` later:
+- All database tables are prefixed with `fin_`.
+- Domain logic (`fin_requests/service.py`) has zero Telegram/Slack/Sheets SDK dependencies.
+- Configuration is isolated behind `FIN_*` environment variables.
+
+## 1. Setup
+
+1. Install dependencies into the shared `.venv`:
+   ```powershell
+   .\.venv\Scripts\python.exe -m pip install -r fin_requests\requirements.txt
+   ```
+2. Copy `fin_requests\.env.example` into `fin_requests\.env` (or add the `FIN_*` variables to the root `.env`) and fill in:
+   - `FIN_TG_BOT_TOKEN` — **separate** Telegram bot token from `@BotFather`.
+   - `FIN_ADMIN_TG_IDS` — your Telegram numeric user ID (comma-separated if multiple).
+   - `FIN_CFO_TG_IDS` — optional CFO Telegram user IDs (same full permissions as admin).
+   - `FIN_SLACK_BOT_TOKEN` & `FIN_SLACK_APP_TOKEN` — **separate** Slack app with Socket Mode enabled, slash command `/fin`, Interactivity enabled, and DM message events (`message.im`).
+   - `FIN_SLACK_TEAM_ID` — Slack workspace ID guard (`T09T15BDACQ`).
+   - `FIN_SPREADSHEET_CREDS_FILE` — path to `spreadsheet_creds.json` (reused from KPI app).
+   - `FIN_SHEET_URL` or `FIN_SHEET_ID` — the target FIN Google Spreadsheet (must be shared with the service account email from `spreadsheet_creds.json`).
+3. Start the service:
+   ```powershell
+   .\start_fin_requests.ps1
+   ```
+
+## 2. Admin Guide (Telegram Admin Panel)
+
+Only users with role `admin` or `cfo` (identical permissions) see `⚙️ Админ-панель` in the Telegram bot. All edits are recorded in `fin_audit_log`.
+
+Editable sections:
+- **Отделы (`fin_departments`)** — add, rename, activate/deactivate (separate from KPI's `departments` table until merge).
+- **Категории расхода (`fin_expense_categories`)** — add, rename, activate/deactivate.
+- **Методы оплаты (`fin_payment_methods`)** — add, rename, toggle **`requires_hash`** (whether `HASH` is mandatory on closing), activate/deactivate.
+- **Валюты (`fin_currencies`)** — add currency code + decimal places (0–8), edit decimals, activate/deactivate.
+- **Срочности (`fin_urgencies`)** — add name + numeric priority (higher = earlier in queue) + urgent flag, edit, activate/deactivate.
+- **Пользователи (`fin_users` allowlist)** — add/edit users with `ФИО`, `Метка баера`, `Telegram user_id`, `Slack user_id`, `Отдел`, `Роль` (`requester` / `fin_worker` / `cfo` / `admin`), and block/unblock immediately across both TG and Slack.
+
+Deactivating a dictionary item hides it from new forms while preserving all historical requests and sheet rows.
+
+## 3. Google Sheets Contract
+
+Required tabs (must already exist with headers in row 1):
+- `Все заявки` — all confirmed requests, 1 row per `id задачи`.
+- `В очереди`
+- `В работе`
+- `Отложенные`
+- `Выполненные`
+- `Отмененные`
+
+Supported exact column headers (order and casing preserved; columns are **never** added/renamed/reordered):
+`id задачи`, `Дата`, `ФИ`, `Метка баера`, `Отдел`, `Категория расхода`, `Метод`, `Сумма`, `Валюта`, `Converted $`, `Реквизиты`, `Комментарий заявителя`, `Ответственный`, `Срочность`
+
+Optional columns (filled **only** if already present on a tab):
+`Статус`, `fact_summ`, `actual_currency`, `HASH`, `Комментарий выполненной задачи`, `Причина отмены`, `отбивка старой заявки` (always left blank).
+
+Guarantees:
+- Written with `value_input_option="RAW"` so ID/HASH/requisites stay text and formulas are never evaluated.
+- Empty values are written as `""` (never `0`). `Converted $` stays blank until CFO approves FX policy.
+- Sync reads the **current** DB row on every retry, so out-of-order retries cannot revert a row to a stale status.
+
+## 4. Roles & Security Rules
+
+- **Telegram only for finance/admin:** `service.require_fin_handler` and `service.require_admin` explicitly reject `platform == "slack"` server-side.
+- **Private chats only:** Payment requisites and confirmations are never sent to group chats or public Slack channels.
+- **Log redaction:** Requisites and transaction hashes are redacted via `validation.redact_sensitive`.
+- **Idempotency & concurrency:** `fin_idempotency_keys` prevents duplicate request creation; optimistic locking (`version`) + atomic SQL `UPDATE ... WHERE status = 'QUEUED'` prevents two fin workers from claiming the same request.
+
+## 5. Backup & Restore (SQLite)
+
+Because SQLite runs in WAL mode, take consistent backups using SQLite's backup API (do not just copy a live `.db` file without `-wal`/`-shm`):
+```powershell
+.\.venv\Scripts\python.exe -c "import sqlite3; src=sqlite3.connect('data/fin_requests.db'); dst=sqlite3.connect('data/fin_requests_backup.db'); src.backup(dst); dst.close(); src.close()"
+```
+To restore:
+1. Stop `start_fin_requests.ps1`.
+2. Replace `data/fin_requests.db` (and remove stale `-wal`/`-shm` files if present).
+3. Start `start_fin_requests.ps1` again — pending `fin_outbox` rows resume automatically.
+
+## 6. Future Merge into KPI App (`app/`)
+
+1. Move `fin_requests/models.py` classes into `app/models.py` (inheriting from `app.db.Base`). Zero table name conflicts thanks to `fin_*` prefix.
+2. Switch `fin_requests/service.py` to use `app.db.SessionLocal` and point `DATABASE_URL` to `kpi.db`.
+3. Optionally map `fin_users` to `users` and link `fin_departments` to `departments`.
+4. Start the Telegram bot, Slack Socket Mode handler, and `BackgroundWorker` from `app/main.py` lifespan.
+5. Add KPI web views/routers directly over `fin_requests` (timestamps `created_at`, `accepted_at`, `paid_at`, `completed_at` are ready for resolution-time KPI metrics).

@@ -1,0 +1,552 @@
+"""Slack Socket Mode adapter — STRICTLY requester-only (TZ sections 6 & 8).
+
+Features:
+- Verifies `team_id` matches `FIN_SLACK_TEAM_ID` (when configured).
+- Rejects any financial/admin action server-side even if a payload is forged.
+- Private DM / App Home / slash command (`/fin`) menu: «Новая заявка» & «Мои заявки».
+- Multi-step modal form -> preview (private DM) -> «Подтвердить» / «Изменить» / «Отменить».
+- Updates requester's private DM card in place when status changes.
+- Delivers private completion отбивка / cancel notice in Slack DM.
+"""
+from __future__ import annotations
+
+import logging
+import threading
+from typing import Any
+
+from fin_requests.config import settings
+from fin_requests.db import SessionLocal
+from fin_requests.formatters import (
+    format_completion_notice_slack,
+    format_draft_preview_slack,
+    format_request_card_slack,
+    status_badge,
+)
+from fin_requests.models import STATUS_CANCELED, STATUS_LABELS, FinRequest
+from fin_requests.service import (
+    FinError,
+    confirm_request,
+    get_cards_for_request,
+    get_draft,
+    list_categories,
+    list_currencies,
+    list_departments,
+    list_methods,
+    list_requests_for_requester,
+    list_urgencies,
+    register_card,
+    require_active_user,
+    save_draft,
+    set_own_department,
+    validate_create_payload,
+)
+from fin_requests.validation import ValidationError, format_date_ru
+
+log = logging.getLogger("fin.slack")
+
+
+class SlackFinAdapter:
+    def __init__(self) -> None:
+        self._app: Any = None
+        self._handler: Any = None
+        self._client: Any = None
+        self._lock = threading.Lock()
+
+    def enabled(self) -> bool:
+        return bool(settings.slack_bot_token and settings.slack_app_token)
+
+    def _check_team(self, body: dict[str, Any]) -> bool:
+        if not settings.slack_team_id:
+            return True
+        team = body.get("team") or {}
+        team_id = body.get("team_id") or (team.get("id") if isinstance(team, dict) else "")
+        if team_id and str(team_id) != settings.slack_team_id:
+            log.warning("Rejected Slack event from unexpected team_id=%s", team_id)
+            return False
+        return True
+
+    def start(self) -> None:
+        if not self.enabled():
+            log.info("Slack tokens not configured — Slack adapter disabled.")
+            return
+        with self._lock:
+            if self._handler is not None:
+                return
+            try:
+                from slack_bolt import App
+                from slack_bolt.adapter.socket_mode import SocketModeHandler
+            except ImportError:
+                log.error("slack_bolt is not installed — Slack adapter cannot start.")
+                return
+
+            app = App(token=settings.slack_bot_token)
+            self._app = app
+            self._client = app.client
+            self._register_handlers(app)
+            self._handler = SocketModeHandler(app, settings.slack_app_token)
+            self._handler.connect()
+            log.info("Slack Socket Mode listener started (requester-only mode)")
+
+    def stop(self) -> None:
+        with self._lock:
+            handler = self._handler
+            self._handler = None
+        if handler is not None:
+            try:
+                handler.close()
+            except Exception:
+                log.exception("Failed closing Slack Socket Mode handler")
+
+    # ------------------------------------------------------------------
+    # Private DM messaging helpers (used by worker & handlers)
+    # ------------------------------------------------------------------
+
+    def _open_dm(self, slack_user_id: str) -> str:
+        resp = self._client.conversations_open(users=[slack_user_id])
+        return str(resp["channel"]["id"])
+
+    def _send_dm(self, channel_id: str, text: str, blocks: list[dict] | None = None) -> str:
+        kwargs: dict[str, Any] = {"channel": channel_id, "text": text[:3000]}
+        if blocks:
+            kwargs["blocks"] = blocks
+        resp = self._client.chat_postMessage(**kwargs)
+        return str(resp["ts"])
+
+    def _update_dm(self, channel_id: str, ts: str, text: str, blocks: list[dict] | None = None) -> None:
+        kwargs: dict[str, Any] = {"channel": channel_id, "ts": ts, "text": text[:3000]}
+        if blocks:
+            kwargs["blocks"] = blocks
+        self._client.chat_update(**kwargs)
+
+    def refresh_request_cards(self, db: Any, req: FinRequest) -> None:
+        if not self._client:
+            return
+        cards = [c for c in get_cards_for_request(db, req.id) if c.platform == "slack"]
+        if not cards:
+            return
+        text = format_request_card_slack(req)
+        blocks = [{"type": "section", "text": {"type": "mrkdwn", "text": text[:2900]}}]
+        for card in cards:
+            try:
+                self._update_dm(card.chat_id, card.message_id, text, blocks)
+            except Exception:
+                log.exception("Failed refreshing Slack card %s/%s for %s", card.chat_id, card.message_id, req.id)
+
+    def notify_requester(self, db: Any, req: FinRequest, event_kind: str, payload: dict[str, Any]) -> None:
+        if not self._client:
+            raise RuntimeError("Slack client is not connected.")
+        channel_id = req.source_chat_id or self._open_dm(req.source_user_id)
+        if event_kind == "completed":
+            text = format_completion_notice_slack(req)
+            self._send_dm(channel_id, text)
+            return
+        if event_kind == "canceled":
+            reason = payload.get("reason") or req.cancel_reason
+            text = f"*Заявка {req.id} отменена* :no_entry:\n*Причина:* {reason}"
+            self._send_dm(channel_id, text)
+            return
+        st_label = STATUS_LABELS.get(payload.get("status") or req.status, req.status)
+        lines = [f"*Статус заявки {req.id} изменён:* {status_badge(req.status)} ({st_label})"]
+        if payload.get("assignee_name"):
+            lines.append(f"*Ответственный:* {payload['assignee_name']}")
+        if payload.get("postpone_until"):
+            lines.append(f"*Отложена до:* {format_date_ru(payload['postpone_until'])}")
+        if payload.get("reason"):
+            lines.append(f"*Причина:* {payload['reason']}")
+        self._send_dm(channel_id, "\n".join(lines))
+
+    # ------------------------------------------------------------------
+    # Handlers (strictly requester-only!)
+    # ------------------------------------------------------------------
+
+    def _register_handlers(self, app: Any) -> None:
+        @app.command("/fin")
+        def cmd_fin(ack, body, client):
+            ack()
+            if not self._check_team(body):
+                return
+            user_id = str(body.get("user_id") or "")
+            self._send_main_menu(user_id)
+
+        @app.event("message")
+        def on_dm_message(event, body):
+            if not self._check_team(body):
+                return
+            if event.get("channel_type") != "im" or event.get("bot_id") or event.get("subtype"):
+                return
+            user_id = str(event.get("user") or "")
+            if not user_id:
+                return
+            self._send_main_menu(user_id)
+
+        @app.action("fin_new_request")
+        def on_new_request(ack, body, client):
+            ack()
+            if not self._check_team(body):
+                return
+            user_id = str((body.get("user") or {}).get("id") or "")
+            trigger_id = body.get("trigger_id")
+            self._open_create_modal(user_id, trigger_id)
+
+        @app.action("fin_my_requests")
+        def on_my_requests(ack, body):
+            ack()
+            if not self._check_team(body):
+                return
+            user_id = str((body.get("user") or {}).get("id") or "")
+            self._send_my_requests(user_id)
+
+        @app.view("fin_create_modal")
+        def on_create_modal_submit(ack, body, view):
+            if not self._check_team(body):
+                ack()
+                return
+            user_id = str((body.get("user") or {}).get("id") or "")
+            values = view.get("state", {}).get("values", {})
+            raw_payload = self._extract_modal_values(values)
+            try:
+                with SessionLocal() as db:
+                    user = require_active_user(db, "slack", user_id)
+                    if not user.department_id and raw_payload.get("department_id"):
+                        user = set_own_department(db, "slack", user_id, int(raw_payload["department_id"]))
+                    clean = validate_create_payload(db, user, raw_payload)
+                    channel_id = self._open_dm(user_id)
+                    draft = save_draft(
+                        db,
+                        "slack",
+                        user_id,
+                        kind="create",
+                        step="preview",
+                        payload=clean,
+                        chat_id=channel_id,
+                    )
+                    ack()
+                    self._send_preview_dm(channel_id, draft.payload_json, draft.version)
+            except ValidationError as exc:
+                ack(response_action="errors", errors={"amount_block": str(exc)})
+            except FinError as exc:
+                ack()
+                try:
+                    channel_id = self._open_dm(user_id)
+                    self._send_dm(channel_id, f":warning: {exc}")
+                except Exception:
+                    log.exception("Failed sending Slack error DM")
+
+        @app.action("fin_confirm_create")
+        def on_confirm_create(ack, body, action):
+            ack()
+            if not self._check_team(body):
+                return
+            user_id = str((body.get("user") or {}).get("id") or "")
+            draft_v = str(action.get("value") or "1")
+            channel_id = str((body.get("channel") or {}).get("id") or "")
+            msg_ts = str((body.get("message") or {}).get("ts") or "")
+            try:
+                with SessionLocal() as db:
+                    draft = get_draft(db, "slack", user_id)
+                    if draft is None or draft.kind != "create":
+                        self._send_dm(channel_id, "Черновик не найден или уже подтверждён. Создайте новую заявку через /fin.")
+                        return
+                    idem_key = f"slack:create:{user_id}:d{draft.id}:v{draft_v}"
+                    req, created = confirm_request(
+                        db,
+                        platform="slack",
+                        external_user_id=user_id,
+                        chat_id=channel_id,
+                        payload=draft.payload_json,
+                        idempotency_key=idem_key,
+                    )
+                    card_text = format_request_card_slack(req)
+                    if msg_ts:
+                        self._update_dm(channel_id, msg_ts, card_text)
+                        register_card(
+                            db,
+                            request_id=req.id,
+                            platform="slack",
+                            chat_id=channel_id,
+                            message_id=msg_ts,
+                            card_role="requester",
+                            user_id=req.requester_user_id,
+                        )
+                    else:
+                        new_ts = self._send_dm(channel_id, card_text)
+                        register_card(
+                            db,
+                            request_id=req.id,
+                            platform="slack",
+                            chat_id=channel_id,
+                            message_id=new_ts,
+                            card_role="requester",
+                            user_id=req.requester_user_id,
+                        )
+                    if not created:
+                        self._send_dm(channel_id, f"Эта заявка уже была создана ранее: *{req.id}*.")
+            except FinError as exc:
+                self._send_dm(channel_id, f":warning: {exc}")
+
+        @app.action("fin_edit_create")
+        def on_edit_create(ack, body):
+            ack()
+            if not self._check_team(body):
+                return
+            user_id = str((body.get("user") or {}).get("id") or "")
+            trigger_id = body.get("trigger_id")
+            with SessionLocal() as db:
+                draft = get_draft(db, "slack", user_id)
+                prefill = draft.payload_json if draft else None
+            self._open_create_modal(user_id, trigger_id, prefill=prefill)
+
+        @app.action("fin_cancel_create")
+        def on_cancel_create(ack, body):
+            ack()
+            if not self._check_team(body):
+                return
+            user_id = str((body.get("user") or {}).get("id") or "")
+            channel_id = str((body.get("channel") or {}).get("id") or "")
+            msg_ts = str((body.get("message") or {}).get("ts") or "")
+            with SessionLocal() as db:
+                from fin_requests.service import clear_draft
+
+                clear_draft(db, "slack", user_id)
+            if msg_ts:
+                self._update_dm(channel_id, msg_ts, "Черновик заявки отменён.")
+            else:
+                self._send_dm(channel_id, "Черновик заявки отменён.")
+
+        # Explicit server-side guard: block any forged financial/admin action IDs in Slack.
+        @app.action({"action_id": "fin_admin_action"})
+        def on_blocked_admin(ack, body):
+            ack()
+            user_id = str((body.get("user") or {}).get("id") or "")
+            try:
+                ch = self._open_dm(user_id)
+                self._send_dm(ch, "Финансовые и административные операции доступны только в Telegram-боте.")
+            except Exception:
+                pass
+
+    def _send_main_menu(self, slack_user_id: str) -> None:
+        channel_id = self._open_dm(slack_user_id)
+        try:
+            with SessionLocal() as db:
+                user = require_active_user(db, "slack", slack_user_id)
+                name = user.full_name
+        except FinError as exc:
+            self._send_dm(channel_id, f":no_entry: {exc}")
+            return
+
+        blocks = [
+            {
+                "type": "section",
+                "text": {
+                    "type": "mrkdwn",
+                    "text": (
+                        f"Здравствуйте, *{name}*!\n"
+                        "Здесь можно подать заявку в финансовый отдел и посмотреть статус своих заявок.\n"
+                        "_Обработка заявок выполняется финотделом в Telegram._"
+                    ),
+                },
+            },
+            {
+                "type": "actions",
+                "elements": [
+                    {
+                        "type": "button",
+                        "text": {"type": "plain_text", "text": "Новая заявка"},
+                        "style": "primary",
+                        "action_id": "fin_new_request",
+                    },
+                    {
+                        "type": "button",
+                        "text": {"type": "plain_text", "text": "Мои заявки"},
+                        "action_id": "fin_my_requests",
+                    },
+                ],
+            },
+        ]
+        self._send_dm(channel_id, "Меню финансовых заявок", blocks)
+
+    def _send_my_requests(self, slack_user_id: str) -> None:
+        channel_id = self._open_dm(slack_user_id)
+        try:
+            with SessionLocal() as db:
+                items = list_requests_for_requester(db, "slack", slack_user_id, limit=15)
+        except FinError as exc:
+            self._send_dm(channel_id, f":no_entry: {exc}")
+            return
+        if not items:
+            self._send_dm(channel_id, "У вас пока нет подтверждённых заявок.")
+            return
+        lines = ["*Ваши последние заявки:*", ""]
+        for r in items:
+            lines.append(
+                f"• *{r.id}* — {status_badge(r.status)} — {r.amount_str} {r.currency_code} ({r.category_name})"
+            )
+        self._send_dm(channel_id, "\n".join(lines))
+
+    def _open_create_modal(
+        self, slack_user_id: str, trigger_id: str | None, prefill: dict[str, Any] | None = None
+    ) -> None:
+        if not trigger_id:
+            return
+        with SessionLocal() as db:
+            try:
+                user = require_active_user(db, "slack", slack_user_id)
+            except FinError as exc:
+                ch = self._open_dm(slack_user_id)
+                self._send_dm(ch, f":no_entry: {exc}")
+                return
+            departments = list_departments(db)
+            categories = list_categories(db)
+            methods = list_methods(db)
+            currencies = list_currencies(db)
+            urgencies = list_urgencies(db)
+
+        if not (departments and categories and methods and currencies and urgencies):
+            ch = self._open_dm(slack_user_id)
+            self._send_dm(ch, "Справочники ещё не заполнены администратором. Попробуйте позже.")
+            return
+
+        pre = prefill or {}
+        blocks: list[dict[str, Any]] = [
+            {
+                "type": "context",
+                "elements": [{"type": "mrkdwn", "text": f"ФИО: *{user.full_name}*"}],
+            }
+        ]
+        if not user.department_id:
+            blocks.append(
+                _select_block("department_block", "department_input", "Отдел", [(str(d.id), d.name) for d in departments], str(pre.get("department_id") or ""))
+            )
+        else:
+            dept_name = user.department.name if user.department else ""
+            blocks.append({"type": "context", "elements": [{"type": "mrkdwn", "text": f"Отдел: *{dept_name}*"}]})
+
+        blocks.extend([
+            _select_block("category_block", "category_input", "Категория расхода", [(str(c.id), c.name) for c in categories], str(pre.get("category_id") or "")),
+            _select_block("method_block", "method_input", "Метод оплаты", [(str(m.id), m.name) for m in methods], str(pre.get("method_id") or "")),
+            _input_block("amount_block", "amount_input", "Сумма", "Например: 1500.50", pre.get("amount_str") or ""),
+            _select_block("currency_block", "currency_input", "Валюта", [(c.code, f"{c.code} ({c.name})" if c.name else c.code) for c in currencies], pre.get("currency_code") or ""),
+            _select_block("urgency_block", "urgency_input", "Срочность", [(str(u.id), u.name) for u in urgencies], str(pre.get("urgency_id") or "")),
+            _input_block("requisites_block", "requisites_input", "Реквизиты", "Кошелёк / карта / счёт", pre.get("requisites") or "", multiline=True),
+            _input_block("comment_block", "comment_input", "Комментарий заявителя", "Назначение платежа (только текст)", pre.get("requester_comment") or "", multiline=True),
+        ])
+
+        self._client.views_open(
+            trigger_id=trigger_id,
+            view={
+                "type": "modal",
+                "callback_id": "fin_create_modal",
+                "title": {"type": "plain_text", "text": "Новая заявка"},
+                "submit": {"type": "plain_text", "text": "К проверке"},
+                "close": {"type": "plain_text", "text": "Отмена"},
+                "blocks": blocks,
+            },
+        )
+
+    def _send_preview_dm(self, channel_id: str, payload: dict[str, Any], draft_version: int) -> None:
+        text = format_draft_preview_slack(payload)
+        blocks = [
+            {"type": "section", "text": {"type": "mrkdwn", "text": text[:2900]}},
+            {
+                "type": "actions",
+                "elements": [
+                    {
+                        "type": "button",
+                        "text": {"type": "plain_text", "text": "Подтвердить"},
+                        "style": "primary",
+                        "action_id": "fin_confirm_create",
+                        "value": str(draft_version),
+                    },
+                    {
+                        "type": "button",
+                        "text": {"type": "plain_text", "text": "Изменить"},
+                        "action_id": "fin_edit_create",
+                    },
+                    {
+                        "type": "button",
+                        "text": {"type": "plain_text", "text": "Отменить"},
+                        "style": "danger",
+                        "action_id": "fin_cancel_create",
+                    },
+                ],
+            },
+        ]
+        self._send_dm(channel_id, text, blocks)
+
+    @staticmethod
+    def _extract_modal_values(values: dict[str, Any]) -> dict[str, Any]:
+        def _sel(block: str, action: str) -> str | None:
+            opt = ((values.get(block) or {}).get(action) or {}).get("selected_option")
+            return str(opt["value"]) if opt and opt.get("value") is not None else None
+
+        def _txt(block: str, action: str) -> str:
+            return str(((values.get(block) or {}).get(action) or {}).get("value") or "")
+
+        out: dict[str, Any] = {
+            "category_id": _sel("category_block", "category_input"),
+            "method_id": _sel("method_block", "method_input"),
+            "amount_raw": _txt("amount_block", "amount_input"),
+            "currency_code": _sel("currency_block", "currency_input"),
+            "urgency_id": _sel("urgency_block", "urgency_input"),
+            "requisites": _txt("requisites_block", "requisites_input"),
+            "requester_comment": _txt("comment_block", "comment_input"),
+        }
+        dep = _sel("department_block", "department_input")
+        if dep:
+            out["department_id"] = dep
+        return out
+
+
+def _select_block(
+    block_id: str,
+    action_id: str,
+    label: str,
+    options: list[tuple[str, str]],
+    initial_value: str = "",
+) -> dict[str, Any]:
+    opts = [
+        {"text": {"type": "plain_text", "text": text[:75]}, "value": val}
+        for val, text in options[:100]
+    ]
+    element: dict[str, Any] = {
+        "type": "static_select",
+        "action_id": action_id,
+        "placeholder": {"type": "plain_text", "text": "Выберите..."},
+        "options": opts,
+    }
+    if initial_value:
+        for opt in opts:
+            if opt["value"] == initial_value:
+                element["initial_option"] = opt
+                break
+    return {
+        "type": "input",
+        "block_id": block_id,
+        "label": {"type": "plain_text", "text": label},
+        "element": element,
+    }
+
+
+def _input_block(
+    block_id: str,
+    action_id: str,
+    label: str,
+    placeholder: str,
+    initial_value: str = "",
+    *,
+    multiline: bool = False,
+) -> dict[str, Any]:
+    element: dict[str, Any] = {
+        "type": "plain_text_input",
+        "action_id": action_id,
+        "multiline": multiline,
+        "placeholder": {"type": "plain_text", "text": placeholder},
+    }
+    if initial_value:
+        element["initial_value"] = initial_value
+    return {
+        "type": "input",
+        "block_id": block_id,
+        "label": {"type": "plain_text", "text": label},
+        "element": element,
+    }

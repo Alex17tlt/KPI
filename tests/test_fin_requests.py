@@ -1,0 +1,514 @@
+"""Comprehensive pytest suite covering TZ section 9 MVP acceptance criteria."""
+from __future__ import annotations
+
+from datetime import timedelta
+from decimal import Decimal
+from typing import Any
+
+import pytest
+from sqlalchemy import create_engine, select
+from sqlalchemy.orm import sessionmaker
+
+from fin_requests.adapters.sheets import (
+    SheetsError,
+    sync_request_to_spreadsheet,
+)
+from fin_requests.db import FinBase
+from fin_requests.models import (
+    ALL_REQUESTS_SHEET_NAME,
+    STATUS_CANCELED,
+    STATUS_COMPLETED,
+    STATUS_IN_PROGRESS,
+    STATUS_POSTPONED,
+    STATUS_QUEUED,
+    STATUS_SHEET_NAMES,
+    FinAuditLog,
+    FinOutbox,
+    FinRequest,
+)
+from fin_requests.seed import seed_initial_data
+from fin_requests.service import (
+    ConflictError,
+    DuplicateHashError,
+    ForbiddenError,
+    UnauthorizedError,
+    admin_create_category,
+    admin_create_currency,
+    admin_create_department,
+    admin_create_method,
+    admin_create_urgency,
+    admin_create_user,
+    admin_update_user,
+    cancel_request,
+    complete_request,
+    confirm_request,
+    enqueue_due_postpone_reminders,
+    get_audit_history,
+    list_queue,
+    postpone_request,
+    reassign_request,
+    resume_request,
+    return_to_queue,
+    take_in_work,
+)
+from fin_requests.validation import ValidationError, parse_amount, redact_sensitive, today_local
+from fin_requests.worker import process_outbox_once
+
+EXACT_HEADERS = [
+    "id задачи",
+    "Дата",
+    "ФИ",
+    "Метка баера",
+    "Отдел",
+    "Категория расхода",
+    "Метод",
+    "Сумма",
+    "Валюта",
+    "Converted $",
+    "Реквизиты",
+    "Комментарий заявителя",
+    "Ответственный",
+    "Срочность",
+]
+
+
+class FakeWorksheet:
+    def __init__(self, title: str, headers: list[str]):
+        self.title = title
+        self.rows: list[list[Any]] = [list(headers)]
+        self.last_input_option: str | None = None
+
+    def row_values(self, row_num: int) -> list[Any]:
+        idx = row_num - 1
+        return list(self.rows[idx]) if 0 <= idx < len(self.rows) else []
+
+    def col_values(self, col_num: int) -> list[Any]:
+        idx = col_num - 1
+        return [r[idx] if idx < len(r) else "" for r in self.rows]
+
+    def update(self, range_name: str, values: list[list[Any]], value_input_option: str = "RAW") -> None:
+        self.last_input_option = value_input_option
+        # Parse starting row from e.g. "A2:N2"
+        start_part = range_name.split(":")[0]
+        row_num = int("".join(ch for ch in start_part if ch.isdigit()))
+        self.rows[row_num - 1] = list(values[0])
+
+    def append_row(self, values: list[Any], value_input_option: str = "RAW") -> None:
+        self.last_input_option = value_input_option
+        self.rows.append(list(values))
+
+    def delete_rows(self, row_num: int) -> None:
+        self.rows.pop(row_num - 1)
+
+
+class FakeSpreadsheet:
+    def __init__(self, extra_status_cols: dict[str, list[str]] | None = None):
+        extras = extra_status_cols or {}
+        self.sheets: dict[str, FakeWorksheet] = {
+            ALL_REQUESTS_SHEET_NAME: FakeWorksheet(ALL_REQUESTS_SHEET_NAME, EXACT_HEADERS)
+        }
+        for tab_name in STATUS_SHEET_NAMES.values():
+            cols = list(EXACT_HEADERS) + list(extras.get(tab_name, []))
+            self.sheets[tab_name] = FakeWorksheet(tab_name, cols)
+
+    def worksheet(self, name: str) -> FakeWorksheet:
+        if name not in self.sheets:
+            raise KeyError(name)
+        return self.sheets[name]
+
+    def sync_request(self, req: FinRequest) -> None:
+        sync_request_to_spreadsheet(self, req)
+
+
+@pytest.fixture()
+def env():
+    engine = create_engine("sqlite:///:memory:", connect_args={"check_same_thread": False})
+    FinBase.metadata.create_all(engine)
+    Session = sessionmaker(bind=engine, autoflush=False, expire_on_commit=False)
+    with Session() as db:
+        seed_initial_data(db, include_starter_dicts=False)
+        # Bootstrap admin directly (mimics FIN_ADMIN_TG_IDS)
+        from fin_requests.models import FinUser
+
+        admin = FinUser(full_name="Main Admin", tg_user_id="1001", role="admin", is_active=True)
+        cfo = FinUser(full_name="Main CFO", tg_user_id="1002", role="cfo", is_active=True)
+        db.add_all([admin, cfo])
+        db.commit()
+
+        dept = admin_create_department(db, "telegram", "1001", "Buying")
+        cat = admin_create_category(db, "telegram", "1001", "Accounts")
+        met_hash = admin_create_method(db, "telegram", "1001", "USDT TRC-20", requires_hash=True)
+        met_bank = admin_create_method(db, "telegram", "1001", "Bank Wire", requires_hash=False)
+        cur_usd = admin_create_currency(db, "telegram", "1001", "USD", 2, "US Dollar")
+        cur_btc = admin_create_currency(db, "telegram", "1001", "BTC", 8, "Bitcoin")
+        urg_norm = admin_create_urgency(db, "telegram", "1001", "Обычная", 10, is_urgent=False)
+        urg_high = admin_create_urgency(db, "telegram", "1001", "Срочная", 30, is_urgent=True)
+
+        req_tg = admin_create_user(
+            db, "telegram", "1001", full_name="Ivan Buyer", role="requester",
+            tg_user_id="2001", department_id=dept.id, buyer_tag="IVN",
+        )
+        req_sl = admin_create_user(
+            db, "telegram", "1001", full_name="Anna Slack", role="requester",
+            slack_user_id="U01234ANNA", department_id=dept.id, buyer_tag="ANN",
+        )
+        fin1 = admin_create_user(
+            db, "telegram", "1001", full_name="Oleg Fin", role="fin_worker",
+            tg_user_id="3001", department_id=dept.id,
+        )
+        fin2 = admin_create_user(
+            db, "telegram", "1001", full_name="Olga Fin", role="fin_worker",
+            tg_user_id="3002", department_id=dept.id,
+        )
+
+        # Dual-platform fin worker to test Slack financial block
+        fin_dual = admin_create_user(
+            db, "telegram", "1001", full_name="Dual Fin", role="fin_worker",
+            tg_user_id="3003", slack_user_id="U01234DUAL", department_id=dept.id,
+        )
+
+        yield {
+            "Session": Session,
+            "db": db,
+            "dept": dept,
+            "cat": cat,
+            "met_hash": met_hash,
+            "met_bank": met_bank,
+            "cur_usd": cur_usd,
+            "cur_btc": cur_btc,
+            "urg_norm": urg_norm,
+            "urg_high": urg_high,
+            "req_tg": req_tg,
+            "req_sl": req_sl,
+            "fin1": fin1,
+            "fin2": fin2,
+            "fin_dual": fin_dual,
+            "admin": admin,
+            "cfo": cfo,
+        }
+
+
+def _sample_payload(env, **overrides):
+    data = {
+        "department_id": env["dept"].id,
+        "category_id": env["cat"].id,
+        "method_id": env["met_hash"].id,
+        "currency_code": "USD",
+        "amount_raw": "150.25",
+        "urgency_id": env["urg_norm"].id,
+        "requisites": "TAbc123Wallet",
+        "requester_comment": "Оплата прокси за декабрь",
+    }
+    data.update(overrides)
+    return data
+
+
+def test_amount_validation_no_rounding():
+    s, d = parse_amount("1500,50", 2)
+    assert s == "1500.50"
+    assert d == Decimal("1500.50")
+
+    with pytest.raises(ValidationError):
+        parse_amount("10.123", 2)  # must NOT silently round!
+    with pytest.raises(ValidationError):
+        parse_amount("0", 2)
+    with pytest.raises(ValidationError):
+        parse_amount("-5", 2)
+    with pytest.raises(ValidationError):
+        parse_amount("abc", 2)
+
+    s_btc, _ = parse_amount("0.00001234", 8)
+    assert s_btc == "0.00001234"
+
+
+def test_cfo_has_admin_permissions(env):
+    db = env["db"]
+    new_cat = admin_create_category(db, "telegram", "1002", "Marketing CFO")
+    assert new_cat.name == "Marketing CFO"
+    new_dept = admin_create_department(db, "telegram", "1002", "Analytics CFO")
+    assert new_dept.name == "Analytics CFO"
+
+
+def test_ac01_ac03_create_from_tg_and_slack_with_idempotency(env):
+    db = env["db"]
+    req1, created1 = confirm_request(
+        db, platform="telegram", external_user_id="2001", chat_id="2001",
+        payload=_sample_payload(env), idempotency_key="tg:2001:d1:v1",
+    )
+    req1_dup, created1_dup = confirm_request(
+        db, platform="telegram", external_user_id="2001", chat_id="2001",
+        payload=_sample_payload(env), idempotency_key="tg:2001:d1:v1",
+    )
+    assert created1 is True
+    assert created1_dup is False
+    assert req1.id == req1_dup.id
+    assert req1.status == STATUS_QUEUED
+    assert req1.buyer_tag == "IVN"
+    assert req1.converted_usd is None
+
+    req2, created2 = confirm_request(
+        db, platform="slack", external_user_id="U01234ANNA", chat_id="D001",
+        payload=_sample_payload(env, amount_raw="99.9", urgency_id=env["urg_high"].id),
+        idempotency_key="sl:U01234ANNA:d2:v1",
+    )
+    assert created2 is True
+    assert req2.id != req1.id
+    assert req2.source_platform == "slack"
+    assert req2.buyer_tag == "ANN"
+
+    # Priority sorting: urgent request comes first
+    queue = list_queue(db, status=STATUS_QUEUED)
+    assert [r.id for r in queue] == [req2.id, req1.id]
+
+
+def test_ac03_atomic_take_in_work_prevents_double_claim(env):
+    db = env["db"]
+    req, _ = confirm_request(
+        db, platform="telegram", external_user_id="2001", chat_id="2001",
+        payload=_sample_payload(env), idempotency_key="k-race",
+    )
+    taken = take_in_work(db, platform="telegram", external_user_id="3001", request_id=req.id, expected_version=req.version)
+    assert taken.status == STATUS_IN_PROGRESS
+    assert taken.assignee_name == "Oleg Fin"
+
+    with pytest.raises(ConflictError):
+        take_in_work(db, platform="telegram", external_user_id="3002", request_id=req.id, expected_version=req.version)
+
+
+def test_ac04_security_blocks_unauthorized_slack_fin_and_revoked_users(env):
+    db = env["db"]
+    req, _ = confirm_request(
+        db, platform="telegram", external_user_id="2001", chat_id="2001",
+        payload=_sample_payload(env), idempotency_key="k-sec",
+    )
+
+    # Unauthorized user blocked
+    with pytest.raises(UnauthorizedError):
+        confirm_request(
+            db, platform="telegram", external_user_id="999999", chat_id="999999",
+            payload=_sample_payload(env), idempotency_key="k-unauth",
+        )
+
+    # Requester cannot take/cancel requests
+    with pytest.raises(ForbiddenError):
+        take_in_work(db, platform="telegram", external_user_id="2001", request_id=req.id)
+
+    # Fin worker CANNOT perform financial actions via Slack (server-side guard!)
+    with pytest.raises(ForbiddenError):
+        take_in_work(db, platform="slack", external_user_id="U01234DUAL", request_id=req.id)
+
+    # Revoking access blocks user immediately in Slack and TG
+    admin_update_user(db, "telegram", "1001", env["req_sl"].id, is_active=False)
+    with pytest.raises(UnauthorizedError):
+        confirm_request(
+            db, platform="slack", external_user_id="U01234ANNA", chat_id="D001",
+            payload=_sample_payload(env), idempotency_key="k-revoked",
+        )
+
+
+def test_ac05_ac06_ac07_full_lifecycle_postpone_resume_return_complete(env):
+    db = env["db"]
+    req, _ = confirm_request(
+        db, platform="telegram", external_user_id="2001", chat_id="2001",
+        payload=_sample_payload(env, amount_raw="100.00"), idempotency_key="k-life",
+    )
+
+    # Postpone requires reason and valid non-past date
+    with pytest.raises(ValidationError):
+        postpone_request(db, platform="telegram", external_user_id="3001", request_id=req.id, reason="", return_date_raw=today_local().isoformat())
+    with pytest.raises(ValidationError):
+        postpone_request(db, platform="telegram", external_user_id="3001", request_id=req.id, reason="Ждём инвойс", return_date_raw=(today_local() - timedelta(days=1)).isoformat())
+
+    p = postpone_request(db, platform="telegram", external_user_id="3001", request_id=req.id,
+                         reason="Ждём счёт", return_date_raw=today_local().isoformat())
+    assert p.status == STATUS_POSTPONED
+
+    # Postpone reminder enqueued without auto-requeueing!
+    reminded = enqueue_due_postpone_reminders(db)
+    assert reminded == 1
+    assert db.get(FinRequest, req.id).status == STATUS_POSTPONED
+
+    resumed = resume_request(db, platform="telegram", external_user_id="3001", request_id=req.id)
+    assert resumed.status == STATUS_IN_PROGRESS
+
+    reassigned = reassign_request(
+        db, platform="telegram", external_user_id="3001", request_id=req.id,
+        new_assignee_user_id=env["fin2"].id, reason="Передал коллеге",
+    )
+    assert reassigned.assignee_name == "Olga Fin"
+
+    back = return_to_queue(db, platform="telegram", external_user_id="3002", request_id=req.id, reason="Нет доступа")
+    assert back.status == STATUS_QUEUED
+    assert back.assignee_user_id is None
+
+    take_in_work(db, platform="telegram", external_user_id="3001", request_id=req.id)
+
+    # Completion requires HASH for USDT method
+    with pytest.raises(ValidationError):
+        complete_request(
+            db, platform="telegram", external_user_id="3001", request_id=req.id,
+            payload={"fact_amount_raw": "100.00", "actual_currency_code": "USD", "payment_hash": "", "completion_comment": "Оплачено"},
+        )
+
+    # Amount mismatch requires diff reason
+    with pytest.raises(ValidationError):
+        complete_request(
+            db, platform="telegram", external_user_id="3001", request_id=req.id,
+            payload={"fact_amount_raw": "102.00", "actual_currency_code": "USD", "payment_hash": "0xHASH1", "completion_comment": "Комиссия сети"},
+        )
+
+    closed = complete_request(
+        db, platform="telegram", external_user_id="3001", request_id=req.id,
+        payload={
+            "fact_amount_raw": "102.00",
+            "actual_currency_code": "USD",
+            "amount_diff_reason": "Комиссия сети $2",
+            "payment_hash": "0xHASH1",
+            "completion_comment": "Оплачено успешно",
+        },
+    )
+    assert closed.status == STATUS_COMPLETED
+    assert closed.fact_amount_str == "102.00"
+    assert closed.amount_str == "100.00"  # original requested amount unchanged!
+
+    # Terminal status blocks cancel and re-close
+    with pytest.raises(ConflictError):
+        cancel_request(db, platform="telegram", external_user_id="3001", request_id=req.id, reason="Oops")
+    with pytest.raises(ConflictError):
+        complete_request(
+            db, platform="telegram", external_user_id="3001", request_id=req.id,
+            payload={"fact_amount_raw": "102.00", "actual_currency_code": "USD", "amount_diff_reason": "x", "payment_hash": "0xHASH1", "completion_comment": "x"},
+        )
+
+    # Audit log tracks full history
+    history = get_audit_history(db, req.id)
+    actions = [h.action for h in history]
+    assert "create_request" in actions
+    assert "postpone" in actions
+    assert "resume" in actions
+    assert "reassign" in actions
+    assert "return_to_queue" in actions
+    assert "take_in_work" in actions
+    assert "complete" in actions
+
+
+def test_duplicate_hash_warns_before_closing(env):
+    db = env["db"]
+    r1, _ = confirm_request(db, platform="telegram", external_user_id="2001", chat_id="2001",
+                            payload=_sample_payload(env), idempotency_key="dup1")
+    take_in_work(db, platform="telegram", external_user_id="3001", request_id=r1.id)
+    complete_request(db, platform="telegram", external_user_id="3001", request_id=r1.id,
+                     payload={"fact_amount_raw": "150.25", "actual_currency_code": "USD", "payment_hash": "TX_SAME", "completion_comment": "done"})
+
+    r2, _ = confirm_request(db, platform="telegram", external_user_id="2001", chat_id="2001",
+                            payload=_sample_payload(env), idempotency_key="dup2")
+    take_in_work(db, platform="telegram", external_user_id="3001", request_id=r2.id)
+
+    with pytest.raises(DuplicateHashError):
+        complete_request(db, platform="telegram", external_user_id="3001", request_id=r2.id,
+                         payload={"fact_amount_raw": "150.25", "actual_currency_code": "USD", "payment_hash": "TX_SAME", "completion_comment": "done"})
+
+    closed2 = complete_request(db, platform="telegram", external_user_id="3001", request_id=r2.id,
+                               payload={"fact_amount_raw": "150.25", "actual_currency_code": "USD", "payment_hash": "TX_SAME", "completion_comment": "done"},
+                               confirm_duplicate_hash=True)
+    assert closed2.status == STATUS_COMPLETED
+
+
+def test_ac05_ac09_ac10_google_sheets_sync_and_outbox_retry(env):
+    db = env["db"]
+    Session = env["Session"]
+    sheet = FakeSpreadsheet(extra_status_cols={
+        "Выполненные": ["fact_summ", "HASH", "Комментарий выполненной задачи", "отбивка старой заявки"],
+        "Отмененные": ["Причина отмены"],
+    })
+
+    class StubTG:
+        def __init__(self):
+            self.completed = []
+            self.new_fin = []
+            self.alerts = []
+
+        def send_new_request_to_fin(self, _db, req):
+            self.new_fin.append(req.id)
+
+        def refresh_request_cards(self, _db, _req):
+            pass
+
+        def notify_requester(self, _db, req, event_kind, _payload):
+            if event_kind == "completed":
+                self.completed.append(req.id)
+
+        def send_postpone_reminder(self, _db, _req):
+            pass
+
+        def send_admin_alert(self, _db, title, req=None, details=""):
+            self.alerts.append((title, req.id if req else None, details))
+
+    tg = StubTG()
+    req, _ = confirm_request(
+        db, platform="telegram", external_user_id="2001", chat_id="2001",
+        payload=_sample_payload(env, requisites="=SUM(1,2)"),  # formula injection test
+        idempotency_key="k-sheet",
+    )
+
+    # Simulate Sheets outage first — DB state MUST stay intact!
+    class FailingSheets:
+        def sync_request(self, _req):
+            raise SheetsError("Sheets API 503")
+
+    process_outbox_once(sheets_client=FailingSheets(), tg_adapter=tg, session_factory=Session)
+    pending = list(db.scalars(select(FinOutbox).where(FinOutbox.kind == "sheet_sync", FinOutbox.status == "pending")))
+    assert len(pending) == 1
+    assert pending[0].attempts == 1
+    assert db.get(FinRequest, req.id).status == STATUS_QUEUED
+
+    # Force next_run_at due and transition request to IN_PROGRESS -> COMPLETED before sync recovers!
+    pending[0].next_run_at = "2000-01-01T00:00:00+00:00"
+    db.commit()
+    take_in_work(db, platform="telegram", external_user_id="3001", request_id=req.id)
+    complete_request(
+        db, platform="telegram", external_user_id="3001", request_id=req.id,
+        payload={"fact_amount_raw": "150.25", "actual_currency_code": "USD", "payment_hash": "HASH999", "completion_comment": "Готово"},
+    )
+
+    # Now Sheets recovers — ALL sync jobs run with CURRENT state (never reverts to QUEUED!)
+    process_outbox_once(sheets_client=sheet, tg_adapter=tg, session_factory=Session)
+
+    all_rows = sheet.sheets[ALL_REQUESTS_SHEET_NAME].rows
+    assert all_rows[0] == EXACT_HEADERS  # headers NEVER modified
+    assert len(all_rows) == 2            # 1 header + 1 row for FIN-0001
+    assert all_rows[1][0] == req.id
+    assert all_rows[1][3] == "IVN"       # Метка баера
+    assert all_rows[1][7] == 150.25      # numeric Сумма
+    assert all_rows[1][9] == ""          # Converted $ intentionally blank
+    assert all_rows[1][10] == "=SUM(1,2)"
+    assert sheet.sheets[ALL_REQUESTS_SHEET_NAME].last_input_option == "RAW"
+
+    # Exactly ONE status tab holds this ID: Выполненные!
+    for code, tab_name in STATUS_SHEET_NAMES.items():
+        ids = [r[0] for r in sheet.sheets[tab_name].rows[1:]]
+        if code == STATUS_COMPLETED:
+            assert ids == [req.id]
+            row = sheet.sheets[tab_name].rows[1]
+            assert row[14] == 150.25     # fact_summ
+            assert row[15] == "HASH999"  # HASH
+            assert row[16] == "Готово"   # Комментарий выполненной задачи
+            assert row[17] == ""         # отбивка старой заявки stays empty
+        else:
+            assert ids == []
+
+    assert req.id in tg.completed
+
+
+def test_cancel_flow_and_redaction(env):
+    db = env["db"]
+    req, _ = confirm_request(
+        db, platform="telegram", external_user_id="2001", chat_id="2001",
+        payload=_sample_payload(env, requisites="4111-SECRET-CARD-9999"),
+        idempotency_key="k-cancel",
+    )
+    canceled = cancel_request(db, platform="telegram", external_user_id="3001", request_id=req.id, reason="Дубликат")
+    assert canceled.status == STATUS_CANCELED
+    assert canceled.cancel_reason == "Дубликат"
+    assert "SECRET" not in redact_sensitive("4111-SECRET-CARD-9999")
+    assert "SECRET" not in str(db.scalars(select(FinAuditLog)).all()[0].details_json)
