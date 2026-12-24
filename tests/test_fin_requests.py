@@ -123,22 +123,33 @@ class FakeSpreadsheet:
 
 @pytest.fixture()
 def env(monkeypatch):
-    from fin_requests import config
+    from fin_requests import privileged_users
+    from fin_requests.models import FinUser
 
-    monkeypatch.setattr(config.settings, "worker_tg_ids", ("3001", "3002", "3003"))
-    monkeypatch.setattr(config.settings, "worker_slack_ids", ())
+    monkeypatch.setattr(
+        privileged_users,
+        "PRIVILEGED_USERS",
+        {
+            "admin": [{"name": "Main Admin", "tg_id": "1001", "slack_id": None}],
+            "cfo": [{"name": "Main CFO", "tg_id": "1002", "slack_id": None}],
+            "fin_worker": [
+                {"name": "Oleg Fin", "tg_id": "3001", "slack_id": None},
+                {"name": "Olga Fin", "tg_id": "3002", "slack_id": None},
+                {"name": "Dual Fin", "tg_id": "3003", "slack_id": "U01234DUAL"},
+            ],
+        },
+    )
     engine = create_engine("sqlite:///:memory:", connect_args={"check_same_thread": False})
     FinBase.metadata.create_all(engine)
     Session = sessionmaker(bind=engine, autoflush=False, expire_on_commit=False)
     with Session() as db:
         seed_initial_data(db, include_starter_dicts=False)
-        # Bootstrap admin directly (mimics FIN_ADMIN_TG_IDS)
-        from fin_requests.models import FinUser
 
-        admin = FinUser(full_name="Main Admin", tg_user_id="1001", role="admin", is_active=True)
-        cfo = FinUser(full_name="Main CFO", tg_user_id="1002", role="cfo", is_active=True)
-        db.add_all([admin, cfo])
-        db.commit()
+        admin = db.scalar(select(FinUser).where(FinUser.tg_user_id == "1001"))
+        cfo = db.scalar(select(FinUser).where(FinUser.tg_user_id == "1002"))
+        fin1 = db.scalar(select(FinUser).where(FinUser.tg_user_id == "3001"))
+        fin2 = db.scalar(select(FinUser).where(FinUser.tg_user_id == "3002"))
+        fin_dual = db.scalar(select(FinUser).where(FinUser.tg_user_id == "3003"))
 
         dept = admin_create_department(db, "telegram", "1001", "Buying")
         cat = admin_create_category(db, "telegram", "1001", "Accounts")
@@ -157,13 +168,6 @@ def env(monkeypatch):
             db, "telegram", "1001", full_name="Anna Slack", role="requester",
             slack_user_id="U01234ANNA", department_id=dept.id, buyer_tag="ANN",
         )
-        fin1 = db.scalar(select(FinUser).where(FinUser.tg_user_id == "3001"))
-        fin2 = db.scalar(select(FinUser).where(FinUser.tg_user_id == "3002"))
-        fin_dual = db.scalar(select(FinUser).where(FinUser.tg_user_id == "3003"))
-        fin1.full_name = "Oleg Fin"
-        fin2.full_name = "Olga Fin"
-        fin_dual.full_name = "Dual Fin"
-        fin_dual.slack_user_id = "U01234DUAL"
         for worker in (fin1, fin2, fin_dual):
             worker.department_id = dept.id
         db.commit()
@@ -534,46 +538,75 @@ def test_five_status_tabs_only_without_all_requests_tab(env):
 
 
 def test_seed_handles_overlapping_and_duplicate_admin_cfo_ids(monkeypatch):
-    from fin_requests import config, seed
+    from fin_requests import privileged_users, seed
     from fin_requests.models import FinUser
 
     engine = create_engine("sqlite:///:memory:", connect_args={"check_same_thread": False})
     FinBase.metadata.create_all(engine)
     Session = sessionmaker(bind=engine, autoflush=False, expire_on_commit=False)
 
-    monkeypatch.setattr(config.settings, "admin_tg_ids", ("999", "888", "999"))
-    monkeypatch.setattr(config.settings, "cfo_tg_ids", ("888", "777", "777"))
-    monkeypatch.setattr(config.settings, "worker_tg_ids", ())
-    monkeypatch.setattr(config.settings, "worker_slack_ids", ())
+    monkeypatch.setattr(
+        privileged_users,
+        "PRIVILEGED_USERS",
+        {
+            "admin": [
+                {"name": "Admin One", "tg_id": "999", "slack_id": "UADMIN1"},
+                {"name": "Admin Two", "tg_id": "888", "slack_id": None},
+                {"name": "Admin One Dup", "tg_id": "999", "slack_id": None},
+            ],
+            "cfo": [
+                {"name": "Overlap CFO", "tg_id": "888", "slack_id": None},
+                {"name": "Real CFO", "tg_id": "777", "slack_id": "UCFO1"},
+                {"name": "Dup CFO", "tg_id": "777", "slack_id": None},
+            ],
+            "fin_worker": [],
+        },
+    )
 
     with Session() as db:
         seed.seed_initial_data(db, include_starter_dicts=False)
-        users = {u.tg_user_id: u.role for u in db.scalars(select(FinUser)).all()}
-        assert users == {"999": "admin", "888": "admin", "777": "cfo"}
+        users = {u.tg_user_id: (u.full_name, u.slack_user_id, u.role) for u in db.scalars(select(FinUser)).all()}
+        assert users == {
+            "999": ("Admin One", "UADMIN1", "admin"),
+            "888": ("Admin Two", None, "admin"),
+            "777": ("Real CFO", "UCFO1", "cfo"),
+        }
 
 
-def test_seed_fin_workers_from_env_respects_role_priority(monkeypatch):
-    from fin_requests import config, seed
+def test_seed_fin_workers_from_py_respects_role_priority(monkeypatch):
+    from fin_requests import privileged_users, seed
     from fin_requests.models import FinUser
 
     engine = create_engine("sqlite:///:memory:", connect_args={"check_same_thread": False})
     FinBase.metadata.create_all(engine)
     Session = sessionmaker(bind=engine, autoflush=False, expire_on_commit=False)
 
-    monkeypatch.setattr(config.settings, "admin_tg_ids", ("100",))
-    monkeypatch.setattr(config.settings, "cfo_tg_ids", ("200",))
-    monkeypatch.setattr(config.settings, "worker_tg_ids", ("100", "200", "300", "300"))
-    monkeypatch.setattr(config.settings, "worker_slack_ids", ("UWORKER1", "UWORKER1"))
+    monkeypatch.setattr(
+        privileged_users,
+        "PRIVILEGED_USERS",
+        {
+            "admin": [{"name": "A", "tg_id": "100", "slack_id": "UA"}],
+            "cfo": [{"name": "C", "tg_id": "200", "slack_id": "UC"}],
+            "fin_worker": [
+                {"name": "Overlap A", "tg_id": "100", "slack_id": None},
+                {"name": "Overlap C", "tg_id": "200", "slack_id": None},
+                {"name": "Worker TG", "tg_id": "300", "slack_id": None},
+                {"name": "Worker TG Dup", "tg_id": "300", "slack_id": None},
+                {"name": "Worker Slack", "tg_id": None, "slack_id": "UWORKER1"},
+                {"name": "Worker Slack Dup", "tg_id": None, "slack_id": "UWORKER1"},
+            ],
+        },
+    )
 
     with Session() as db:
         seed.seed_initial_data(db, include_starter_dicts=False)
         by_tg = {u.tg_user_id: u.role for u in db.scalars(select(FinUser)).all() if u.tg_user_id}
         by_slack = {u.slack_user_id: u.role for u in db.scalars(select(FinUser)).all() if u.slack_user_id}
         assert by_tg == {"100": "admin", "200": "cfo", "300": "fin_worker"}
-        assert by_slack == {"UWORKER1": "fin_worker"}
+        assert by_slack == {"UA": "admin", "UC": "cfo", "UWORKER1": "fin_worker"}
 
 
-def test_admin_create_user_rejects_env_only_roles(env):
+def test_admin_create_user_rejects_privileged_roles_and_ids(env):
     db = env["db"]
     with pytest.raises(ValidationError):
         admin_create_user(
@@ -590,6 +623,11 @@ def test_admin_create_user_rejects_env_only_roles(env):
             db, "telegram", "1001", full_name="Should Fail Worker", role="fin_worker",
             tg_user_id="4003",
         )
+    with pytest.raises(ValidationError):
+        admin_create_user(
+            db, "telegram", "1001", full_name="Shadow Worker", role="requester",
+            tg_user_id="3001",
+        )
 
 
 def test_admin_update_user_rejects_role_change(env):
@@ -600,56 +638,106 @@ def test_admin_update_user_rejects_role_change(env):
     assert env["req_tg"].role == "requester"
 
 
-def test_seed_demotes_fin_workers_missing_from_env(monkeypatch):
-    from fin_requests import config, seed
+def test_seed_demotes_privileged_users_missing_from_py(monkeypatch):
+    from fin_requests import privileged_users, seed
     from fin_requests.models import FinUser
 
     engine = create_engine("sqlite:///:memory:", connect_args={"check_same_thread": False})
     FinBase.metadata.create_all(engine)
     Session = sessionmaker(bind=engine, autoflush=False, expire_on_commit=False)
 
-    monkeypatch.setattr(config.settings, "admin_tg_ids", ())
-    monkeypatch.setattr(config.settings, "cfo_tg_ids", ())
-    monkeypatch.setattr(config.settings, "worker_tg_ids", ("3001",))
-    monkeypatch.setattr(config.settings, "worker_slack_ids", ("UKEEP",))
+    monkeypatch.setattr(
+        privileged_users,
+        "PRIVILEGED_USERS",
+        {
+            "admin": [],
+            "cfo": [],
+            "fin_worker": [
+                {"name": "Keep TG Worker", "tg_id": "3001", "slack_id": None},
+                {"name": "Keep Slack Worker", "tg_id": None, "slack_id": "UKEEP"},
+            ],
+        },
+    )
 
     with Session() as db:
-        leftover = FinUser(full_name="Old Bot Worker", tg_user_id="3999", role="fin_worker", is_active=True)
-        keep_tg = FinUser(full_name="Env TG Worker", tg_user_id="3001", role="fin_worker", is_active=True)
-        keep_slack = FinUser(full_name="Env Slack Worker", slack_user_id="UKEEP", role="fin_worker", is_active=True)
-        db.add_all([leftover, keep_tg, keep_slack])
+        leftover_w = FinUser(full_name="Old Bot Worker", tg_user_id="3999", role="fin_worker", is_active=True)
+        leftover_a = FinUser(full_name="Old Admin", tg_user_id="1999", role="admin", is_active=True)
+        keep_tg = FinUser(full_name="Old Name TG", tg_user_id="3001", role="fin_worker", is_active=True)
+        keep_slack = FinUser(full_name="Old Name Slack", slack_user_id="UKEEP", role="fin_worker", is_active=True)
+        db.add_all([leftover_w, leftover_a, keep_tg, keep_slack])
         db.commit()
 
         seed.seed_initial_data(db, include_starter_dicts=False)
-        db.refresh(leftover)
+        db.refresh(leftover_w)
+        db.refresh(leftover_a)
         db.refresh(keep_tg)
         db.refresh(keep_slack)
-        assert leftover.role == "requester"
+        assert leftover_w.role == "requester"
+        assert leftover_a.role == "requester"
         assert keep_tg.role == "fin_worker"
+        assert keep_tg.full_name == "Keep TG Worker"
         assert keep_slack.role == "fin_worker"
+        assert keep_slack.full_name == "Keep Slack Worker"
 
 
-def test_runtime_rejects_fin_worker_missing_from_env(env, monkeypatch):
-    from fin_requests import config
+def test_runtime_rejects_privileged_user_missing_from_py(env, monkeypatch):
+    from fin_requests import privileged_users
+    from fin_requests.service import require_admin
 
     db = env["db"]
-    monkeypatch.setattr(config.settings, "worker_tg_ids", ())
-    monkeypatch.setattr(config.settings, "worker_slack_ids", ())
+    monkeypatch.setattr(privileged_users, "PRIVILEGED_USERS", {"admin": [], "cfo": [], "fin_worker": []})
     with pytest.raises(ForbiddenError):
         require_fin_handler(db, "telegram", "3001")
+    with pytest.raises(ForbiddenError):
+        require_admin(db, "telegram", "1001")
     req, _ = confirm_request(
         db, platform="telegram", external_user_id="2001", chat_id="2001",
-        payload=_sample_payload(env), idempotency_key="k-env-worker",
+        payload=_sample_payload(env), idempotency_key="k-py-worker",
     )
     with pytest.raises(ForbiddenError):
         take_in_work(db, platform="telegram", external_user_id="3001", request_id=req.id)
 
 
-def test_admin_update_user_rejects_privileged_id_change(env):
+def test_privileged_users_cannot_be_edited_or_blocked_via_bot(env):
     db = env["db"]
-    with pytest.raises(ValidationError):
-        admin_update_user(db, "telegram", "1001", env["fin1"].id, tg_user_id="3998")
-    db.refresh(env["fin1"])
-    assert env["fin1"].tg_user_id == "3001"
+    for user_key in ("admin", "cfo", "fin1"):
+        u = env[user_key]
+        with pytest.raises(ValidationError):
+            admin_update_user(db, "telegram", "1001", u.id, full_name="Hacked")
+        with pytest.raises(ValidationError):
+            admin_update_user(db, "telegram", "1001", u.id, buyer_tag="XXX")
+        with pytest.raises(ValidationError):
+            admin_update_user(db, "telegram", "1001", u.id, tg_user_id="999999")
+        with pytest.raises(ValidationError):
+            admin_update_user(db, "telegram", "1001", u.id, slack_user_id="U999999")
+        with pytest.raises(ValidationError):
+            admin_update_user(db, "telegram", "1001", u.id, is_active=False)
+        with pytest.raises(ValidationError):
+            admin_update_user(db, "telegram", "1001", u.id, role="requester")
+
+
+def test_requester_cannot_be_assigned_to_finance_department(env):
+    from fin_requests.service import list_departments_for_requester, set_own_department
+
+    db = env["db"]
+    fin_dept_ru = admin_create_department(db, "telegram", "1001", "Финансовый отдел")
+    fin_dept_en = admin_create_department(db, "telegram", "1001", "Finance")
+
+    allowed = [d.name for d in list_departments_for_requester(db)]
+    assert "Buying" in allowed
+    assert "Финансовый отдел" not in allowed
+    assert "Finance" not in allowed
+
+    for bad_dept in (fin_dept_ru, fin_dept_en):
+        with pytest.raises(ValidationError):
+            admin_create_user(
+                db, "telegram", "1001", full_name="Bad Req", role="requester",
+                tg_user_id="4444", department_id=bad_dept.id,
+            )
+        with pytest.raises(ValidationError):
+            admin_update_user(db, "telegram", "1001", env["req_tg"].id, department_id=bad_dept.id)
+        with pytest.raises(ValidationError):
+            set_own_department(db, "telegram", "2001", bad_dept.id)
+
 
 

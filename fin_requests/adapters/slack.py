@@ -30,7 +30,7 @@ from fin_requests.service import (
     get_draft,
     list_categories,
     list_currencies,
-    list_departments,
+    list_departments_for_requester,
     list_methods,
     list_requests_for_requester,
     list_urgencies,
@@ -395,7 +395,7 @@ class SlackFinAdapter:
                 ch = self._open_dm(slack_user_id)
                 self._send_dm(ch, f":no_entry: {exc}")
                 return
-            departments = list_departments(db)
+            departments = list_departments_for_requester(db)
             categories = list_categories(db)
             methods = list_methods(db)
             currencies = list_currencies(db)

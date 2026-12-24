@@ -16,6 +16,7 @@ from fin_requests.models import (
     ALLOWED_TRANSITIONS,
     CREATABLE_ROLES,
     HANDLER_ROLES,
+    PRIVILEGED_ROLES,
     STATUS_CANCELED,
     STATUS_COMPLETED,
     STATUS_IN_PROGRESS,
@@ -37,6 +38,7 @@ from fin_requests.models import (
     FinUrgency,
     FinUser,
 )
+from fin_requests.seed import is_finance_department_name, iter_configured_privileged_users
 from fin_requests.validation import (
     ValidationError,
     parse_amount,
@@ -109,24 +111,40 @@ def require_active_user(db: Session, platform: str, external_user_id: str) -> Fi
     return user
 
 
-def _env_id_set(values: tuple[str, ...]) -> set[str]:
-    return {raw_id.strip() for raw_id in values if raw_id.strip()}
+def _configured_privileged_ids(roles: frozenset[str] | set[str] | None = None) -> tuple[set[str], set[str]]:
+    tg_ids: set[str] = set()
+    slack_ids: set[str] = set()
+    for entry in iter_configured_privileged_users():
+        if roles is not None and entry["role"] not in roles:
+            continue
+        if entry["tg_id"]:
+            tg_ids.add(entry["tg_id"])
+        if entry["slack_id"]:
+            slack_ids.add(entry["slack_id"])
+    return tg_ids, slack_ids
 
 
-def user_is_env_fin_worker(user: FinUser) -> bool:
-    worker_tg_ids = _env_id_set(settings.worker_tg_ids)
-    worker_slack_ids = _env_id_set(settings.worker_slack_ids)
-    tg_ok = bool(user.tg_user_id and user.tg_user_id in worker_tg_ids)
-    slack_ok = bool(user.slack_user_id and user.slack_user_id in worker_slack_ids)
+def user_is_configured_privileged(user: FinUser, roles: frozenset[str] | set[str] | None = None) -> bool:
+    tg_ids, slack_ids = _configured_privileged_ids(roles)
+    tg_ok = bool(user.tg_user_id and user.tg_user_id in tg_ids)
+    slack_ok = bool(user.slack_user_id and user.slack_user_id in slack_ids)
     return tg_ok or slack_ok
+
+
+def is_locked_privileged_user(user: FinUser) -> bool:
+    return user.role in PRIVILEGED_ROLES or user_is_configured_privileged(user, PRIVILEGED_ROLES)
 
 
 def user_can_handle_fin(user: FinUser) -> bool:
     if not user.is_active:
         return False
-    if user.role in ADMIN_ROLES:
-        return True
-    return user.role == "fin_worker" and user_is_env_fin_worker(user)
+    return user.role in HANDLER_ROLES and user_is_configured_privileged(user, HANDLER_ROLES)
+
+
+def user_can_admin(user: FinUser) -> bool:
+    if not user.is_active:
+        return False
+    return user.role in ADMIN_ROLES and user_is_configured_privileged(user, ADMIN_ROLES)
 
 
 def require_fin_handler(db: Session, platform: str, external_user_id: str) -> FinUser:
@@ -143,7 +161,7 @@ def require_admin(db: Session, platform: str, external_user_id: str) -> FinUser:
     if platform != "telegram":
         raise ForbiddenError("Админ-панель доступна только в Telegram-боте.")
     user = require_active_user(db, platform, external_user_id)
-    if user.role not in ADMIN_ROLES:
+    if not user_can_admin(user):
         raise ForbiddenError("Доступ только для администратора или CFO.")
     return user
 
@@ -158,13 +176,12 @@ def get_active_fin_workers(db: Session) -> list[FinUser]:
 
 
 def get_active_admins(db: Session) -> list[FinUser]:
-    return list(
-        db.scalars(
-            select(FinUser)
-            .where(FinUser.is_active.is_(True), FinUser.role.in_(ADMIN_ROLES))
-            .order_by(FinUser.id)
-        )
+    users = db.scalars(
+        select(FinUser)
+        .where(FinUser.is_active.is_(True), FinUser.role.in_(ADMIN_ROLES))
+        .order_by(FinUser.id)
     )
+    return [user for user in users if user_can_admin(user)]
 
 
 # ---------------------------------------------------------------------------
@@ -280,6 +297,11 @@ def list_departments(db: Session, *, active_only: bool = True) -> list[FinDepart
     return list(db.scalars(q.order_by(FinDepartment.sort_order, FinDepartment.name)))
 
 
+def list_departments_for_requester(db: Session, *, active_only: bool = True) -> list[FinDepartment]:
+    """Return departments that a requester may belong to (excludes the Finance department)."""
+    return [d for d in list_departments(db, active_only=active_only) if not is_finance_department_name(d.name)]
+
+
 def list_categories(db: Session, *, active_only: bool = True) -> list[FinExpenseCategory]:
     q = select(FinExpenseCategory)
     if active_only:
@@ -326,6 +348,8 @@ def set_own_department(
     dept = db.get(FinDepartment, department_id)
     if dept is None or not dept.is_active:
         raise ValidationError("Выбранный отдел недоступен.")
+    if user.role == "requester" and is_finance_department_name(dept.name):
+        raise ValidationError("Заявитель не может выбрать финансовый отдел.")
     user.department_id = dept.id
     append_audit(
         db,
@@ -413,6 +437,8 @@ def validate_create_payload(db: Session, user: FinUser, payload: dict[str, Any])
     dept = db.get(FinDepartment, int(dept_id))
     if dept is None or not dept.is_active:
         raise ValidationError("Выбранный отдел недоступен или удалён. Выберите активный отдел.")
+    if user.role == "requester" and is_finance_department_name(dept.name):
+        raise ValidationError("Заявитель не может подать заявку от финансового отдела.")
 
     cat_id = payload.get("category_id")
     if not cat_id:
@@ -1569,12 +1595,17 @@ def admin_create_user(
     clean_role = (role or "requester").strip().lower()
     if clean_role not in CREATABLE_ROLES:
         raise ValidationError(
-            "В боте можно добавить только заявителя. Роли fin_worker, admin и cfo задаются в .env."
+            "В боте можно добавить только заявителя. Роли fin_worker, admin и cfo задаются в fin_requests/privileged_users.py."
         )
     tg = validate_tg_id(tg_user_id)
     sl = validate_slack_id(slack_user_id)
     if not tg and not sl:
         raise ValidationError("Укажите хотя бы один ID: Telegram user_id или Slack user_id.")
+    priv_tg, priv_sl = _configured_privileged_ids(PRIVILEGED_ROLES)
+    if (tg and tg in priv_tg) or (sl and sl in priv_sl):
+        raise ValidationError(
+            "Этот Telegram/Slack ID принадлежит привилегированному пользователю из fin_requests/privileged_users.py."
+        )
     if tg and db.scalar(select(FinUser).where(FinUser.tg_user_id == tg)) is not None:
         raise ValidationError(f"Пользователь с Telegram ID {tg} уже существует.")
     if sl and db.scalar(select(FinUser).where(FinUser.slack_user_id == sl)) is not None:
@@ -1583,6 +1614,8 @@ def admin_create_user(
         dept = db.get(FinDepartment, int(department_id))
         if dept is None:
             raise ValidationError("Отдел не найден.")
+        if is_finance_department_name(dept.name):
+            raise ValidationError("Нельзя назначить заявителя в финансовый отдел.")
 
     item = FinUser(
         full_name=clean_name,
@@ -1622,22 +1655,35 @@ def admin_update_user(
     item = db.get(FinUser, user_id)
     if item is None:
         raise NotFoundError("Пользователь не найден.")
+    if is_locked_privileged_user(item):
+        raise ValidationError(
+            "Пользователи с ролями admin, cfo и fin_worker задаются в fin_requests/privileged_users.py "
+            "и не могут быть изменены, заблокированы или удалены через бота."
+        )
+    if role is not None:
+        raise ValidationError(
+            "Роль пользователя нельзя изменить в боте. Привилегированные роли задаются в fin_requests/privileged_users.py."
+        )
     if full_name is not None:
         item.full_name = require_non_empty_text(full_name, "ФИО", max_len=200)
     if buyer_tag is not None:
         item.buyer_tag = "" if buyer_tag.strip() == "-" else buyer_tag.strip()[:100]
-    if tg_user_id is not None or slack_user_id is not None:
-        if item.role in HANDLER_ROLES:
-            raise ValidationError(
-                "Telegram/Slack ID финсотрудника, CFO и админа задаются в .env и не меняются в боте."
-            )
+    priv_tg, priv_sl = _configured_privileged_ids(PRIVILEGED_ROLES)
     if tg_user_id is not None:
         tg = validate_tg_id(tg_user_id)
+        if tg and tg in priv_tg:
+            raise ValidationError(
+                "Этот Telegram ID принадлежит привилегированному пользователю из fin_requests/privileged_users.py."
+            )
         if tg and db.scalar(select(FinUser).where(FinUser.tg_user_id == tg, FinUser.id != user_id)) is not None:
             raise ValidationError(f"Telegram ID {tg} уже занят другим пользователем.")
         item.tg_user_id = tg
     if slack_user_id is not None:
         sl = validate_slack_id(slack_user_id)
+        if sl and sl in priv_sl:
+            raise ValidationError(
+                "Этот Slack ID принадлежит привилегированному пользователю из fin_requests/privileged_users.py."
+            )
         if sl and db.scalar(select(FinUser).where(FinUser.slack_user_id == sl, FinUser.id != user_id)) is not None:
             raise ValidationError(f"Slack ID {sl} уже занят другим пользователем.")
         item.slack_user_id = sl
@@ -1647,12 +1693,10 @@ def admin_update_user(
         dept = db.get(FinDepartment, int(department_id))
         if dept is None:
             raise ValidationError("Отдел не найден.")
+        if is_finance_department_name(dept.name):
+            raise ValidationError("Нельзя назначить заявителя в финансовый отдел.")
         item.department_id = dept.id
-    if role is not None:
-        raise ValidationError("Роль пользователя нельзя изменить в боте. Привилегированные роли задаются в .env.")
     if is_active is not None:
-        if item.id == actor.id and not is_active:
-            raise ValidationError("Нельзя заблокировать самого себя.")
         item.is_active = bool(is_active)
 
     if not item.tg_user_id and not item.slack_user_id:

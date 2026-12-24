@@ -25,11 +25,6 @@ def _int(name: str, default: int) -> int:
     return int(raw.strip())
 
 
-def _csv(name: str) -> tuple[str, ...]:
-    raw = os.getenv(name, "")
-    return tuple(item.strip() for item in raw.split(",") if item.strip())
-
-
 @dataclass
 class FinSettings:
     # Database (separate SQLite DB until merged into data/kpi.db)
@@ -46,22 +41,6 @@ class FinSettings:
     # Separate Telegram bot token (MUST differ from KPI's TELEGRAM_BOT_TOKEN!)
     tg_bot_token: str = field(
         default_factory=lambda: os.getenv("FIN_TG_BOT_TOKEN", "").strip()
-    )
-    # Initial main admin Telegram user IDs (comma-separated integers)
-    admin_tg_ids: tuple[str, ...] = field(
-        default_factory=lambda: _csv("FIN_ADMIN_TG_IDS")
-    )
-    # Optional initial CFO Telegram user IDs (same permissions as admin)
-    cfo_tg_ids: tuple[str, ...] = field(
-        default_factory=lambda: _csv("FIN_CFO_TG_IDS")
-    )
-    # Finance department worker Telegram user IDs (comma-separated)
-    worker_tg_ids: tuple[str, ...] = field(
-        default_factory=lambda: _csv("FIN_WORKER_TG_IDS")
-    )
-    # Finance department worker Slack user IDs (comma-separated)
-    worker_slack_ids: tuple[str, ...] = field(
-        default_factory=lambda: _csv("FIN_WORKER_SLACK_IDS")
     )
 
     # Separate Slack app tokens (MUST differ from KPI's SLACK_BOT_TOKEN / SLACK_APP_TOKEN!)
