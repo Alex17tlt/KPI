@@ -438,13 +438,21 @@ class SlackFinAdapter:
                 ch = self._open_dm(slack_user_id)
                 self._send_dm(ch, f":no_entry: {exc}")
                 return
-            departments = list_departments_for_requester(db)
-            categories = list_categories(db)
-            methods = list_methods(db)
-            currencies = list_currencies(db)
-            urgencies = list_urgencies(db)
+            user_name = user.full_name
+            user_dept_id = user.department_id
+            user_dept_name = user.department.name if user.department else ""
+            dept_opts = [(str(d.id), d.name) for d in list_departments_for_requester(db)]
+            cat_opts = [(str(c.id), c.name) for c in list_categories(db)]
+            method_opts = [(str(m.id), m.name) for m in list_methods(db)]
+            currency_opts = [
+                (c.code, f"{c.code} ({c.name})" if c.name else c.code)
+                for c in list_currencies(db)
+            ]
+            urgency_opts = [(str(u.id), u.name) for u in list_urgencies(db)]
 
-        if not (departments and categories and methods and currencies and urgencies):
+        if not (cat_opts and method_opts and currency_opts and urgency_opts) or (
+            not user_dept_id and not dept_opts
+        ):
             ch = self._open_dm(slack_user_id)
             self._send_dm(ch, "Справочники ещё не заполнены администратором. Попробуйте позже.")
             return
@@ -453,23 +461,22 @@ class SlackFinAdapter:
         blocks: list[dict[str, Any]] = [
             {
                 "type": "context",
-                "elements": [{"type": "mrkdwn", "text": f"ФИО: *{user.full_name}*"}],
+                "elements": [{"type": "mrkdwn", "text": f"ФИО: *{user_name}*"}],
             }
         ]
-        if not user.department_id:
+        if not user_dept_id:
             blocks.append(
-                _select_block("department_block", "department_input", "Отдел", [(str(d.id), d.name) for d in departments], str(pre.get("department_id") or ""))
+                _select_block("department_block", "department_input", "Отдел", dept_opts, str(pre.get("department_id") or ""))
             )
         else:
-            dept_name = user.department.name if user.department else ""
-            blocks.append({"type": "context", "elements": [{"type": "mrkdwn", "text": f"Отдел: *{dept_name}*"}]})
+            blocks.append({"type": "context", "elements": [{"type": "mrkdwn", "text": f"Отдел: *{user_dept_name}*"}]})
 
         blocks.extend([
-            _select_block("category_block", "category_input", "Категория расхода", [(str(c.id), c.name) for c in categories], str(pre.get("category_id") or "")),
-            _select_block("method_block", "method_input", "Метод оплаты", [(str(m.id), m.name) for m in methods], str(pre.get("method_id") or "")),
+            _select_block("category_block", "category_input", "Категория расхода", cat_opts, str(pre.get("category_id") or "")),
+            _select_block("method_block", "method_input", "Метод оплаты", method_opts, str(pre.get("method_id") or "")),
             _input_block("amount_block", "amount_input", "Сумма", "Например: 1500.50", pre.get("amount_str") or ""),
-            _select_block("currency_block", "currency_input", "Валюта", [(c.code, f"{c.code} ({c.name})" if c.name else c.code) for c in currencies], pre.get("currency_code") or ""),
-            _select_block("urgency_block", "urgency_input", "Срочность", [(str(u.id), u.name) for u in urgencies], str(pre.get("urgency_id") or "")),
+            _select_block("currency_block", "currency_input", "Валюта", currency_opts, pre.get("currency_code") or ""),
+            _select_block("urgency_block", "urgency_input", "Срочность", urgency_opts, str(pre.get("urgency_id") or "")),
             _input_block("requisites_block", "requisites_input", "Реквизиты", "Кошелёк / карта / счёт", pre.get("requisites") or "", multiline=True),
             _input_block("comment_block", "comment_input", "Комментарий заявителя", "Назначение платежа (только текст)", pre.get("requester_comment") or "", multiline=True),
         ])

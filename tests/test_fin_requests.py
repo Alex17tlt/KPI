@@ -919,6 +919,55 @@ def test_slack_home_view_authorized_and_unauthorized(env, monkeypatch):
     assert "no_entry" in denied_view["blocks"][0]["text"]["text"]
 
 
+def test_slack_open_create_modal_with_and_without_department(env, monkeypatch):
+    from fin_requests.adapters import slack as slack_mod
+
+    opened: list[dict[str, Any]] = []
+    dms: list[tuple[str, str]] = []
+
+    class FakeClient:
+        def views_open(self, *, trigger_id: str, view: dict[str, Any]) -> None:
+            opened.append({"trigger_id": trigger_id, "view": view})
+
+        def conversations_open(self, *, users: list[str]) -> dict[str, Any]:
+            return {"channel": {"id": f"D_{users[0]}"}}
+
+        def chat_postMessage(self, *, channel: str, text: str, **_kwargs: Any) -> dict[str, Any]:
+            dms.append((channel, text))
+            return {"ts": "123.456"}
+
+    monkeypatch.setattr(slack_mod, "SessionLocal", env["Session"])
+    adapter = slack_mod.SlackFinAdapter()
+    adapter._client = FakeClient()
+
+    # Requester WITH a locked department (previously crashed with DetachedInstanceError on user.department)
+    adapter._open_create_modal("U01234ANNA", "TRIG-1")
+    assert len(opened) == 1
+    assert opened[0]["trigger_id"] == "TRIG-1"
+    view = opened[0]["view"]
+    assert view["type"] == "modal"
+    assert view["callback_id"] == "fin_create_modal"
+    context_texts = [
+        el["text"]
+        for b in view["blocks"]
+        if b.get("type") == "context"
+        for el in b.get("elements", [])
+    ]
+    assert any("Buying" in t for t in context_texts)
+    assert all(b.get("block_id") != "department_block" for b in view["blocks"])
+    assert dms == []
+
+    # Requester WITHOUT a department gets the department select dropdown
+    admin_create_user(
+        env["db"], "telegram", "1001", full_name="No Dept Slack", role="requester",
+        slack_user_id="U01234NODEPT", department_id=None,
+    )
+    adapter._open_create_modal("U01234NODEPT", "TRIG-2")
+    assert len(opened) == 2
+    assert any(b.get("block_id") == "department_block" for b in opened[1]["view"]["blocks"])
+
+
+
 
 
 
