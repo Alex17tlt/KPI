@@ -24,7 +24,7 @@ from app.services.departments import department_rules
 from app.services.months import current_month, find_month, month_list, review_state, rules_of, safe_calc
 from app.services.rules_edit import diff_rules, format_errors, parse_edits
 from app.routers.requests_share import list_active_share_links
-from app.services.dept_requests_stats import build_dept_requests_view
+from app.services.farm_egor_stats import build_farm_egor_view
 from app.services.slack_requests import build_requests_view, month_fulfilment_card, month_picker_state
 from app.services.task_calendar import task_calendar
 from app.services.visuals import attention, metric_cards, overview
@@ -64,17 +64,17 @@ def department_month(request: Request, slug: str, month: str | None = None, stat
     ctx["work_today"] = today.isoformat()
     ctx["default_start"] = today.isoformat() if (month == cur and not months) else f"{month}-01"
     if dept.request_queue_key:
-        ctx["dept_requests_view"] = build_dept_requests_view(
+        ctx["farm_egor_view"] = build_farm_egor_view(
             db, queue_key=dept.request_queue_key,
             period=req_period, ref_date=req_date,
             date_from=req_from, date_to=req_to,
             status=dr_status, consumable_type=dr_cons,
             priority=dr_prio, tag=dr_tag, month_hint=month,
         )
-        ctx["dept_requests_title"] = f"Заявки · {dept.name}"
+        ctx["farm_egor_title"] = f"Заявки · {dept.name}"
         ctx["share_links"] = list_active_share_links(db, dept.request_queue_key) if user.is_founder else []
         ctx["created_share_url"] = request.session.pop("created_share_url", None)
-        ctx["picker"] = month_picker_state(month, ctx["dept_requests_view"])
+        ctx["picker"] = month_picker_state(month, ctx["farm_egor_view"])
     if rec is None:
         return render(request, "dept_month.html", **ctx)
 

@@ -31,7 +31,7 @@ STATUS_ORDER: list[tuple[str, str]] = [
 REQUEST_STATUS_LABELS: dict[str, str] = dict(STATUS_ORDER)
 
 REQUEST_QUEUES: list[tuple[str, str]] = [
-    ("dept_ops", "Заявки отдела (Telegram-бот)"),
+    ("farm_egor", "Фарм Егор (Telegram-бот)"),
 ]
 
 _INT_RE = re.compile(r"^\d+$")

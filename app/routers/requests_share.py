@@ -14,7 +14,7 @@ from app.db import get_db
 from app.engine.calendar import iso, parse_ts, utcnow
 from app.models import Department, RequestShareLink, User
 from app.security import hash_token, limiter, new_token, require_founder
-from app.services.dept_requests_stats import build_dept_requests_view
+from app.services.farm_egor_stats import build_farm_egor_view
 from app.web import flash, render, templates
 
 router = APIRouter()
@@ -43,7 +43,7 @@ def _queue_title(db: Session, queue_key: str) -> str:
     dept = db.scalar(select(Department).where(Department.request_queue_key == queue_key).limit(1))
     if dept is not None:
         return dept.name
-    return settings.DEPT_REQ_DEPARTMENT_NAME
+    return settings.FARM_EGOR_DEPARTMENT_NAME
 
 
 def _valid_share_link(request: Request, db: Session, token: str) -> RequestShareLink:
@@ -83,7 +83,7 @@ def create_share_link(
     db: Session = Depends(get_db),
 ):
     safe_next = next_url if _SAFE_NEXT_RE.match(next_url or "") else "/requests?tab=dept"
-    qk = (queue_key or settings.DEPT_REQ_QUEUE_KEY).strip()[:40]
+    qk = (queue_key or settings.FARM_EGOR_QUEUE_KEY).strip()[:40]
     clean_label = (label or "").strip()[:200] or "Ссылка для стейкхолдеров"
     expires_at: str | None = None
     raw_days = (expires_days or "").strip()
@@ -148,7 +148,7 @@ def shared_requests_page(
     db: Session = Depends(get_db),
 ):
     link = _valid_share_link(request, db, token)
-    view = build_dept_requests_view(
+    view = build_farm_egor_view(
         db,
         queue_key=link.queue_key,
         period=req_period,
@@ -164,7 +164,7 @@ def shared_requests_page(
         request,
         "requests_shared.html",
         {
-            "dept_requests_view": view,
+            "farm_egor_view": view,
             "queue_title": _queue_title(db, link.queue_key),
             "share_label": link.label,
             "share_token": token,
@@ -191,7 +191,7 @@ def shared_requests_panel(
     db: Session = Depends(get_db),
 ):
     link = _valid_share_link(request, db, token)
-    view = build_dept_requests_view(
+    view = build_farm_egor_view(
         db,
         queue_key=link.queue_key,
         period=req_period,
@@ -205,9 +205,9 @@ def shared_requests_panel(
     )
     return templates.TemplateResponse(
         request,
-        "_sec_dept_requests.html",
+        "_sec_farm_egor.html",
         {
-            "dept_requests_view": view,
+            "farm_egor_view": view,
             "req_base": f"/s/requests/{token}",
             "req_panel_url": f"/s/requests/{token}/panel",
             "req_month": "",

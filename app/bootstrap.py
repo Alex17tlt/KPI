@@ -187,9 +187,9 @@ def bootstrap(db: Session) -> None:
         db.add(RuleVersion(department_id=dept.id, version=1, rules_json=rules,
                            reason="Начальная редакция: Notion, 5 блоков, утро 12:00", source="seed"))
         log.info("Создан отдел «Финансы»")
-    if settings.DEPT_REQ_DEPARTMENT_SLUG:
-        linked = db.scalar(select(Department).where(Department.slug == settings.DEPT_REQ_DEPARTMENT_SLUG))
+    if settings.FARM_EGOR_DEPARTMENT_SLUG:
+        linked = db.scalar(select(Department).where(Department.slug == settings.FARM_EGOR_DEPARTMENT_SLUG))
         if linked is not None and not linked.request_queue_key:
-            linked.request_queue_key = settings.DEPT_REQ_QUEUE_KEY
-            log.info("Отдел «%s» связан с очередью заявок %s", linked.name, settings.DEPT_REQ_QUEUE_KEY)
+            linked.request_queue_key = settings.FARM_EGOR_QUEUE_KEY
+            log.info("Отдел «%s» связан с очередью заявок %s", linked.name, settings.FARM_EGOR_QUEUE_KEY)
     db.commit()

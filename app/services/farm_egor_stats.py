@@ -1,4 +1,4 @@
-"""Statistics and view-model builders for structured department requests (`DeptRequest`)."""
+"""Statistics and view-model builders for structured department requests (`FarmEgorRequest`)."""
 from __future__ import annotations
 
 from collections import defaultdict
@@ -10,8 +10,8 @@ from sqlalchemy.orm import Session
 
 from app.config import settings
 from app.engine.calendar import last_date, local_date, tz, utcnow
-from app.models import DeptRequest
-from app.services.dept_request_fields import (
+from app.models import FarmEgorRequest
+from app.services.farm_egor_fields import (
     CONSUMABLE_TYPES,
     PRIORITIES,
     STATUS_ORDER,
@@ -33,19 +33,19 @@ from app.services.request_stats import (
 _OPEN_STATUSES = ("new", "in_progress")
 
 
-def _resolution_seconds(req: DeptRequest) -> float | None:
+def _resolution_seconds(req: FarmEgorRequest) -> float | None:
     if req.status != "done" or req.resolved_at is None:
         return None
     return max(0.0, req.resolved_at - req.created_at)
 
 
-def _take_seconds(req: DeptRequest) -> float | None:
+def _take_seconds(req: FarmEgorRequest) -> float | None:
     if req.taken_at is None:
         return None
     return max(0.0, req.taken_at - req.created_at)
 
 
-def _row_view(req: DeptRequest, zone: Any, *, now_ts: float, currency: str) -> dict[str, Any]:
+def _row_view(req: FarmEgorRequest, zone: Any, *, now_ts: float, currency: str) -> dict[str, Any]:
     created_dt = datetime.fromtimestamp(req.created_at, tz=zone)
     c_data = req.creation_data_json or {}
     d_data = req.completion_data_json or {}
@@ -79,44 +79,44 @@ def _row_view(req: DeptRequest, zone: Any, *, now_ts: float, currency: str) -> d
 
 def _apply_filters(stmt, *, status: str, consumable_type: str, priority: str, tag: str):
     if status:
-        stmt = stmt.where(DeptRequest.status == status)
+        stmt = stmt.where(FarmEgorRequest.status == status)
     if consumable_type:
-        stmt = stmt.where(DeptRequest.consumable_type == consumable_type)
+        stmt = stmt.where(FarmEgorRequest.consumable_type == consumable_type)
     if priority:
-        stmt = stmt.where(DeptRequest.priority == priority)
+        stmt = stmt.where(FarmEgorRequest.priority == priority)
     if tag:
-        stmt = stmt.where(DeptRequest.tag == tag)
+        stmt = stmt.where(FarmEgorRequest.tag == tag)
     return stmt
 
 
-def month_dept_requests_summary(db: Session, queue_key: str, month: str) -> dict[str, Any]:
+def month_farm_egor_summary(db: Session, queue_key: str, month: str) -> dict[str, Any]:
     """Compact monthly summary for `/dashboard` department card."""
     start_ts, end_ts = month_bounds_ts(month)
     created_rows = list(
         db.scalars(
-            select(DeptRequest).where(
-                DeptRequest.queue_key == queue_key,
-                DeptRequest.created_at >= start_ts,
-                DeptRequest.created_at < end_ts,
+            select(FarmEgorRequest).where(
+                FarmEgorRequest.queue_key == queue_key,
+                FarmEgorRequest.created_at >= start_ts,
+                FarmEgorRequest.created_at < end_ts,
             )
         )
     )
     done_rows = list(
         db.scalars(
-            select(DeptRequest).where(
-                DeptRequest.queue_key == queue_key,
-                DeptRequest.status == "done",
-                DeptRequest.resolved_at.is_not(None),
-                DeptRequest.resolved_at >= start_ts,
-                DeptRequest.resolved_at < end_ts,
+            select(FarmEgorRequest).where(
+                FarmEgorRequest.queue_key == queue_key,
+                FarmEgorRequest.status == "done",
+                FarmEgorRequest.resolved_at.is_not(None),
+                FarmEgorRequest.resolved_at >= start_ts,
+                FarmEgorRequest.resolved_at < end_ts,
             )
         )
     )
     open_count = len(list(
         db.scalars(
-            select(DeptRequest.id).where(
-                DeptRequest.queue_key == queue_key,
-                DeptRequest.status.in_(_OPEN_STATUSES),
+            select(FarmEgorRequest.id).where(
+                FarmEgorRequest.queue_key == queue_key,
+                FarmEgorRequest.status.in_(_OPEN_STATUSES),
             )
         )
     ))
@@ -130,12 +130,12 @@ def month_dept_requests_summary(db: Session, queue_key: str, month: str) -> dict
         "open_count": open_count,
         "total_accounts": total_accounts,
         "total_cost": round(total_cost, 2),
-        "total_cost_label": format_cost(total_cost, settings.DEPT_REQ_COST_CURRENCY) if done_rows else "—",
+        "total_cost_label": format_cost(total_cost, settings.FARM_EGOR_COST_CURRENCY) if done_rows else "—",
         "median_resolution_seconds": _median(durs),
     }
 
 
-def build_dept_requests_view(
+def build_farm_egor_view(
     db: Session,
     *,
     queue_key: str,
@@ -150,7 +150,7 @@ def build_dept_requests_view(
     month_hint: str | None = None,
     now: datetime | None = None,
 ) -> dict[str, Any]:
-    """Build complete filterable view-model for `_sec_dept_requests.html`."""
+    """Build complete filterable view-model for `_sec_farm_egor.html`."""
     current = now or utcnow()
     zone = tz(settings.TIMEZONE)
     today = local_date(current, settings.TIMEZONE)
@@ -158,7 +158,7 @@ def build_dept_requests_view(
     week_to = week_from + timedelta(days=6)
     month_from = today.replace(day=1)
     month_to = last_date(today.strftime("%Y-%m"))
-    currency = settings.DEPT_REQ_COST_CURRENCY
+    currency = settings.FARM_EGOR_COST_CURRENCY
 
     bounds = _parse_period_bounds(
         period, ref_date, month_hint, current, date_from=date_from, date_to=date_to,
@@ -175,53 +175,53 @@ def build_dept_requests_view(
     sel_tag = (tag or "").strip()
 
     all_tags = sorted(
-        {t for t in db.scalars(select(DeptRequest.tag).where(DeptRequest.queue_key == queue_key).distinct()) if t},
+        {t for t in db.scalars(select(FarmEgorRequest.tag).where(FarmEgorRequest.queue_key == queue_key).distinct()) if t},
         key=str.lower,
     )
 
     created_stmt = _apply_filters(
-        select(DeptRequest).where(
-            DeptRequest.queue_key == queue_key,
-            DeptRequest.created_at >= start_ts,
-            DeptRequest.created_at < end_ts,
+        select(FarmEgorRequest).where(
+            FarmEgorRequest.queue_key == queue_key,
+            FarmEgorRequest.created_at >= start_ts,
+            FarmEgorRequest.created_at < end_ts,
         ),
         status=sel_status, consumable_type=sel_cons, priority=sel_prio, tag=sel_tag,
     )
     done_stmt = _apply_filters(
-        select(DeptRequest).where(
-            DeptRequest.queue_key == queue_key,
-            DeptRequest.status == "done",
-            DeptRequest.resolved_at.is_not(None),
-            DeptRequest.resolved_at >= start_ts,
-            DeptRequest.resolved_at < end_ts,
+        select(FarmEgorRequest).where(
+            FarmEgorRequest.queue_key == queue_key,
+            FarmEgorRequest.status == "done",
+            FarmEgorRequest.resolved_at.is_not(None),
+            FarmEgorRequest.resolved_at >= start_ts,
+            FarmEgorRequest.resolved_at < end_ts,
         ),
         status=sel_status, consumable_type=sel_cons, priority=sel_prio, tag=sel_tag,
     )
     open_stmt = _apply_filters(
-        select(DeptRequest).where(
-            DeptRequest.queue_key == queue_key,
-            DeptRequest.status.in_(_OPEN_STATUSES),
+        select(FarmEgorRequest).where(
+            FarmEgorRequest.queue_key == queue_key,
+            FarmEgorRequest.status.in_(_OPEN_STATUSES),
         ),
         status=sel_status, consumable_type=sel_cons, priority=sel_prio, tag=sel_tag,
     ).order_by(
         # Urgent requests first, then oldest first
-        (DeptRequest.priority != "urgent").asc(),
-        DeptRequest.created_at.asc(),
+        (FarmEgorRequest.priority != "urgent").asc(),
+        FarmEgorRequest.created_at.asc(),
     )
     recent_stmt = _apply_filters(
-        select(DeptRequest).where(
-            DeptRequest.queue_key == queue_key,
+        select(FarmEgorRequest).where(
+            FarmEgorRequest.queue_key == queue_key,
             (
-                ((DeptRequest.created_at >= start_ts) & (DeptRequest.created_at < end_ts))
+                ((FarmEgorRequest.created_at >= start_ts) & (FarmEgorRequest.created_at < end_ts))
                 | (
-                    DeptRequest.resolved_at.is_not(None)
-                    & (DeptRequest.resolved_at >= start_ts)
-                    & (DeptRequest.resolved_at < end_ts)
+                    FarmEgorRequest.resolved_at.is_not(None)
+                    & (FarmEgorRequest.resolved_at >= start_ts)
+                    & (FarmEgorRequest.resolved_at < end_ts)
                 )
             ),
         ),
         status=sel_status, consumable_type=sel_cons, priority=sel_prio, tag=sel_tag,
-    ).order_by(DeptRequest.created_at.desc()).limit(50)
+    ).order_by(FarmEgorRequest.created_at.desc()).limit(50)
 
     created_rows = list(db.scalars(created_stmt))
     done_rows = list(db.scalars(done_stmt))

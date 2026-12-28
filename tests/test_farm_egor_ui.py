@@ -12,10 +12,10 @@ from sqlalchemy.pool import StaticPool
 from app.config import settings
 from app.db import Base, get_db
 from app.main import app
-from app.models import AccountRequest, Department, DeptRequest, RequestShareLink, User
+from app.models import AccountRequest, Department, FarmEgorRequest, RequestShareLink, User
 from app.rules import load_template
 from app.security import hash_password
-from app.services import dept_requests_stats as drs
+from app.services import farm_egor_stats as drs
 from app.services import slack_requests as sr
 
 
@@ -31,7 +31,7 @@ def dept_ui_env(monkeypatch):
         name="Операционный отдел",
         kpi_holder="Оператор",
         rules_json=load_template("fixed_salary").model_dump(mode="json"),
-        request_queue_key="dept_ops",
+        request_queue_key="farm_egor",
     )
     s.add(ops_dept)
     s.flush()
@@ -51,8 +51,8 @@ def dept_ui_env(monkeypatch):
         AccountRequest(channel_id="C1", ts="1", requester_id="UB1", handler_id="UW1",
                        text="Замените прокси", created_at=t1, first_response_at=t1 + 60,
                        resolved_at=t1 + 600, resolved_by="phrase"),
-        DeptRequest(
-            queue_key="dept_ops", department_id=ops_dept.id, status="done",
+        FarmEgorRequest(
+            queue_key="farm_egor", department_id=ops_dept.id, status="done",
             requester_tg_id="10", requester_tg_chat_id="10", requester_name="Баер А",
             operator_tg_id="99", operator_name="Оператор",
             tag="alpha", consumable_type="logs", priority="urgent",
@@ -67,8 +67,8 @@ def dept_ui_env(monkeypatch):
             },
             created_at=t1, taken_at=t1 + 300, resolved_at=t1 + 1800, updated_at=t1 + 1800,
         ),
-        DeptRequest(
-            queue_key="dept_ops", department_id=ops_dept.id, status="done",
+        FarmEgorRequest(
+            queue_key="farm_egor", department_id=ops_dept.id, status="done",
             requester_tg_id="11", requester_tg_chat_id="11", requester_name="Баер Б",
             operator_tg_id="99", operator_name="Оператор",
             tag="beta", consumable_type="autoregs", priority="normal",
@@ -83,8 +83,8 @@ def dept_ui_env(monkeypatch):
             },
             created_at=t2, taken_at=t2 + 120, resolved_at=t2 + 900, updated_at=t2 + 900,
         ),
-        DeptRequest(
-            queue_key="dept_ops", department_id=ops_dept.id, status="new",
+        FarmEgorRequest(
+            queue_key="farm_egor", department_id=ops_dept.id, status="new",
             requester_tg_id="12", requester_tg_chat_id="12", requester_name="Баер В",
             tag="alpha", consumable_type="logs", priority="urgent",
             needs_new_soc=False, ad_accounts_count=1,
@@ -100,8 +100,8 @@ def dept_ui_env(monkeypatch):
     s.commit()
 
     monkeypatch.setattr(settings, "SLACK_BOT_TOKEN", "")
-    monkeypatch.setattr(settings, "DEPT_REQ_QUEUE_KEY", "dept_ops")
-    monkeypatch.setattr(settings, "DEPT_REQ_COST_CURRENCY", "$")
+    monkeypatch.setattr(settings, "FARM_EGOR_QUEUE_KEY", "farm_egor")
+    monkeypatch.setattr(settings, "FARM_EGOR_COST_CURRENCY", "$")
     monkeypatch.setattr(sr, "_channel_names_cache", {"C1": "#buying"})
     monkeypatch.setattr(sr, "_channel_names_expires", 9e12)
     monkeypatch.setattr(sr, "_user_names_cache", {"UW1": "Олеся", "UB1": "Баер"})
@@ -131,7 +131,7 @@ def _login(client: TestClient, email: str = "admin@x.io"):
 def test_stats_view_calculations(dept_ui_env):
     _client, s, _dept = dept_ui_env
     now = datetime(2026, 12, 20, 12, 0, tzinfo=timezone.utc)
-    view = drs.build_dept_requests_view(s, queue_key="dept_ops", period="month", ref_date="2026-12", now=now)
+    view = drs.build_farm_egor_view(s, queue_key="farm_egor", period="month", ref_date="2026-12", now=now)
     st = view["stats"]
     assert st["created_count"] == 3
     assert st["done_count"] == 2
@@ -144,8 +144,8 @@ def test_stats_view_calculations(dept_ui_env):
     assert {x["key"] for x in view["by_consumable"]} == {"logs", "autoregs"}
     assert view["by_tag"][0]["name"] == "alpha"
 
-    filtered = drs.build_dept_requests_view(
-        s, queue_key="dept_ops", period="month", ref_date="2026-12",
+    filtered = drs.build_farm_egor_view(
+        s, queue_key="farm_egor", period="month", ref_date="2026-12",
         consumable_type="autoregs", now=now,
     )
     assert filtered["stats"]["created_count"] == 1
@@ -174,7 +174,7 @@ def test_unified_requests_tabs_and_dept_pages(dept_ui_env):
 
     r_panel = client.get("/requests/panel?req_tab=dept&req_from=2026-12-01&req_to=2026-12-31")
     assert r_panel.status_code == 200
-    assert 'id="dept-requests"' in r_panel.text
+    assert 'id="farm-egor-requests"' in r_panel.text
     assert "Soc Alpha" in r_panel.text
 
     r_dash = client.get("/dashboard")
@@ -196,7 +196,7 @@ def test_magic_link_create_read_filter_and_revoke(dept_ui_env):
 
     r_create = client.post(
         "/requests/share",
-        data={"queue_key": "dept_ops", "label": "Stakeholders", "expires_days": "30", "next_url": "/requests?tab=dept"},
+        data={"queue_key": "farm_egor", "label": "Stakeholders", "expires_days": "30", "next_url": "/requests?tab=dept"},
         follow_redirects=True,
     )
     assert r_create.status_code == 200
@@ -220,7 +220,7 @@ def test_magic_link_create_read_filter_and_revoke(dept_ui_env):
 
     r_pub_panel = client.get(f"/s/requests/{token}/panel?req_from=2026-12-01&req_to=2026-12-31")
     assert r_pub_panel.status_code == 200
-    assert 'id="dept-requests"' in r_pub_panel.text
+    assert 'id="farm-egor-requests"' in r_pub_panel.text
 
     # Revoke and confirm immediate 404
     _login(client)

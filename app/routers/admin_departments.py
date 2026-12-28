@@ -13,7 +13,7 @@ from app.models import Department, RuleVersion, User
 from app.rules import SALARY_CURRENCIES, TEMPLATE_TYPES, build_rules
 from app.security import require_admin
 from app.services.departments import list_departments
-from app.services.dept_request_fields import REQUEST_QUEUES
+from app.services.farm_egor_fields import REQUEST_QUEUES
 from app.web import flash, render
 
 router = APIRouter(prefix="/admin")

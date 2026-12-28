@@ -1,4 +1,4 @@
-{% set dv = dept_requests_view %}
+{% set dv = farm_egor_view %}
 {% set base = req_base | default('/requests') %}
 {% set panel_url = req_panel_url | default('/requests/panel') %}
 {% set st = dv.stats %}
@@ -7,11 +7,11 @@
   {{- base -}}?{%- if req_tab %}tab={{ req_tab | urlencode }}&amp;{% endif %}{%- if req_month %}month={{ req_month | urlencode }}&amp;{% endif -%}req_from={{ date_from | urlencode }}&amp;req_to={{ date_to | urlencode }}{% if status %}&amp;dr_status={{ status | urlencode }}{% endif %}{% if cons %}&amp;dr_cons={{ cons | urlencode }}{% endif %}{% if prio %}&amp;dr_prio={{ prio | urlencode }}{% endif %}{% if tag %}&amp;dr_tag={{ tag | urlencode }}{% endif %}
 {%- endmacro %}
 
-<details class="card req-panel" id="dept-requests" aria-labelledby="dept-req-panel-title"
+<details class="card req-panel" id="farm-egor-requests" aria-labelledby="farm-egor-panel-title"
          data-req-panel-url="{{ panel_url }}" data-req-base="{{ base }}"
          data-req-month="{{ req_month or '' }}" data-req-tab="{{ req_tab or '' }}"
          {{ 'open' if req_panel_open | default(shared) }}>
-  <summary class="h2" id="dept-req-panel-title">{{ dept_requests_title | default('Статистика по заявкам отдела') }}</summary>
+  <summary class="h2" id="farm-egor-panel-title">{{ farm_egor_title | default('Статистика по заявкам отдела') }}</summary>
   <div class="req-panel-body">
     <p class="muted small req-range">
       {{ dv.range_label }}{% if dv.consumable_type %} · фильтр по расходнику{% endif %}{% if dv.priority %} · фильтр по приоритету{% endif %}{% if dv.tag %} · фильтр по тэгу{% endif %}{% if dv.status %} · фильтр по статусу{% endif %}
@@ -82,7 +82,7 @@
       <div><b>{{ st.total_cost_label }}</b><span>Общий cost{% if st.avg_cost_per_account is not none %} · {{ st.avg_cost_per_account_label }}/РК{% endif %}</span></div>
       <div><b>{{ st.median_take_seconds | dur }}</b><span>Медиана взятия в работу</span></div>
       <div><b>{{ st.median_resolution_seconds | dur }}</b><span>Медиана решения</span></div>
-      <a class="req-stat-link" href="#dept-unresolved-requests">
+      <a class="req-stat-link" href="#farm-egor-unresolved-requests">
         <b>{{ st.open_count }}</b>
         <span>Открыто сейчас{% if st.urgent_open_count %} ({{ st.urgent_open_count }} срочн.){% endif %}</span>
       </a>
@@ -218,7 +218,7 @@
       </div>
     </div>
 
-    <details class="req-unresolved-fold{{ ' is-clear' if not dv.open_requests }}" id="dept-unresolved-requests">
+    <details class="req-unresolved-fold{{ ' is-clear' if not dv.open_requests }}" id="farm-egor-unresolved-requests">
       <summary>
         {% if dv.open_requests %}
         <svg class="req-fold-ico" viewBox="0 0 16 16" aria-hidden="true"><path d="M8 2 14.5 13.5h-13L8 2Z" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linejoin="round"/><path d="M8 6.4v3.4" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/><circle cx="8" cy="11.6" r=".85" fill="currentColor"/></svg>
@@ -273,7 +273,7 @@
       </div>
     </details>
 
-    <details class="req-recent-fold" id="dept-recent-requests">
+    <details class="req-recent-fold" id="farm-egor-recent-requests">
       <summary>Последние заявки <span class="muted">({{ dv.recent | length }})</span></summary>
       {% if dv.recent %}
       <div class="scroll">

@@ -15,13 +15,13 @@
 </div>
 
 {% if not rec %}
-{% if dept_requests_view %}
+{% if farm_egor_view %}
   {% set req_base = '/w/' ~ dept.slug %}
   {% set req_month = month %}
   {% set req_tab = '' %}
   {% set req_panel_url = '/requests/panel' %}
   {% set req_panel_open = true %}
-  {% include "_sec_dept_requests.html" %}
+  {% include "_sec_farm_egor.html" %}
 {% endif %}
 <div class="card"><p class="muted">Месяц {{ month }} ещё не открыт фаундером.</p></div>
 {% include "_sec_work.html" %}
@@ -78,13 +78,13 @@
       {% include "_sec_requests.html" %}
     {% endif %}
     {% endif %}
-    {% if dept_requests_view %}
+    {% if farm_egor_view %}
       {% set req_base = '/w/' ~ dept.slug %}
       {% set req_month = month %}
       {% set req_tab = '' %}
       {% set req_panel_url = '/requests/panel' %}
       {% set req_panel_open = true %}
-      {% include "_sec_dept_requests.html" %}
+      {% include "_sec_farm_egor.html" %}
     {% endif %}
     {% if has_schedule %}
     {% if n_over %}

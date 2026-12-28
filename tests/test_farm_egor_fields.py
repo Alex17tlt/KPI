@@ -3,7 +3,7 @@ from __future__ import annotations
 
 import pytest
 
-from app.services import dept_request_fields as f
+from app.services import farm_egor_fields as f
 
 
 def test_validate_creation_data_with_existing_soc():

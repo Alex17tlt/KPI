@@ -38,12 +38,12 @@ class Settings:
 
     TELEGRAM_BOT_TOKEN: str = os.getenv("TELEGRAM_BOT_TOKEN", "").strip()
 
-    DEPT_REQ_TELEGRAM_BOT_TOKEN: str = os.getenv("DEPT_REQ_TELEGRAM_BOT_TOKEN", "").strip()
-    DEPT_REQ_OPERATOR_TG_ID: str = os.getenv("DEPT_REQ_OPERATOR_TG_ID", "").strip()
-    DEPT_REQ_QUEUE_KEY: str = os.getenv("DEPT_REQ_QUEUE_KEY", "dept_ops").strip() or "dept_ops"
-    DEPT_REQ_DEPARTMENT_NAME: str = os.getenv("DEPT_REQ_DEPARTMENT_NAME", "Заявки отдела").strip() or "Заявки отдела"
-    DEPT_REQ_DEPARTMENT_SLUG: str = os.getenv("DEPT_REQ_DEPARTMENT_SLUG", "").strip().lower()
-    DEPT_REQ_COST_CURRENCY: str = os.getenv("DEPT_REQ_COST_CURRENCY", "$").strip() or "$"
+    FARM_EGOR_TELEGRAM_BOT_TOKEN: str = os.getenv("FARM_EGOR_TELEGRAM_BOT_TOKEN", "").strip()
+    FARM_EGOR_OPERATOR_TG_ID: str = os.getenv("FARM_EGOR_OPERATOR_TG_ID", "").strip()
+    FARM_EGOR_QUEUE_KEY: str = os.getenv("FARM_EGOR_QUEUE_KEY", "farm_egor").strip() or "farm_egor"
+    FARM_EGOR_DEPARTMENT_NAME: str = os.getenv("FARM_EGOR_DEPARTMENT_NAME", "Фарм Егор").strip() or "Фарм Егор"
+    FARM_EGOR_DEPARTMENT_SLUG: str = os.getenv("FARM_EGOR_DEPARTMENT_SLUG", "").strip().lower()
+    FARM_EGOR_COST_CURRENCY: str = os.getenv("FARM_EGOR_COST_CURRENCY", "$").strip() or "$"
 
     SLACK_BOT_TOKEN: str = os.getenv("SLACK_BOT_TOKEN", "").strip()
     SLACK_APP_TOKEN: str = os.getenv("SLACK_APP_TOKEN", "").strip()

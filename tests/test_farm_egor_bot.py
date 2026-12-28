@@ -8,9 +8,9 @@ from sqlalchemy.pool import StaticPool
 
 from app.config import settings
 from app.db import Base
-from app.models import Department, DeptRequest, DeptRequestTgSession
+from app.models import Department, FarmEgorRequest, FarmEgorTgSession
 from app.rules import load_template
-from app.services import dept_requests_bot as bot
+from app.services import farm_egor_bot as bot
 
 
 @pytest.fixture()
@@ -24,7 +24,7 @@ def bot_env(monkeypatch):
         slug="ops",
         name="Операционный отдел",
         rules_json=load_template("fixed_salary").model_dump(mode="json"),
-        request_queue_key="dept_ops",
+        request_queue_key="farm_egor",
     )
     db.add(dept)
     db.commit()
@@ -39,10 +39,10 @@ def bot_env(monkeypatch):
             return {"ok": True, "result": {"message_id": next_msg_id["val"]}}
         return {"ok": True, "result": True}
 
-    monkeypatch.setattr(settings, "DEPT_REQ_TELEGRAM_BOT_TOKEN", "test-token")
-    monkeypatch.setattr(settings, "DEPT_REQ_OPERATOR_TG_ID", "999")
-    monkeypatch.setattr(settings, "DEPT_REQ_QUEUE_KEY", "dept_ops")
-    monkeypatch.setattr(settings, "DEPT_REQ_COST_CURRENCY", "$")
+    monkeypatch.setattr(settings, "FARM_EGOR_TELEGRAM_BOT_TOKEN", "test-token")
+    monkeypatch.setattr(settings, "FARM_EGOR_OPERATOR_TG_ID", "999")
+    monkeypatch.setattr(settings, "FARM_EGOR_QUEUE_KEY", "farm_egor")
+    monkeypatch.setattr(settings, "FARM_EGOR_COST_CURRENCY", "$")
     monkeypatch.setattr(bot, "_post", fake_post)
 
     yield db, calls, dept
@@ -82,15 +82,15 @@ def test_full_wizard_create_take_complete_with_new_soc(bot_env):
     bot.handle_update(_cb(111, "dr:wiz:new_soc"), db=db)
     bot.handle_update(_cb(111, "dr:wiz:cons:logs"), db=db)
     bot.handle_update(_msg(111, "not-a-number"), db=db)
-    wiz = db.get(DeptRequestTgSession, "111")
+    wiz = db.get(FarmEgorTgSession, "111")
     assert wiz is not None and wiz.step == "ad_accounts_count"
     bot.handle_update(_msg(111, "4"), db=db)
     bot.handle_update(_cb(111, "dr:wiz:skip_tz"), db=db)
     bot.handle_update(_cb(111, "dr:wiz:prio:urgent"), db=db)
     bot.handle_update(_cb(111, "dr:wiz:confirm"), db=db)
 
-    assert db.get(DeptRequestTgSession, "111") is None
-    reqs = db.query(DeptRequest).all()
+    assert db.get(FarmEgorTgSession, "111") is None
+    reqs = db.query(FarmEgorRequest).all()
     assert len(reqs) == 1
     req = reqs[0]
     assert req.status == "new"
@@ -148,12 +148,12 @@ def test_requester_cancel_while_new_and_wizard_cancel(bot_env):
     # Cancel wizard mid-way
     bot.handle_update(_cb(111, "dr:menu:create"), db=db)
     bot.handle_update(_msg(111, "/cancel"), db=db)
-    assert db.get(DeptRequestTgSession, "111") is None
+    assert db.get(FarmEgorTgSession, "111") is None
 
     # Create request with explicit soc & tz
     req = bot.create_request(
         db,
-        queue_key="dept_ops",
+        queue_key="farm_egor",
         requester_tg_id="111",
         requester_tg_chat_id="111",
         requester_name="Buyer",

@@ -1435,7 +1435,7 @@ textarea.vauto { width: 100%; min-height: 38px; resize: none; overflow: hidden; 
 .req-share-created input { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 12.5px; }
 .req-share-list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 8px; }
 .req-share-list li { display: flex; justify-content: space-between; align-items: center; gap: 12px; flex-wrap: wrap; padding: 8px 12px; background: var(--subtle); border: 1px solid var(--line-light); border-radius: var(--radius-sm); }
-#dept-unresolved-requests { scroll-margin-top: 140px; }
+#farm-egor-unresolved-requests { scroll-margin-top: 140px; }
 .req-tab { padding: 7px 14px; border-radius: 7px; font-size: 13px; font-weight: 600; color: var(--muted); text-decoration: none; }
 .req-tab:hover { color: var(--text); text-decoration: none; }
 .req-tab.on { background: var(--card); color: var(--text); box-shadow: var(--shadow-sm); }

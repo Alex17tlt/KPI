@@ -20,7 +20,7 @@ from app.services.attachments import AttachmentHistory, attachment_upload, is_do
 from app.services.daily import open_custom_tasks, overdue_custom_tasks
 from app.services.departments import department_rules, list_departments
 from app.services.months import current_month, find_month, month_list, review_state, rules_of, safe_calc
-from app.services.dept_requests_stats import build_dept_requests_view
+from app.services.farm_egor_stats import build_farm_egor_view
 from app.services.slack_requests import build_requests_view, month_fulfilment_card, month_picker_state
 from app.services.visuals import metric_cards
 from app.web import (flash, form_dict, form_int, read_task_form, remember_admin_view, render,
@@ -109,15 +109,15 @@ def workspace(
         "picker": month_picker_state(month),
     }
     if dept.request_queue_key:
-        ctx["dept_requests_view"] = build_dept_requests_view(
+        ctx["farm_egor_view"] = build_farm_egor_view(
             db, queue_key=dept.request_queue_key,
             period=req_period, ref_date=req_date,
             date_from=req_from, date_to=req_to,
             status=dr_status, consumable_type=dr_cons,
             priority=dr_prio, tag=dr_tag, month_hint=month,
         )
-        ctx["dept_requests_title"] = f"Заявки · {dept.name}"
-        ctx["picker"] = month_picker_state(month, ctx["dept_requests_view"])
+        ctx["farm_egor_title"] = f"Заявки · {dept.name}"
+        ctx["picker"] = month_picker_state(month, ctx["farm_egor_view"])
     if rec is None:
         return render(request, "workspace.html", **ctx)
     rules = rules_of(rec)

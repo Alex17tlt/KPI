@@ -319,15 +319,15 @@ class SlackChannelSync(Base):
     updated_at: Mapped[str] = mapped_column(String(30), default=now_iso, onupdate=now_iso)
 
 
-class DeptRequest(Base):
-    """Structured department request submitted and fulfilled through the Telegram bot."""
-    __tablename__ = "dept_requests"
+class FarmEgorRequest(Base):
+    """Structured farm_egor request submitted and fulfilled through the Telegram bot."""
+    __tablename__ = "farm_egor_requests"
     __table_args__ = (
-        Index("idx_dept_requests_queue_created", "queue_key", "created_at"),
-        Index("idx_dept_requests_queue_status", "queue_key", "status"),
+        Index("idx_farm_egor_requests_queue_created", "queue_key", "created_at"),
+        Index("idx_farm_egor_requests_queue_status", "queue_key", "status"),
     )
     id: Mapped[int] = mapped_column(primary_key=True)
-    queue_key: Mapped[str] = mapped_column(String(40), index=True, default="dept_ops")
+    queue_key: Mapped[str] = mapped_column(String(40), index=True, default="farm_egor")
     department_id: Mapped[int | None] = mapped_column(
         ForeignKey("departments.id", ondelete="SET NULL"), nullable=True, index=True
     )
@@ -361,9 +361,9 @@ class DeptRequest(Base):
     updated_at: Mapped[float | None] = mapped_column(Float, nullable=True)
 
 
-class DeptRequestTgSession(Base):
-    """Persistent multi-step wizard state for the department requests Telegram bot."""
-    __tablename__ = "dept_req_tg_sessions"
+class FarmEgorTgSession(Base):
+    """Persistent multi-step wizard state for the farm_egor Telegram bot."""
+    __tablename__ = "farm_egor_tg_sessions"
     tg_user_id: Mapped[str] = mapped_column(String(32), primary_key=True)
     chat_id: Mapped[str] = mapped_column(String(32))
     flow: Mapped[str] = mapped_column(String(20))   # create | complete | cancel
