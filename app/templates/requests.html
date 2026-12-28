@@ -5,9 +5,6 @@
   <div>
     <h1>{{ 'Заявки' if source_tabs | length > 1 else 'Заявки баинга' }}</h1>
     <p class="muted small">{{ 'Единая статистика по всем очередям заявок компании.' if source_tabs | length > 1 else 'Количество и скорость решения заявок из Slack-чатов.' }}</p>
-    {% if active_tab == 'buying' and requests_invite_url %}
-    <p class="muted small">Ссылка без входа: <a href="{{ requests_invite_url }}">{{ requests_invite_url }}</a></p>
-    {% endif %}
   </div>
 </div>
 

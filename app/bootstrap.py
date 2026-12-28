@@ -149,6 +149,16 @@ def bootstrap(db: Session) -> None:
         db.rollback()
 
     try:
+        share_cols = {row[1] for row in db.execute(text("PRAGMA table_info(request_share_links)"))}
+        if share_cols and "token_raw" not in share_cols:
+            db.execute(text("ALTER TABLE request_share_links ADD COLUMN token_raw VARCHAR(200)"))
+            log.info("Добавлена колонка token_raw в request_share_links")
+        db.commit()
+    except Exception as e:
+        log.warning("Миграция колонок request_share_links: %s", e)
+        db.rollback()
+
+    try:
         changed = False
         for dept in db.scalars(select(Department)):
             updated = _without_accounting_inputs(dept.rules_json or {})

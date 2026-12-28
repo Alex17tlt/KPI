@@ -264,3 +264,10 @@ def test_magic_link_available_on_all_tabs_and_buying_share_works(dept_ui_env):
     r_panel = client.get(f"/s/requests/{token}/panel?req_from=2026-12-01&req_to=2026-12-31")
     assert r_panel.status_code == 200
     assert 'id="buying-requests"' in r_panel.text
+
+    # Re-opening /requests as admin still displays the exact active URL and no legacy invite banner
+    _login(client)
+    r_again = client.get("/requests")
+    assert r_again.status_code == 200
+    assert f"http://localhost:8000/s/requests/{token}" in r_again.text
+    assert "Ссылка без входа" not in r_again.text

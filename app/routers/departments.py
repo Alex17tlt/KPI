@@ -4,6 +4,7 @@ from pydantic import ValidationError
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
+from app.config import settings
 from app.db import get_db
 from app.engine import local_date, utcnow
 from app.engine.calendar import last_date
@@ -73,6 +74,7 @@ def department_month(request: Request, slug: str, month: str | None = None, stat
         )
         ctx["farm_egor_title"] = f"Заявки · {dept.name}"
         ctx["share_links"] = list_active_share_links(db, dept.request_queue_key) if user.is_founder else []
+        ctx["share_base_url"] = settings.BASE_URL
         ctx["created_share_url"] = request.session.pop("created_share_url", None)
         ctx["picker"] = month_picker_state(month, ctx["farm_egor_view"])
     if rec is None:

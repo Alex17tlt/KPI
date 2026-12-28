@@ -108,13 +108,14 @@ def create_share_link(
         queue_key=qk,
         label=clean_label,
         token_hash=token_hash,
+        token_raw=raw_token,
         created_by_id=user.id,
         expires_at=expires_at,
     ))
     db.commit()
     full_url = f"{settings.BASE_URL}/s/requests/{raw_token}"
     request.session["created_share_url"] = full_url
-    flash(request, "Ссылка создана. Скопируйте её сейчас — повторно она не показывается.")
+    flash(request, "Ссылка создана.")
     return RedirectResponse(safe_next, status_code=303)
 
 

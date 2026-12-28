@@ -5,7 +5,7 @@
     <div class="req-share-body">
       {% if created_share_url %}
       <div class="flash ok req-share-created">
-        <span>Новая ссылка (сохраните — показывается один раз):</span>
+        <span>Новая ссылка:</span>
         <input type="text" readonly value="{{ created_share_url }}" onclick="this.select()" aria-label="Созданная ссылка">
       </div>
       {% endif %}
@@ -25,13 +25,22 @@
       <ul class="req-share-list">
         {% for ln in share_links %}
         <li>
-          <div>
+          <div class="grow" style="min-width: 0;">
             <b>{{ ln.label }}</b>
             <span class="muted small">
               · создана {{ ln.created_at | msk }}
               {% if ln.expires_at %} · до {{ ln.expires_at | msk }}{% else %} · бессрочно{% endif %}
               {% if ln.last_used_at %} · посл. визит {{ ln.last_used_at | msk }}{% endif %}
             </span>
+            {% if ln.token_raw %}
+            {% set ln_url = (share_base_url | default('')) ~ '/s/requests/' ~ ln.token_raw %}
+            <div style="margin-top: 6px; display: flex; gap: 8px; align-items: center;">
+              <input type="text" readonly value="{{ ln_url }}" onclick="this.select()" aria-label="Ссылка {{ ln.label }}" style="font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 12.5px;">
+              <a href="{{ ln_url }}" target="_blank" rel="noopener" class="btn small-btn req-nowrap">Открыть</a>
+            </div>
+            {% else %}
+            <div class="muted small" style="margin-top: 4px;">Ссылка была создана до сохранения адреса — отзовите и создайте новую, чтобы видеть URL.</div>
+            {% endif %}
           </div>
           <form method="post" action="/requests/share/{{ ln.id }}/revoke" class="inline" onsubmit="return confirm('Отозвать ссылку? Она перестанет работать сразу.')">
             <input type="hidden" name="next_url" value="{{ share_next_url }}">

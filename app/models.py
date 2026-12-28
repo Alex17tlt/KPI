@@ -381,6 +381,7 @@ class RequestShareLink(Base):
     queue_key: Mapped[str] = mapped_column(String(40), index=True)
     label: Mapped[str] = mapped_column(String(200), default="")
     token_hash: Mapped[str] = mapped_column(String(64), unique=True, index=True)
+    token_raw: Mapped[str | None] = mapped_column(String(200), nullable=True, default=None)
     created_by_id: Mapped[int | None] = mapped_column(ForeignKey("users.id", ondelete="SET NULL"), nullable=True)
     created_at: Mapped[str] = mapped_column(String(30), default=now_iso)
     expires_at: Mapped[str | None] = mapped_column(String(30), nullable=True)

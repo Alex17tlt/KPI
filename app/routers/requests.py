@@ -19,7 +19,6 @@ from app.security import (
     optional_user,
     requests_invite_enabled,
     requests_invite_matches,
-    requests_invite_url,
     requests_url_without_invite,
     set_requests_guest_cookie,
 )
@@ -155,6 +154,7 @@ def requests_overview(
         "farm_egor_view": None,
         "farm_egor_title": _dept_tab_label(db),
         "share_links": [],
+        "share_base_url": settings.BASE_URL,
         "created_share_url": request.session.pop("created_share_url", None) if user is not None else None,
     }
     if active_tab == "buying":
@@ -162,8 +162,6 @@ def requests_overview(
             db, req_period, req_date, req_from, req_to, req_channel, req_handler,
         )
         ctx["requests_view"] = requests_view
-        if user is not None and user.is_admin:
-            ctx["requests_invite_url"] = requests_invite_url()
         if can_analyze_requests(request, user):
             ctx["can_analyze_requests"] = True
             ctx["requests_analysis"] = find_analysis(
@@ -313,6 +311,7 @@ def requests_panel(
                 "req_panel_url": "/requests/panel",
                 "user": user,
                 "share_links": list_active_share_links(db, qk) if user.is_founder else [],
+                "share_base_url": settings.BASE_URL,
                 "is_shared": False,
             },
             headers={"Cache-Control": "no-store"},

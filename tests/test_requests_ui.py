@@ -412,12 +412,12 @@ def test_requests_invite_link_grants_guest_access_without_account(ui_env):
     assert "/login" in dash.headers["location"]
 
 
-def test_admin_sees_requests_invite_link(ui_env):
+def test_admin_does_not_see_legacy_requests_invite_banner(ui_env):
     client, _s = ui_env
     _login(client, "admin@x.io")
     body = client.get("/requests").text
-    assert "Ссылка без входа" in body
-    assert "invite=test-requests-invite-secret" in body
+    assert "Ссылка без входа" not in body
+    assert "Публичная ссылка для просмотра (magic link)" in body
 
 
 def test_requests_guest_access_disabled_without_secret(ui_env, monkeypatch):
