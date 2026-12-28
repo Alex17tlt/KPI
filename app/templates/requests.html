@@ -1,13 +1,36 @@
 {% extends "base.html" %}
-{% block title %}Заявки баинга{% endblock %}
+{% block title %}Заявки{% endblock %}
 {% block content %}
 <div class="page-head">
   <div>
-    <h1>Заявки баинга</h1>
-    <p class="muted small">Количество и скорость решения заявок из Slack-чатов.</p>
+    <h1>Заявки</h1>
+    <p class="muted small">Единая статистика по всем очередям заявок компании.</p>
   </div>
 </div>
-{% set req_base = '/requests' %}
-{% set req_month = '' %}
-{% include "_sec_requests.html" %}
+
+<nav class="req-source-tabs" aria-label="Типы заявок">
+  {% for t in source_tabs %}
+  <a href="/requests{% if t.key != 'buying' %}?tab={{ t.key }}{% endif %}"
+     class="req-tab{{ ' on' if active_tab == t.key }}"
+     {% if active_tab == t.key %}aria-current="page"{% endif %}>{{ t.label }}</a>
+  {% endfor %}
+</nav>
+
+{% if active_tab == 'buying' %}
+  {% set req_base = '/requests' %}
+  {% set req_month = '' %}
+  {% include "_sec_requests.html" %}
+{% elif active_tab == 'dept' %}
+  {% set req_base = '/requests' %}
+  {% set req_month = '' %}
+  {% set req_tab = 'dept' %}
+  {% set req_panel_url = '/requests/panel' %}
+  {% set req_panel_open = true %}
+  {% include "_sec_dept_requests.html" %}
+{% elif active_tab == 'finance' %}
+  <section class="card">
+    <h2>Финансовые заявки</h2>
+    <p class="muted">Этот раздел подготовлен для переноса финансового бота (Telegram + Slack). Пока данные по финансовым заявкам ведутся отдельно.</p>
+  </section>
+{% endif %}
 {% endblock %}

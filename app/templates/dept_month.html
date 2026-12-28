@@ -14,6 +14,14 @@
 </div>
 
 {% if not rec %}
+{% if dept_requests_view %}
+  {% set req_base = '/d/' ~ dept.slug %}
+  {% set req_month = month %}
+  {% set req_tab = '' %}
+  {% set req_panel_url = '/requests/panel' %}
+  {% set req_panel_open = true %}
+  {% include "_sec_dept_requests.html" %}
+{% endif %}
 <section class="card">
   <h2>Месяц {{ month }} не открыт</h2>
   {% if user.is_founder %}

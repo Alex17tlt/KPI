@@ -1,0 +1,957 @@
+"""Telegram bot for structured department requests (single operator, long-polling).
+
+Follows the exact lifecycle pattern of `app.services.telegram`:
+`getUpdates` runs inside the FastAPI lifespan via `start_polling()` / `stop_polling()`.
+Wizard state is stored in `dept_req_tg_sessions` so restarts never lose drafts.
+"""
+from __future__ import annotations
+
+import asyncio
+import html
+import logging
+import time
+from typing import Any
+
+import httpx
+from sqlalchemy import select
+from sqlalchemy.orm import Session
+
+from app.config import settings
+from app.db import SessionLocal
+from app.models import Department, DeptRequest, DeptRequestTgSession
+from app.services.dept_request_fields import (
+    CONSUMABLE_TYPES,
+    PRIORITIES,
+    consumable_label,
+    format_completion_lines,
+    format_cost,
+    format_creation_lines,
+    priority_label,
+    status_label,
+    validate_ad_account_ids,
+    validate_ad_accounts_count,
+    validate_completion_data,
+    validate_cost,
+    validate_creation_data,
+    validate_soc_name,
+    validate_tag,
+    validate_target_soc,
+    validate_tz_currency,
+)
+
+log = logging.getLogger("kpi.dept_req_tg")
+
+_offset = 0
+_task: asyncio.Task | None = None
+
+_OPEN_STATUSES = ("new", "in_progress")
+_TERMINAL_STATUSES = ("done", "cancelled")
+
+_CB_MENU_CREATE = "dr:menu:create"
+_CB_MENU_MINE = "dr:menu:mine"
+_CB_MENU_ACTIVE = "dr:menu:active"
+_CB_WIZ_NEW_SOC = "dr:wiz:new_soc"
+_CB_WIZ_SKIP_TZ = "dr:wiz:skip_tz"
+_CB_WIZ_CONFIRM = "dr:wiz:confirm"
+_CB_WIZ_CANCEL = "dr:wiz:cancel"
+_CB_WIZ_SKIP_CANCEL_REASON = "dr:wiz:skip_reason"
+
+
+def enabled() -> bool:
+    return bool(settings.DEPT_REQ_TELEGRAM_BOT_TOKEN)
+
+
+def _with_db(db: Session | None, fn):
+    if db is not None:
+        return fn(db)
+    with SessionLocal() as session:
+        return fn(session)
+
+
+def _is_operator(tg_user_id: str | int) -> bool:
+    op = (settings.DEPT_REQ_OPERATOR_TG_ID or "").strip()
+    return bool(op) and str(tg_user_id) == op
+
+
+def _tg_user_name(user_obj: dict[str, Any] | None) -> str:
+    if not user_obj:
+        return ""
+    first = (user_obj.get("first_name") or "").strip()
+    last = (user_obj.get("last_name") or "").strip()
+    username = (user_obj.get("username") or "").strip()
+    full = " ".join(p for p in (first, last) if p).strip()
+    if full and username:
+        return f"{full} (@{username})"
+    return full or (f"@{username}" if username else str(user_obj.get("id") or ""))
+
+
+def _resolve_department_id(session: Session, queue_key: str) -> int | None:
+    dept = session.scalar(
+        select(Department.id)
+        .where(Department.request_queue_key == queue_key, Department.active.is_(True))
+        .limit(1)
+    )
+    return dept
+
+
+# ── Pure state-transition helpers (unit-testable without Telegram HTTP) ───────
+
+def create_request(
+    db: Session,
+    *,
+    queue_key: str,
+    requester_tg_id: str,
+    requester_tg_chat_id: str,
+    requester_name: str,
+    creation_data: dict[str, Any],
+    department_id: int | None = None,
+    now: float | None = None,
+) -> DeptRequest:
+    cleaned = validate_creation_data(creation_data)
+    ts = time.time() if now is None else float(now)
+    dept_id = department_id if department_id is not None else _resolve_department_id(db, queue_key)
+    req = DeptRequest(
+        queue_key=queue_key,
+        department_id=dept_id,
+        status="new",
+        requester_tg_id=str(requester_tg_id),
+        requester_tg_chat_id=str(requester_tg_chat_id),
+        requester_name=(requester_name or str(requester_tg_id))[:200],
+        tag=cleaned["tag"],
+        consumable_type=cleaned["consumable_type"],
+        priority=cleaned["priority"],
+        needs_new_soc=cleaned["needs_new_soc"],
+        ad_accounts_count=cleaned["ad_accounts_count"],
+        creation_data_json=cleaned,
+        completion_data_json={},
+        created_at=ts,
+        updated_at=ts,
+    )
+    db.add(req)
+    db.commit()
+    db.refresh(req)
+    return req
+
+
+def take_request(
+    db: Session,
+    req_id: int,
+    *,
+    operator_tg_id: str,
+    operator_name: str = "",
+    now: float | None = None,
+) -> DeptRequest:
+    req = db.get(DeptRequest, req_id)
+    if req is None:
+        raise ValueError("Заявка не найдена.")
+    if req.status != "new":
+        raise ValueError(f"Заявку #{req.id} нельзя взять в работу (статус: {status_label(req.status)}).")
+    ts = time.time() if now is None else float(now)
+    req.status = "in_progress"
+    req.operator_tg_id = str(operator_tg_id)
+    req.operator_name = (operator_name or str(operator_tg_id))[:200]
+    req.taken_at = ts
+    req.updated_at = ts
+    db.commit()
+    db.refresh(req)
+    return req
+
+
+def complete_request(
+    db: Session,
+    req_id: int,
+    *,
+    operator_tg_id: str,
+    operator_name: str = "",
+    completion_data: dict[str, Any],
+    now: float | None = None,
+) -> DeptRequest:
+    req = db.get(DeptRequest, req_id)
+    if req is None:
+        raise ValueError("Заявка не найдена.")
+    if req.status != "in_progress":
+        raise ValueError(f"Заявку #{req.id} нельзя завершить (статус: {status_label(req.status)}).")
+    cleaned = validate_completion_data(completion_data)
+    ts = time.time() if now is None else float(now)
+    if req.taken_at is None:
+        req.taken_at = ts
+    req.status = "done"
+    req.operator_tg_id = str(operator_tg_id)
+    req.operator_name = (operator_name or req.operator_name or str(operator_tg_id))[:200]
+    req.completion_data_json = cleaned
+    req.cost = cleaned["cost"]
+    req.resolved_at = ts
+    req.updated_at = ts
+    db.commit()
+    db.refresh(req)
+    return req
+
+
+def cancel_request(
+    db: Session,
+    req_id: int,
+    *,
+    actor_tg_id: str,
+    is_operator: bool,
+    reason: str = "",
+    now: float | None = None,
+) -> DeptRequest:
+    req = db.get(DeptRequest, req_id)
+    if req is None:
+        raise ValueError("Заявка не найдена.")
+    if req.status in _TERMINAL_STATUSES:
+        raise ValueError(f"Заявка #{req.id} уже закрыта (статус: {status_label(req.status)}).")
+    if is_operator:
+        if req.status not in _OPEN_STATUSES:
+            raise ValueError("Нельзя отменить заявку в текущем статусе.")
+    else:
+        if str(actor_tg_id) != req.requester_tg_id:
+            raise ValueError("Отменить чужую заявку нельзя.")
+        if req.status != "new":
+            raise ValueError("Заявку уже взяли в работу — отменить может только оператор.")
+    ts = time.time() if now is None else float(now)
+    req.status = "cancelled"
+    req.cancel_reason = (reason or "").strip()[:1000]
+    req.resolved_at = ts
+    req.updated_at = ts
+    db.commit()
+    db.refresh(req)
+    return req
+
+
+# ── Telegram Bot API transport ────────────────────────────────────────────────
+
+def _post(method: str, payload: dict[str, Any], timeout: float = 10) -> dict[str, Any] | None:
+    if not enabled():
+        return None
+    url = f"https://api.telegram.org/bot{settings.DEPT_REQ_TELEGRAM_BOT_TOKEN}/{method}"
+    try:
+        response = httpx.post(url, json=payload, timeout=timeout)
+        data = response.json()
+    except Exception:
+        log.exception("dept_req_tg %s failed", method)
+        return None
+    if not data.get("ok"):
+        desc = str(data.get("description") or "")
+        if "message is not modified" in desc.lower():
+            return data
+        log.warning("dept_req_tg %s rejected: %s", method, desc)
+        return None
+    return data
+
+
+def _send_message(
+    chat_id: str,
+    text: str,
+    *,
+    reply_markup: dict[str, Any] | None = None,
+) -> int | None:
+    payload: dict[str, Any] = {
+        "chat_id": chat_id,
+        "text": text[:4000],
+        "parse_mode": "HTML",
+        "disable_web_page_preview": True,
+    }
+    if reply_markup is not None:
+        payload["reply_markup"] = reply_markup
+    resp = _post("sendMessage", payload, timeout=10)
+    result = (resp or {}).get("result") or {}
+    msg_id = result.get("message_id")
+    return int(msg_id) if msg_id is not None else None
+
+
+def _edit_message(
+    chat_id: str,
+    message_id: int,
+    text: str,
+    *,
+    reply_markup: dict[str, Any] | None = None,
+) -> None:
+    payload: dict[str, Any] = {
+        "chat_id": chat_id,
+        "message_id": message_id,
+        "text": text[:4000],
+        "parse_mode": "HTML",
+        "disable_web_page_preview": True,
+        "reply_markup": reply_markup if reply_markup is not None else {"inline_keyboard": []},
+    }
+    _post("editMessageText", payload, timeout=10)
+
+
+def _answer_callback(callback_id: str, text: str = "", *, show_alert: bool = False) -> None:
+    payload: dict[str, Any] = {"callback_query_id": callback_id}
+    if text:
+        payload["text"] = text[:200]
+        payload["show_alert"] = show_alert
+    _post("answerCallbackQuery", payload, timeout=5)
+
+
+# ── Card formatting & keyboards ───────────────────────────────────────────────
+
+def _status_emoji(status: str) -> str:
+    return {"new": "🆕", "in_progress": "⏳", "done": "✅", "cancelled": "❌"}.get(status, "•")
+
+
+def format_request_card(req: DeptRequest, *, for_operator: bool = False) -> str:
+    esc = html.escape
+    urgent_tag = " · 🔥 <b>СРОЧНО</b>" if req.priority == "urgent" else ""
+    header = f"<b>Заявка #{req.id}</b>{urgent_tag}"
+    lines = [
+        header,
+        f"<b>Статус:</b> {_status_emoji(req.status)} {esc(status_label(req.status))}",
+    ]
+    if for_operator:
+        lines.append(f"<b>От:</b> {esc(req.requester_name or req.requester_tg_id)}")
+    elif req.operator_name:
+        lines.append(f"<b>Исполнитель:</b> {esc(req.operator_name)}")
+    lines.append("")
+    lines.extend(format_creation_lines(req.creation_data_json or {}))
+    if req.status == "done" and req.completion_data_json:
+        lines.append("")
+        lines.append("<b>Результат выполнения:</b>")
+        lines.extend(format_completion_lines(req.completion_data_json, currency=settings.DEPT_REQ_COST_CURRENCY))
+    if req.status == "cancelled" and req.cancel_reason:
+        lines.append("")
+        lines.append(f"<b>Причина отмены:</b> {esc(req.cancel_reason)}")
+    return "\n".join(lines)
+
+
+def _operator_markup(req: DeptRequest) -> dict[str, Any] | None:
+    if req.status == "new":
+        return {"inline_keyboard": [
+            [{"text": "🛠 Принять в работу", "callback_data": f"dr:take:{req.id}"}],
+            [{"text": "❌ Отменить", "callback_data": f"dr:cancel:{req.id}"}],
+        ]}
+    if req.status == "in_progress":
+        return {"inline_keyboard": [
+            [{"text": "✅ Завершить", "callback_data": f"dr:done:{req.id}"}],
+            [{"text": "❌ Отменить", "callback_data": f"dr:cancel:{req.id}"}],
+        ]}
+    return None
+
+
+def _requester_markup(req: DeptRequest) -> dict[str, Any] | None:
+    if req.status == "new":
+        return {"inline_keyboard": [
+            [{"text": "❌ Отменить заявку", "callback_data": f"dr:cancel:{req.id}"}],
+        ]}
+    return None
+
+
+def _sync_cards(req: DeptRequest) -> None:
+    if req.operator_tg_chat_id and req.operator_tg_message_id:
+        _edit_message(
+            req.operator_tg_chat_id,
+            req.operator_tg_message_id,
+            format_request_card(req, for_operator=True),
+            reply_markup=_operator_markup(req),
+        )
+    if req.requester_tg_chat_id and req.requester_tg_message_id:
+        _edit_message(
+            req.requester_tg_chat_id,
+            req.requester_tg_message_id,
+            format_request_card(req, for_operator=False),
+            reply_markup=_requester_markup(req),
+        )
+
+
+def _main_menu_markup(tg_user_id: str) -> dict[str, Any]:
+    rows = [
+        [{"text": "➕ Создать заявку", "callback_data": _CB_MENU_CREATE}],
+        [{"text": "📋 Мои заявки", "callback_data": _CB_MENU_MINE}],
+    ]
+    if _is_operator(tg_user_id):
+        rows.append([{"text": "🗂 Активные заявки", "callback_data": _CB_MENU_ACTIVE}])
+    return {"inline_keyboard": rows}
+
+
+def _send_main_menu(chat_id: str, tg_user_id: str) -> None:
+    dept_name = html.escape(settings.DEPT_REQ_DEPARTMENT_NAME)
+    _send_message(
+        chat_id,
+        f"<b>{dept_name}</b>\nВыберите действие:",
+        reply_markup=_main_menu_markup(tg_user_id),
+    )
+
+
+# ── Wizard session helpers ────────────────────────────────────────────────────
+
+def _set_session(
+    session: Session,
+    *,
+    tg_user_id: str,
+    chat_id: str,
+    flow: str,
+    step: str,
+    draft: dict[str, Any] | None = None,
+    target_request_id: int | None = None,
+    prompt_message_id: int | None = None,
+) -> DeptRequestTgSession:
+    wiz = session.get(DeptRequestTgSession, tg_user_id)
+    if wiz is None:
+        wiz = DeptRequestTgSession(
+            tg_user_id=tg_user_id,
+            chat_id=chat_id,
+            flow=flow,
+            step=step,
+            target_request_id=target_request_id,
+            draft_json=dict(draft or {}),
+            prompt_message_id=prompt_message_id,
+            updated_at=time.time(),
+        )
+        session.add(wiz)
+    else:
+        wiz.chat_id = chat_id
+        wiz.flow = flow
+        wiz.step = step
+        wiz.target_request_id = target_request_id
+        wiz.draft_json = dict(draft or {})
+        wiz.prompt_message_id = prompt_message_id
+        wiz.updated_at = time.time()
+    session.commit()
+    return wiz
+
+
+def _clear_session(session: Session, tg_user_id: str) -> None:
+    wiz = session.get(DeptRequestTgSession, tg_user_id)
+    if wiz is not None:
+        session.delete(wiz)
+        session.commit()
+
+
+# ── Wizard prompt helpers ─────────────────────────────────────────────────────
+
+def _prompt_create_step(session: Session, chat_id: str, tg_user_id: str, step: str, draft: dict[str, Any]) -> None:
+    if step == "tag":
+        msg_id = _send_message(chat_id, "<b>Шаг 1/6.</b> Введите <b>Тэг</b>:\n<i>(/cancel — отменить)</i>")
+    elif step == "target_soc":
+        msg_id = _send_message(
+            chat_id,
+            "<b>Шаг 2/6.</b> Введите <b>соц, на который шарить рекламный кабинет</b>:",
+            reply_markup={"inline_keyboard": [
+                [{"text": "🆕 Нет соца — нужен новый соц", "callback_data": _CB_WIZ_NEW_SOC}],
+                [{"text": "✖ Отмена", "callback_data": _CB_WIZ_CANCEL}],
+            ]},
+        )
+    elif step == "consumable_type":
+        buttons = [
+            [{"text": label, "callback_data": f"dr:wiz:cons:{key}"}]
+            for key, label in CONSUMABLE_TYPES
+        ]
+        buttons.append([{"text": "✖ Отмена", "callback_data": _CB_WIZ_CANCEL}])
+        msg_id = _send_message(
+            chat_id,
+            "<b>Шаг 3/6.</b> Выберите <b>вид расходника</b>:",
+            reply_markup={"inline_keyboard": buttons},
+        )
+    elif step == "ad_accounts_count":
+        msg_id = _send_message(
+            chat_id,
+            "<b>Шаг 4/6.</b> Введите <b>количество рекламных кабинетов</b> (целое число):",
+        )
+    elif step == "tz_currency":
+        msg_id = _send_message(
+            chat_id,
+            "<b>Шаг 5/6.</b> Укажите <b>тайм зону и валюту</b> (необязательно):",
+            reply_markup={"inline_keyboard": [
+                [{"text": "Пропустить →", "callback_data": _CB_WIZ_SKIP_TZ}],
+                [{"text": "✖ Отмена", "callback_data": _CB_WIZ_CANCEL}],
+            ]},
+        )
+    elif step == "priority":
+        buttons = [
+            [{"text": ("🔥 " if key == "urgent" else "") + label, "callback_data": f"dr:wiz:prio:{key}"}]
+            for key, label in PRIORITIES
+        ]
+        buttons.append([{"text": "✖ Отмена", "callback_data": _CB_WIZ_CANCEL}])
+        msg_id = _send_message(
+            chat_id,
+            "<b>Шаг 6/6.</b> Выберите <b>приоритет</b>:",
+            reply_markup={"inline_keyboard": buttons},
+        )
+    elif step == "confirm":
+        summary = "\n".join(["<b>Проверьте заявку перед отправкой:</b>", ""] + format_creation_lines(draft))
+        msg_id = _send_message(
+            chat_id,
+            summary,
+            reply_markup={"inline_keyboard": [
+                [{"text": "✅ Отправить заявку", "callback_data": _CB_WIZ_CONFIRM}],
+                [{"text": "✖ Отмена", "callback_data": _CB_WIZ_CANCEL}],
+            ]},
+        )
+    else:
+        return
+    _set_session(
+        session,
+        tg_user_id=tg_user_id,
+        chat_id=chat_id,
+        flow="create",
+        step=step,
+        draft=draft,
+        prompt_message_id=msg_id,
+    )
+
+
+def _prompt_complete_step(
+    session: Session,
+    chat_id: str,
+    tg_user_id: str,
+    req_id: int,
+    step: str,
+    draft: dict[str, Any],
+) -> None:
+    if step == "soc_name":
+        text = f"<b>Завершение заявки #{req_id} (1/3).</b>\nВведите <b>название соца</b>:\n<i>(/cancel — прервать)</i>"
+    elif step == "ad_account_ids":
+        text = f"<b>Завершение заявки #{req_id} (2/3).</b>\nВведите <b>ID рекламных кабинетов</b>:"
+    elif step == "cost":
+        cur = html.escape(settings.DEPT_REQ_COST_CURRENCY)
+        text = f"<b>Завершение заявки #{req_id} (3/3).</b>\nВведите <b>Cost</b> ({cur}, например 150 или 12,5):"
+    else:
+        return
+    msg_id = _send_message(
+        chat_id,
+        text,
+        reply_markup={"inline_keyboard": [[{"text": "✖ Прервать завершение", "callback_data": _CB_WIZ_CANCEL}]]},
+    )
+    _set_session(
+        session,
+        tg_user_id=tg_user_id,
+        chat_id=chat_id,
+        flow="complete",
+        step=step,
+        target_request_id=req_id,
+        draft=draft,
+        prompt_message_id=msg_id,
+    )
+
+
+def _list_requests_message(session: Session, chat_id: str, *, tg_user_id: str, active_only: bool) -> None:
+    queue_key = settings.DEPT_REQ_QUEUE_KEY
+    stmt = select(DeptRequest).where(DeptRequest.queue_key == queue_key)
+    if active_only:
+        stmt = stmt.where(DeptRequest.status.in_(_OPEN_STATUSES)).order_by(DeptRequest.created_at.asc()).limit(10)
+    else:
+        stmt = stmt.where(DeptRequest.requester_tg_id == tg_user_id).order_by(DeptRequest.created_at.desc()).limit(10)
+    rows = list(session.scalars(stmt))
+    if not rows:
+        _send_message(
+            chat_id,
+            "Активных заявок нет." if active_only else "У вас пока нет заявок.",
+            reply_markup=_main_menu_markup(tg_user_id),
+        )
+        return
+    if active_only:
+        for req in rows:
+            _send_message(
+                chat_id,
+                format_request_card(req, for_operator=True),
+                reply_markup=_operator_markup(req),
+            )
+        return
+    lines = ["<b>Ваши последние заявки:</b>", ""]
+    for req in rows:
+        prio = " 🔥" if req.priority == "urgent" else ""
+        cost_part = f" · {html.escape(format_cost(req.cost, settings.DEPT_REQ_COST_CURRENCY))}" if req.cost is not None else ""
+        lines.append(
+            f"{_status_emoji(req.status)} <b>#{req.id}</b>{prio} · {html.escape(req.tag)} · "
+            f"{html.escape(consumable_label(req.consumable_type))} ({req.ad_accounts_count} РК){cost_part} — "
+            f"{html.escape(status_label(req.status))}"
+        )
+    _send_message(chat_id, "\n".join(lines), reply_markup=_main_menu_markup(tg_user_id))
+
+
+# ── Update handlers ───────────────────────────────────────────────────────────
+
+def _finish_creation(session: Session, wiz: DeptRequestTgSession, user_name: str) -> None:
+    try:
+        req = create_request(
+            session,
+            queue_key=settings.DEPT_REQ_QUEUE_KEY,
+            requester_tg_id=wiz.tg_user_id,
+            requester_tg_chat_id=wiz.chat_id,
+            requester_name=user_name,
+            creation_data=wiz.draft_json or {},
+        )
+    except ValueError as exc:
+        _send_message(wiz.chat_id, f"Не удалось создать заявку: {html.escape(str(exc))}")
+        _clear_session(session, wiz.tg_user_id)
+        return
+
+    _clear_session(session, wiz.tg_user_id)
+
+    req_msg_id = _send_message(
+        req.requester_tg_chat_id,
+        format_request_card(req, for_operator=False),
+        reply_markup=_requester_markup(req),
+    )
+    if req_msg_id is not None:
+        req.requester_tg_message_id = req_msg_id
+
+    op_chat_id = (settings.DEPT_REQ_OPERATOR_TG_ID or "").strip()
+    if op_chat_id:
+        op_msg_id = _send_message(
+            op_chat_id,
+            format_request_card(req, for_operator=True),
+            reply_markup=_operator_markup(req),
+        )
+        if op_msg_id is not None:
+            req.operator_tg_chat_id = op_chat_id
+            req.operator_tg_message_id = op_msg_id
+    else:
+        log.warning("DEPT_REQ_OPERATOR_TG_ID is not set; request #%s was not delivered to an operator", req.id)
+    session.commit()
+
+
+def _finish_cancellation(session: Session, req_id: int, actor_tg_id: str, reason: str, chat_id: str) -> None:
+    is_op = _is_operator(actor_tg_id)
+    try:
+        req = cancel_request(session, req_id, actor_tg_id=actor_tg_id, is_operator=is_op, reason=reason)
+    except ValueError as exc:
+        _send_message(chat_id, html.escape(str(exc)))
+        return
+    _sync_cards(req)
+    esc = html.escape
+    reason_line = f"\nПричина: {esc(req.cancel_reason)}" if req.cancel_reason else ""
+    if is_op:
+        if req.requester_tg_chat_id:
+            _send_message(req.requester_tg_chat_id, f"❌ Заявка <b>#{req.id}</b> отменена оператором.{reason_line}")
+    else:
+        if req.operator_tg_chat_id:
+            _send_message(req.operator_tg_chat_id, f"❌ Заявка <b>#{req.id}</b> отменена автором.{reason_line}")
+
+
+def _handle_text_message(session: Session, message: dict[str, Any]) -> None:
+    chat_id = str((message.get("chat") or {}).get("id") or "")
+    user_obj = message.get("from") or {}
+    tg_user_id = str(user_obj.get("id") or chat_id)
+    text = (message.get("text") or "").strip()
+    if not chat_id or not text:
+        return
+
+    if text.startswith("/"):
+        cmd = text.split()[0].split("@", 1)[0].lower()
+        if cmd in ("/start", "/menu"):
+            _clear_session(session, tg_user_id)
+            _send_main_menu(chat_id, tg_user_id)
+            return
+        if cmd == "/new":
+            _prompt_create_step(session, chat_id, tg_user_id, "tag", {})
+            return
+        if cmd == "/cancel":
+            _clear_session(session, tg_user_id)
+            _send_message(chat_id, "Действие отменено.", reply_markup=_main_menu_markup(tg_user_id))
+            return
+        if cmd == "/my":
+            _list_requests_message(session, chat_id, tg_user_id=tg_user_id, active_only=False)
+            return
+        if cmd == "/active" and _is_operator(tg_user_id):
+            _list_requests_message(session, chat_id, tg_user_id=tg_user_id, active_only=True)
+            return
+
+    wiz = session.get(DeptRequestTgSession, tg_user_id)
+    if wiz is None:
+        _send_main_menu(chat_id, tg_user_id)
+        return
+
+    draft = dict(wiz.draft_json or {})
+
+    if wiz.flow == "create":
+        if wiz.step == "tag":
+            try:
+                draft["tag"] = validate_tag(text)
+            except ValueError as exc:
+                _send_message(chat_id, html.escape(str(exc)))
+                return
+            _prompt_create_step(session, chat_id, tg_user_id, "target_soc", draft)
+        elif wiz.step == "target_soc":
+            try:
+                target_soc, needs_new = validate_target_soc(text, needs_new_soc=False)
+            except ValueError as exc:
+                _send_message(chat_id, html.escape(str(exc)))
+                return
+            draft["target_soc"] = target_soc
+            draft["needs_new_soc"] = needs_new
+            _prompt_create_step(session, chat_id, tg_user_id, "consumable_type", draft)
+        elif wiz.step == "ad_accounts_count":
+            try:
+                draft["ad_accounts_count"] = validate_ad_accounts_count(text)
+            except ValueError as exc:
+                _send_message(chat_id, html.escape(str(exc)))
+                return
+            _prompt_create_step(session, chat_id, tg_user_id, "tz_currency", draft)
+        elif wiz.step == "tz_currency":
+            try:
+                draft["tz_currency"] = validate_tz_currency(text)
+            except ValueError as exc:
+                _send_message(chat_id, html.escape(str(exc)))
+                return
+            _prompt_create_step(session, chat_id, tg_user_id, "priority", draft)
+        else:
+            _send_message(chat_id, "Пожалуйста, используйте кнопки выше или /cancel для отмены.")
+        return
+
+    if wiz.flow == "complete" and wiz.target_request_id is not None:
+        if not _is_operator(tg_user_id):
+            _clear_session(session, tg_user_id)
+            _send_message(chat_id, "Завершать заявки может только оператор.")
+            return
+        req_id = wiz.target_request_id
+        if wiz.step == "soc_name":
+            try:
+                draft["soc_name"] = validate_soc_name(text)
+            except ValueError as exc:
+                _send_message(chat_id, html.escape(str(exc)))
+                return
+            _prompt_complete_step(session, chat_id, tg_user_id, req_id, "ad_account_ids", draft)
+        elif wiz.step == "ad_account_ids":
+            try:
+                draft["ad_account_ids"] = validate_ad_account_ids(text)
+            except ValueError as exc:
+                _send_message(chat_id, html.escape(str(exc)))
+                return
+            _prompt_complete_step(session, chat_id, tg_user_id, req_id, "cost", draft)
+        elif wiz.step == "cost":
+            try:
+                draft["cost"] = validate_cost(text)
+            except ValueError as exc:
+                _send_message(chat_id, html.escape(str(exc)))
+                return
+            try:
+                req = complete_request(
+                    session,
+                    req_id,
+                    operator_tg_id=tg_user_id,
+                    operator_name=_tg_user_name(user_obj),
+                    completion_data=draft,
+                )
+            except ValueError as exc:
+                _clear_session(session, tg_user_id)
+                _send_message(chat_id, html.escape(str(exc)))
+                return
+            _clear_session(session, tg_user_id)
+            _sync_cards(req)
+            if req.requester_tg_chat_id:
+                summary = "\n".join(
+                    [f"✅ Заявка <b>#{req.id}</b> выполнена!", ""]
+                    + format_completion_lines(req.completion_data_json, currency=settings.DEPT_REQ_COST_CURRENCY)
+                )
+                _send_message(req.requester_tg_chat_id, summary)
+            _send_message(chat_id, f"✅ Заявка <b>#{req.id}</b> завершена.")
+        return
+
+    if wiz.flow == "cancel" and wiz.target_request_id is not None:
+        req_id = wiz.target_request_id
+        _clear_session(session, tg_user_id)
+        _finish_cancellation(session, req_id, tg_user_id, text, chat_id)
+
+
+def _handle_callback(session: Session, cb: dict[str, Any]) -> None:
+    cb_id = str(cb.get("id") or "")
+    data = str(cb.get("data") or "")
+    user_obj = cb.get("from") or {}
+    tg_user_id = str(user_obj.get("id") or "")
+    user_name = _tg_user_name(user_obj)
+    msg = cb.get("message") or {}
+    chat_id = str((msg.get("chat") or {}).get("id") or tg_user_id)
+
+    if data == _CB_MENU_CREATE:
+        _answer_callback(cb_id)
+        _prompt_create_step(session, chat_id, tg_user_id, "tag", {})
+        return
+
+    if data == _CB_MENU_MINE:
+        _answer_callback(cb_id)
+        _list_requests_message(session, chat_id, tg_user_id=tg_user_id, active_only=False)
+        return
+
+    if data == _CB_MENU_ACTIVE:
+        if not _is_operator(tg_user_id):
+            _answer_callback(cb_id, "Доступно только оператору.", show_alert=True)
+            return
+        _answer_callback(cb_id)
+        _list_requests_message(session, chat_id, tg_user_id=tg_user_id, active_only=True)
+        return
+
+    if data == _CB_WIZ_CANCEL:
+        _clear_session(session, tg_user_id)
+        _answer_callback(cb_id, "Отменено")
+        _send_message(chat_id, "Действие отменено.", reply_markup=_main_menu_markup(tg_user_id))
+        return
+
+    # Creation wizard callbacks
+    if data.startswith("dr:wiz:"):
+        wiz = session.get(DeptRequestTgSession, tg_user_id)
+        if wiz is None:
+            _answer_callback(cb_id, "Сессия истекла. Начните заново: /start", show_alert=True)
+            return
+        draft = dict(wiz.draft_json or {})
+
+        if data == _CB_WIZ_NEW_SOC and wiz.flow == "create" and wiz.step == "target_soc":
+            draft["target_soc"] = ""
+            draft["needs_new_soc"] = True
+            _answer_callback(cb_id)
+            _prompt_create_step(session, chat_id, tg_user_id, "consumable_type", draft)
+            return
+        if data.startswith("dr:wiz:cons:") and wiz.flow == "create" and wiz.step == "consumable_type":
+            key = data.split(":", 3)[3]
+            draft["consumable_type"] = key
+            _answer_callback(cb_id)
+            _prompt_create_step(session, chat_id, tg_user_id, "ad_accounts_count", draft)
+            return
+        if data == _CB_WIZ_SKIP_TZ and wiz.flow == "create" and wiz.step == "tz_currency":
+            draft["tz_currency"] = ""
+            _answer_callback(cb_id)
+            _prompt_create_step(session, chat_id, tg_user_id, "priority", draft)
+            return
+        if data.startswith("dr:wiz:prio:") and wiz.flow == "create" and wiz.step == "priority":
+            key = data.split(":", 3)[3]
+            draft["priority"] = key
+            _answer_callback(cb_id)
+            _prompt_create_step(session, chat_id, tg_user_id, "confirm", draft)
+            return
+        if data == _CB_WIZ_CONFIRM and wiz.flow == "create" and wiz.step == "confirm":
+            _answer_callback(cb_id, "Отправляем…")
+            _finish_creation(session, wiz, user_name)
+            return
+        if data == _CB_WIZ_SKIP_CANCEL_REASON and wiz.flow == "cancel" and wiz.target_request_id is not None:
+            req_id = wiz.target_request_id
+            _clear_session(session, tg_user_id)
+            _answer_callback(cb_id)
+            _finish_cancellation(session, req_id, tg_user_id, "", chat_id)
+            return
+
+        _answer_callback(cb_id)
+        return
+
+    # Request action callbacks: dr:take:<id>, dr:done:<id>, dr:cancel:<id>
+    parts = data.split(":")
+    if len(parts) == 3 and parts[0] == "dr" and parts[2].isdigit():
+        action, req_id = parts[1], int(parts[2])
+        if action == "take":
+            if not _is_operator(tg_user_id):
+                _answer_callback(cb_id, "Принимать заявки может только оператор.", show_alert=True)
+                return
+            try:
+                req = take_request(session, req_id, operator_tg_id=tg_user_id, operator_name=user_name)
+            except ValueError as exc:
+                _answer_callback(cb_id, str(exc), show_alert=True)
+                return
+            _answer_callback(cb_id, "Принято в работу")
+            _sync_cards(req)
+            if req.requester_tg_chat_id:
+                _send_message(
+                    req.requester_tg_chat_id,
+                    f"⏳ Заявка <b>#{req.id}</b> принята в работу ({html.escape(req.operator_name)}).",
+                )
+            return
+
+        if action == "done":
+            if not _is_operator(tg_user_id):
+                _answer_callback(cb_id, "Завершать заявки может только оператор.", show_alert=True)
+                return
+            req = session.get(DeptRequest, req_id)
+            if req is None:
+                _answer_callback(cb_id, "Заявка не найдена.", show_alert=True)
+                return
+            if req.status != "in_progress":
+                _answer_callback(cb_id, f"Нельзя завершить (статус: {status_label(req.status)}).", show_alert=True)
+                return
+            _answer_callback(cb_id)
+            _prompt_complete_step(session, chat_id, tg_user_id, req_id, "soc_name", {})
+            return
+
+        if action == "cancel":
+            req = session.get(DeptRequest, req_id)
+            if req is None:
+                _answer_callback(cb_id, "Заявка не найдена.", show_alert=True)
+                return
+            is_op = _is_operator(tg_user_id)
+            if req.status in _TERMINAL_STATUSES:
+                _answer_callback(cb_id, "Заявка уже закрыта.", show_alert=True)
+                return
+            if not is_op and (tg_user_id != req.requester_tg_id or req.status != "new"):
+                _answer_callback(cb_id, "Отменить эту заявку может только оператор.", show_alert=True)
+                return
+            _answer_callback(cb_id)
+            msg_id = _send_message(
+                chat_id,
+                f"Укажите причину отмены заявки <b>#{req.id}</b> (необязательно):",
+                reply_markup={"inline_keyboard": [
+                    [{"text": "Пропустить и отменить", "callback_data": _CB_WIZ_SKIP_CANCEL_REASON}],
+                    [{"text": "Назад", "callback_data": _CB_WIZ_CANCEL}],
+                ]},
+            )
+            _set_session(
+                session,
+                tg_user_id=tg_user_id,
+                chat_id=chat_id,
+                flow="cancel",
+                step="reason",
+                target_request_id=req_id,
+                draft={},
+                prompt_message_id=msg_id,
+            )
+            return
+
+    _answer_callback(cb_id)
+
+
+def handle_update(update: dict[str, Any], db: Session | None = None) -> None:
+    """Process one Telegram Update (`message` or `callback_query`)."""
+    def apply(session: Session) -> None:
+        if "callback_query" in update and isinstance(update["callback_query"], dict):
+            _handle_callback(session, update["callback_query"])
+        elif "message" in update and isinstance(update["message"], dict):
+            _handle_text_message(session, update["message"])
+
+    _with_db(db, apply)
+
+
+# ── Long-polling lifecycle ────────────────────────────────────────────────────
+
+def _consume(data: dict[str, Any] | None) -> None:
+    global _offset
+    if not data:
+        return
+    for update in data.get("result") or []:
+        _offset = max(_offset, int(update["update_id"]) + 1)
+        try:
+            handle_update(update)
+        except Exception:
+            log.exception("dept_req_tg update failed")
+
+
+async def _poll() -> None:
+    await asyncio.to_thread(_post, "deleteWebhook", {})
+    while True:
+        data = await asyncio.to_thread(
+            _post,
+            "getUpdates",
+            {"offset": _offset, "timeout": 25, "allowed_updates": ["message", "callback_query"]},
+            35,
+        )
+        if data is None:
+            await asyncio.sleep(3)
+            continue
+        await asyncio.to_thread(_consume, data)
+
+
+def start_polling() -> None:
+    global _task
+    if not enabled() or _task is not None:
+        return
+    _task = asyncio.create_task(_poll())
+    log.info("dept_req_tg polling started")
+
+
+async def stop_polling() -> None:
+    global _task
+    if _task is None:
+        return
+    _task.cancel()
+    try:
+        await _task
+    except asyncio.CancelledError:
+        pass
+    _task = None

@@ -1,0 +1,374 @@
+{% set dv = dept_requests_view %}
+{% set base = req_base | default('/requests') %}
+{% set panel_url = req_panel_url | default('/requests/panel') %}
+{% set st = dv.stats %}
+{% set shared = is_shared | default(false) %}
+{% macro dq_url(date_from=dv.date_from, date_to=dv.date_to, status=dv.status, cons=dv.consumable_type, prio=dv.priority, tag=dv.tag) -%}
+  {{- base -}}?{%- if req_tab %}tab={{ req_tab | urlencode }}&amp;{% endif %}{%- if req_month %}month={{ req_month | urlencode }}&amp;{% endif -%}req_from={{ date_from | urlencode }}&amp;req_to={{ date_to | urlencode }}{% if status %}&amp;dr_status={{ status | urlencode }}{% endif %}{% if cons %}&amp;dr_cons={{ cons | urlencode }}{% endif %}{% if prio %}&amp;dr_prio={{ prio | urlencode }}{% endif %}{% if tag %}&amp;dr_tag={{ tag | urlencode }}{% endif %}
+{%- endmacro %}
+
+<details class="card req-panel" id="dept-requests" aria-labelledby="dept-req-panel-title"
+         data-req-panel-url="{{ panel_url }}" data-req-base="{{ base }}"
+         data-req-month="{{ req_month or '' }}" data-req-tab="{{ req_tab or '' }}"
+         {{ 'open' if req_panel_open | default(shared) }}>
+  <summary class="h2" id="dept-req-panel-title">{{ dept_requests_title | default('Статистика по заявкам отдела') }}</summary>
+  <div class="req-panel-body">
+    <p class="muted small req-range">
+      {{ dv.range_label }}{% if dv.consumable_type %} · фильтр по расходнику{% endif %}{% if dv.priority %} · фильтр по приоритету{% endif %}{% if dv.tag %} · фильтр по тэгу{% endif %}{% if dv.status %} · фильтр по статусу{% endif %}
+    </p>
+
+    <form method="get" action="{{ base }}" class="req-filters" aria-label="Фильтры заявок отдела">
+      {% if req_tab %}<input type="hidden" name="tab" value="{{ req_tab }}">{% endif %}
+      {% if req_month %}<input type="hidden" name="month" value="{{ req_month }}">{% endif %}
+
+      <div class="req-date-nav">
+        <a class="btn req-step" href="{{ dq_url(date_from=dv.prev_from, date_to=dv.prev_to) }}" aria-label="Предыдущий период">←</a>
+        <div class="pk-wrap pk-range" data-range-picker data-range-nav="panel">
+          <input type="hidden" name="req_from" value="{{ dv.date_from }}">
+          <input type="hidden" name="req_to" value="{{ dv.date_to }}">
+          <button type="button" class="pk-trigger" aria-haspopup="dialog" aria-expanded="false" aria-label="Период заявок">
+            <span class="pk-trigger-main">
+              <svg class="pk-ico" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <rect x="2" y="3" width="12" height="11" rx="2"/><path d="M2 6.5h12M5.5 1.5v3M10.5 1.5v3"/>
+              </svg>
+              <span class="pk-trigger-text">{{ dv.range_label }}</span>
+            </span>
+            <svg class="pk-chev" viewBox="0 0 12 8" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M1 1.5 6 6.5 11 1.5"/></svg>
+          </button>
+          <div class="pk-menu pk-cal" role="dialog" hidden></div>
+        </div>
+        <a class="btn req-step" href="{{ dq_url(date_from=dv.next_from, date_to=dv.next_to) }}" aria-label="Следующий период">→</a>
+      </div>
+
+      <div class="req-range-shortcuts" aria-label="Быстрый период">
+        <a class="req-tab" href="{{ dq_url(date_from=dv.today, date_to=dv.today) }}">Сегодня</a>
+        <a class="req-tab" href="{{ dq_url(date_from=dv.week_from, date_to=dv.week_to) }}">Эта неделя</a>
+        <a class="req-tab" href="{{ dq_url(date_from=dv.month_from, date_to=dv.month_to) }}">Этот месяц</a>
+      </div>
+
+      <select name="dr_status" aria-label="Статус" onchange="this.form.submit()">
+        <option value="">Все статусы</option>
+        {% for k, label in dv.status_options %}
+        <option value="{{ k }}"{{ ' selected' if k == dv.status }}>{{ label }}</option>
+        {% endfor %}
+      </select>
+
+      <select name="dr_cons" aria-label="Вид расходника" onchange="this.form.submit()">
+        <option value="">Все расходники</option>
+        {% for k, label in dv.consumable_options %}
+        <option value="{{ k }}"{{ ' selected' if k == dv.consumable_type }}>{{ label }}</option>
+        {% endfor %}
+      </select>
+
+      <select name="dr_prio" aria-label="Приоритет" onchange="this.form.submit()">
+        <option value="">Любой приоритет</option>
+        {% for k, label in dv.priority_options %}
+        <option value="{{ k }}"{{ ' selected' if k == dv.priority }}>{{ label }}</option>
+        {% endfor %}
+      </select>
+
+      <select name="dr_tag" aria-label="Тэг" onchange="this.form.submit()">
+        <option value="">Все тэги</option>
+        {% for t in dv.tag_options %}
+        <option value="{{ t }}"{{ ' selected' if t == dv.tag }}>{{ t }}</option>
+        {% endfor %}
+      </select>
+    </form>
+
+    <div class="stats req-stats">
+      <div class="stat-main"><b>{{ st.created_count }}</b><span>Создано за период</span></div>
+      <div class="stat-main"><b>{{ st.done_count }}</b><span>Завершено за период</span></div>
+      <div><b>{{ st.total_accounts }}</b><span>Выдано РК</span></div>
+      <div><b>{{ st.total_cost_label }}</b><span>Общий cost{% if st.avg_cost_per_account is not none %} · {{ st.avg_cost_per_account_label }}/РК{% endif %}</span></div>
+      <div><b>{{ st.median_take_seconds | dur }}</b><span>Медиана взятия в работу</span></div>
+      <div><b>{{ st.median_resolution_seconds | dur }}</b><span>Медиана решения</span></div>
+      <a class="req-stat-link" href="#dept-unresolved-requests">
+        <b>{{ st.open_count }}</b>
+        <span>Открыто сейчас{% if st.urgent_open_count %} ({{ st.urgent_open_count }} срочн.){% endif %}</span>
+      </a>
+    </div>
+
+    <div class="req-charts">
+      {% set vc = dv.volume_chart %}
+      <figure class="req-chart-card">
+        <div class="req-chart-head">
+          <h3>Количество заявок</h3>
+          <span class="req-chart-meta muted small">по {{ 'часам' if dv.bucket_unit == 'hour' else ('неделям' if dv.bucket_unit == 'week' else 'дням') }}</span>
+        </div>
+        <div class="req-chart-wrap" data-req-chart>
+          <svg viewBox="0 0 {{ vc.svg_w }} {{ vc.svg_h }}" class="req-svg" role="img" aria-label="Количество заявок за {{ dv.range_label }}">
+            {% for t in vc.ticks %}
+              <line x1="{{ vc.left }}" y1="{{ t.y }}" x2="{{ vc.right }}" y2="{{ t.y }}" class="req-grid"/>
+              <text x="{{ vc.left - 8 }}" y="{{ t.y + 4 }}" text-anchor="end" class="req-axis">{{ t.label }}</text>
+            {% endfor %}
+            {% for b in vc.bars %}
+              <g class="req-bar-group" tabindex="0"
+                 data-tip-title="{{ b.full_label }}"
+                 data-tip-val="{{ b.created_count }}"
+                 data-tip-sub="создано · завершено: {{ b.done_count }}">
+                {% if b.path %}<path d="{{ b.path }}" class="req-bar"/>{% endif %}
+                {% if b.show_peak %}<text x="{{ b.cx }}" y="{{ b.y - 6 }}" text-anchor="middle" class="req-val">{{ b.created_count }}</text>{% endif %}
+                {% if b.show_x %}<text x="{{ b.cx }}" y="{{ vc.bottom + 18 }}" text-anchor="middle" class="req-axis">{{ b.label }}</text>{% endif %}
+                <rect x="{{ b.hit_x }}" y="{{ vc.top }}" width="{{ b.hit_w }}" height="{{ vc.bottom - vc.top }}" class="req-hit"/>
+              </g>
+            {% endfor %}
+          </svg>
+          <div class="req-tooltip" role="status" aria-live="polite" hidden></div>
+          {% if not vc.has_data %}<p class="req-empty-note muted small">Нет поступивших заявок за выбранный период.</p>{% endif %}
+        </div>
+      </figure>
+
+      {% set sc = dv.speed_chart %}
+      <figure class="req-chart-card">
+        <div class="req-chart-head">
+          <h3>Медиана времени решения</h3>
+          <span class="muted small">по дате завершения</span>
+        </div>
+        <div class="req-chart-wrap" data-req-chart>
+          <svg viewBox="0 0 {{ sc.svg_w }} {{ sc.svg_h }}" class="req-svg" role="img" aria-label="Время решения заявок за {{ dv.range_label }}">
+            {% for t in sc.ticks %}
+              <line x1="{{ sc.left }}" y1="{{ t.y }}" x2="{{ sc.right }}" y2="{{ t.y }}" class="req-grid"/>
+              <text x="{{ sc.left - 8 }}" y="{{ t.y + 4 }}" text-anchor="end" class="req-axis">{{ t.label }}</text>
+            {% endfor %}
+            {% for b in sc.bars %}
+              <g class="req-bar-group" tabindex="0"
+                 data-tip-title="{{ b.full_label }}"
+                 data-tip-val="{{ b.median_resolution_seconds | dur }}"
+                 data-tip-sub="{% if b.done_count %}завершено: {{ b.done_count }}{% else %}завершений не было{% endif %}">
+                {% if b.path %}<path d="{{ b.path }}" class="req-bar"/>{% endif %}
+                {% if b.show_peak %}<text x="{{ b.cx }}" y="{{ b.y - 6 }}" text-anchor="middle" class="req-val">{{ b.median_resolution_seconds | dur }}</text>{% endif %}
+                {% if b.show_x %}<text x="{{ b.cx }}" y="{{ sc.bottom + 18 }}" text-anchor="middle" class="req-axis">{{ b.label }}</text>{% endif %}
+                <rect x="{{ b.hit_x }}" y="{{ sc.top }}" width="{{ b.hit_w }}" height="{{ sc.bottom - sc.top }}" class="req-hit"/>
+              </g>
+            {% endfor %}
+          </svg>
+          <div class="req-tooltip" role="status" aria-live="polite" hidden></div>
+          {% if not sc.has_data %}<p class="req-empty-note muted small">Нет завершённых заявок за выбранный период.</p>{% endif %}
+        </div>
+      </figure>
+    </div>
+
+    <div class="req-breakdowns">
+      <div class="req-breakdown-card">
+        <h3>По виду расходника</h3>
+        {% if dv.by_consumable %}
+        <ul class="req-meter-list">
+          {% for item in dv.by_consumable %}
+          <li>
+            <div class="req-meter-top">
+              <span class="req-meter-name">{{ item.name }}</span>
+              <span class="req-meter-val"><b>{{ item.count }}</b>{% if item.accounts %} <span class="muted small">· {{ item.accounts }} РК{% if item.cost_label %} · {{ item.cost_label }}{% endif %}</span>{% endif %}</span>
+            </div>
+            <div class="req-meter-track"><span class="req-meter-fill" style="width: {{ item.bar_pct }}%"></span></div>
+          </li>
+          {% endfor %}
+        </ul>
+        {% else %}<p class="muted small">Нет данных за этот период.</p>{% endif %}
+      </div>
+
+      <div class="req-breakdown-card">
+        <h3>По приоритету</h3>
+        {% if dv.by_priority %}
+        <ul class="req-meter-list">
+          {% for item in dv.by_priority %}
+          <li>
+            <div class="req-meter-top">
+              <span class="req-meter-name">{{ item.name }}</span>
+              <span class="req-meter-val"><b>{{ item.count }}</b>{% if item.accounts %} <span class="muted small">· {{ item.accounts }} РК{% if item.cost_label %} · {{ item.cost_label }}{% endif %}</span>{% endif %}</span>
+            </div>
+            <div class="req-meter-track"><span class="req-meter-fill" style="width: {{ item.bar_pct }}%"></span></div>
+          </li>
+          {% endfor %}
+        </ul>
+        {% else %}<p class="muted small">Нет данных за этот период.</p>{% endif %}
+      </div>
+
+      <div class="req-breakdown-card">
+        <h3>По тэгам</h3>
+        {% if dv.by_tag %}
+        <ul class="req-meter-list">
+          {% for item in dv.by_tag %}
+          <li>
+            <div class="req-meter-top">
+              <span class="req-meter-name">{{ item.name }}</span>
+              <span class="req-meter-val"><b>{{ item.count }}</b>{% if item.accounts %} <span class="muted small">· {{ item.accounts }} РК{% if item.cost_label %} · {{ item.cost_label }}{% endif %}</span>{% endif %}</span>
+            </div>
+            <div class="req-meter-track"><span class="req-meter-fill" style="width: {{ item.bar_pct }}%"></span></div>
+          </li>
+          {% endfor %}
+        </ul>
+        {% else %}<p class="muted small">Нет данных за этот период.</p>{% endif %}
+      </div>
+
+      <div class="req-breakdown-card">
+        <h3>По статусу</h3>
+        {% if dv.by_status %}
+        <ul class="req-meter-list">
+          {% for item in dv.by_status %}
+          <li>
+            <div class="req-meter-top">
+              <span class="req-meter-name">{{ item.name }}</span>
+              <span class="req-meter-val"><b>{{ item.count }}</b></span>
+            </div>
+            <div class="req-meter-track"><span class="req-meter-fill" style="width: {{ item.bar_pct }}%"></span></div>
+          </li>
+          {% endfor %}
+        </ul>
+        {% else %}<p class="muted small">Нет данных за этот период.</p>{% endif %}
+      </div>
+    </div>
+
+    <details class="req-unresolved-fold{{ ' is-clear' if not dv.open_requests }}" id="dept-unresolved-requests">
+      <summary>
+        {% if dv.open_requests %}
+        <svg class="req-fold-ico" viewBox="0 0 16 16" aria-hidden="true"><path d="M8 2 14.5 13.5h-13L8 2Z" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linejoin="round"/><path d="M8 6.4v3.4" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/><circle cx="8" cy="11.6" r=".85" fill="currentColor"/></svg>
+        {% else %}
+        <svg class="req-fold-ico" viewBox="0 0 16 16" aria-hidden="true"><circle cx="8" cy="8" r="6.25" fill="none" stroke="currentColor" stroke-width="1.4"/><path d="M5.2 8.2 7.1 10.1 11 6" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></svg>
+        {% endif %}
+        <span class="req-unresolved-title">Открытые заявки</span>
+        <span class="count-pill{{ ' count-warn' if dv.open_requests else '' }}">{{ dv.open_requests | length }}</span>
+        <span class="req-fold-hint"></span>
+      </summary>
+      <div class="req-unresolved-body">
+        {% if dv.open_requests %}
+        <div class="scroll">
+          <table class="req-table">
+            <thead>
+              <tr>
+                <th>#</th>
+                <th>Дата</th>
+                <th class="num">Возраст</th>
+                <th>Приоритет</th>
+                <th>Статус</th>
+                <th>Тэг</th>
+                <th>Соц</th>
+                <th>Расходник</th>
+                <th class="num">РК</th>
+                <th>TZ &amp; валюта</th>
+                <th>Автор</th>
+              </tr>
+            </thead>
+            <tbody>
+            {% for r in dv.open_requests %}
+              <tr>
+                <td class="req-nowrap">#{{ r.id }}</td>
+                <td class="req-nowrap">{{ r.created_label }}</td>
+                <td class="num req-nowrap">{{ r.age_seconds | dur }}</td>
+                <td class="req-nowrap">
+                  <span class="vstate {{ 'vstate-bad' if r.is_urgent else '' }}">{{ 'Срочный' if r.is_urgent else 'Обычный' }}</span>
+                </td>
+                <td class="req-nowrap"><span class="vstate {{ 'vstate-warn' if r.status == 'in_progress' else '' }}">{{ r.status_label }}</span></td>
+                <td class="req-nowrap">{{ r.tag }}</td>
+                <td class="req-text-cell">{% if r.needs_new_soc %}<span class="vstate vstate-warn">Новый соц</span>{% else %}{{ r.soc_display }}{% endif %}</td>
+                <td class="req-nowrap">{{ r.consumable_label }}</td>
+                <td class="num req-nowrap">{{ r.ad_accounts_count }}</td>
+                <td class="req-nowrap">{{ r.tz_currency or '—' }}</td>
+                <td class="req-nowrap">{{ r.requester_name }}</td>
+              </tr>
+            {% endfor %}
+            </tbody>
+          </table>
+        </div>
+        {% else %}<p class="muted small req-no-open">Открытых заявок нет ✓</p>{% endif %}
+      </div>
+    </details>
+
+    <details class="req-recent-fold" id="dept-recent-requests">
+      <summary>Последние заявки <span class="muted">({{ dv.recent | length }})</span></summary>
+      {% if dv.recent %}
+      <div class="scroll">
+        <table class="req-table">
+          <thead>
+            <tr>
+              <th>#</th>
+              <th>Дата</th>
+              <th>Приоритет</th>
+              <th>Тэг</th>
+              <th>Соц (запрос)</th>
+              <th>Расходник</th>
+              <th class="num">РК</th>
+              <th>TZ &amp; валюта</th>
+              <th>Соц (итог)</th>
+              <th>ID РК</th>
+              <th class="num">Cost</th>
+              <th class="num">Взято</th>
+              <th class="num">Решение</th>
+              <th>Статус</th>
+            </tr>
+          </thead>
+          <tbody>
+          {% for r in dv.recent %}
+            <tr>
+              <td class="req-nowrap">#{{ r.id }}</td>
+              <td class="req-nowrap">{{ r.created_label }}</td>
+              <td class="req-nowrap">
+                <span class="vstate {{ 'vstate-bad' if r.is_urgent else '' }}">{{ r.priority_label }}</span>
+              </td>
+              <td class="req-nowrap">{{ r.tag }}</td>
+              <td class="req-text-cell">{% if r.needs_new_soc %}Нужен новый соц{% else %}{{ r.soc_display }}{% endif %}</td>
+              <td class="req-nowrap">{{ r.consumable_label }}</td>
+              <td class="num req-nowrap">{{ r.ad_accounts_count }}</td>
+              <td class="req-nowrap">{{ r.tz_currency or '—' }}</td>
+              <td class="req-text-cell">{{ r.soc_name or '—' }}</td>
+              <td class="req-text-cell">{{ r.ad_account_ids or '—' }}</td>
+              <td class="num req-nowrap">{{ r.cost_label }}</td>
+              <td class="num req-nowrap">{{ r.take_seconds | dur }}</td>
+              <td class="num req-nowrap">{{ r.resolution_seconds | dur }}</td>
+              <td class="req-nowrap">
+                <span class="vstate {{ 'vstate-good' if r.status == 'done' else ('vstate-warn' if r.status == 'in_progress' else ('vstate-bad' if r.status == 'cancelled' else '')) }}">{{ r.status_label }}</span>
+              </td>
+            </tr>
+          {% endfor %}
+          </tbody>
+        </table>
+      </div>
+      {% else %}<p class="muted small">Заявок за выбранный период нет.</p>{% endif %}
+    </details>
+
+    {% if not shared and user is defined and user and user.is_founder %}
+    <details class="req-share-box"{{ ' open' if created_share_url }}>
+      <summary>Публичная ссылка для просмотра (magic link)</summary>
+      <div class="req-share-body">
+        {% if created_share_url %}
+        <div class="flash ok req-share-created">
+          <span>Новая ссылка (сохраните — показывается один раз):</span>
+          <input type="text" readonly value="{{ created_share_url }}" onclick="this.select()" aria-label="Созданная ссылка">
+        </div>
+        {% endif %}
+        <form method="post" action="/requests/share" class="req-filters req-share-form">
+          <input type="hidden" name="queue_key" value="{{ dv.queue_key }}">
+          <input type="hidden" name="next_url" value="{{ base }}{% if req_tab %}?tab={{ req_tab }}{% endif %}">
+          <input type="text" name="label" maxlength="200" placeholder="Название (например, Для руководства)" class="grow">
+          <select name="expires_days" aria-label="Срок действия">
+            <option value="7">7 дней</option>
+            <option value="30" selected>30 дней</option>
+            <option value="90">90 дней</option>
+            <option value="never">Бессрочно</option>
+          </select>
+          <button type="submit" class="primary">Создать ссылку</button>
+        </form>
+        {% if share_links %}
+        <ul class="req-share-list">
+          {% for ln in share_links %}
+          <li>
+            <div>
+              <b>{{ ln.label }}</b>
+              <span class="muted small">
+                · создана {{ ln.created_at | msk }}
+                {% if ln.expires_at %} · до {{ ln.expires_at | msk }}{% else %} · бессрочно{% endif %}
+                {% if ln.last_used_at %} · посл. визит {{ ln.last_used_at | msk }}{% endif %}
+              </span>
+            </div>
+            <form method="post" action="/requests/share/{{ ln.id }}/revoke" class="inline" onsubmit="return confirm('Отозвать ссылку? Она перестанет работать сразу.')">
+              <input type="hidden" name="next_url" value="{{ base }}{% if req_tab %}?tab={{ req_tab }}{% endif %}">
+              <button type="submit" class="danger small-btn">Отозвать</button>
+            </form>
+          </li>
+          {% endfor %}
+        </ul>
+        {% else %}<p class="muted small">Активных ссылок нет.</p>{% endif %}
+      </div>
+    </details>
+    {% endif %}
+  </div>
+</details>

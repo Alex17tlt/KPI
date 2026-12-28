@@ -45,6 +45,13 @@
         <b>{{ c.rules.fixed|num }} {{ c.rules.fixed_cur }}</b>
         <span class="muted">оклад · бонус за задачи фаундера: {{ c.money.bonus|num }} {{ c.rules.currency }}</span>
       </div>
+      {% if c.dept_requests_summary %}
+      {% set drs = c.dept_requests_summary %}
+      <div class="dash-req-row">
+        <span>Заявок за месяц: <b>{{ drs.created_count }}</b> · готово <b>{{ drs.done_count }}</b> · РК <b>{{ drs.total_accounts }}</b> · cost <b>{{ drs.total_cost_label }}</b></span>
+        <a href="/requests?tab=dept&amp;req_period=month&amp;req_date={{ drs.month }}">Подробнее →</a>
+      </div>
+      {% endif %}
       {% endif %}
     </div></div>
     {% else %}

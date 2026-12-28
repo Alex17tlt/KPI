@@ -711,13 +711,19 @@
   }
 
   function loadRequestsPanel(panel, pageUrl) {
+    var panelId = panel.id || 'buying-requests';
     var base = panel.dataset.reqBase || '/requests';
     var month = panel.dataset.reqMonth || '';
+    var tab = panel.dataset.reqTab || (panelId === 'dept-requests' ? 'dept' : '');
+    var endpoint = panel.dataset.reqPanelUrl || '/requests/panel';
     var u = new URL(pageUrl, location.origin);
     var params = new URLSearchParams(u.search);
-    params.set('req_base', base);
-    if (month) params.set('req_month', month);
-    var apiUrl = '/requests/panel?' + params.toString();
+    if (endpoint === '/requests/panel') {
+      params.set('req_base', base);
+      if (month) params.set('req_month', month);
+      if (tab) params.set('req_tab', tab);
+    }
+    var apiUrl = endpoint + '?' + params.toString();
 
     var openIds = {};
     var panelWasOpen = panel.open;
@@ -729,7 +735,7 @@
     fetchTextCached(reqCache, apiUrl, REQ_TTL).then(function (html) {
       if (mySeq !== reqSeq) return;
       var doc = new DOMParser().parseFromString(html, 'text/html');
-      var next = doc.getElementById('buying-requests');
+      var next = doc.getElementById(panelId);
       if (!next) { location.href = pageUrl; return; }
       if (panelWasOpen) next.open = true;
       Object.keys(openIds).forEach(function (id) {
@@ -749,18 +755,23 @@
   }
 
   document.addEventListener('click', function (e) {
-    var link = e.target.closest && e.target.closest('#buying-requests .req-range-shortcuts a, #buying-requests .req-step');
+    var link = e.target.closest && e.target.closest(
+      '#buying-requests .req-range-shortcuts a, #buying-requests .req-step, ' +
+      '#dept-requests .req-range-shortcuts a, #dept-requests .req-step'
+    );
     if (!link || e.metaKey || e.ctrlKey || e.shiftKey || e.altKey || e.button !== 0) return;
-    var panel = link.closest('#buying-requests');
+    var panel = link.closest('#buying-requests, #dept-requests');
     if (!panel) return;
     e.preventDefault();
     loadRequestsPanel(panel, link.href);
   });
 
   document.addEventListener('change', function (e) {
-    var form = e.target && e.target.closest && e.target.closest('#buying-requests .req-filters');
-    if (!form) return;
-    var panel = form.closest('#buying-requests');
+    var form = e.target && e.target.closest && e.target.closest(
+      '#buying-requests .req-filters, #dept-requests .req-filters'
+    );
+    if (!form || form.classList.contains('req-share-form') || (form.getAttribute('method') || 'get').toLowerCase() !== 'get') return;
+    var panel = form.closest('#buying-requests, #dept-requests');
     if (!panel) return;
     e.stopPropagation();
     var fd = new FormData(form);

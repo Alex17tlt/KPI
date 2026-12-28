@@ -1,0 +1,176 @@
+"""Tests for the Telegram department requests bot state machine and wizard flows."""
+from __future__ import annotations
+
+import pytest
+from sqlalchemy import create_engine
+from sqlalchemy.orm import sessionmaker
+from sqlalchemy.pool import StaticPool
+
+from app.config import settings
+from app.db import Base
+from app.models import Department, DeptRequest, DeptRequestTgSession
+from app.rules import load_template
+from app.services import dept_requests_bot as bot
+
+
+@pytest.fixture()
+def bot_env(monkeypatch):
+    eng = create_engine("sqlite://", connect_args={"check_same_thread": False}, poolclass=StaticPool)
+    Base.metadata.create_all(eng)
+    maker = sessionmaker(bind=eng)
+    db = maker()
+
+    dept = Department(
+        slug="ops",
+        name="Операционный отдел",
+        rules_json=load_template("fixed_salary").model_dump(mode="json"),
+        request_queue_key="dept_ops",
+    )
+    db.add(dept)
+    db.commit()
+
+    calls: list[tuple[str, dict]] = []
+    next_msg_id = {"val": 100}
+
+    def fake_post(method: str, payload: dict, timeout: float = 10):
+        calls.append((method, payload))
+        if method == "sendMessage":
+            next_msg_id["val"] += 1
+            return {"ok": True, "result": {"message_id": next_msg_id["val"]}}
+        return {"ok": True, "result": True}
+
+    monkeypatch.setattr(settings, "DEPT_REQ_TELEGRAM_BOT_TOKEN", "test-token")
+    monkeypatch.setattr(settings, "DEPT_REQ_OPERATOR_TG_ID", "999")
+    monkeypatch.setattr(settings, "DEPT_REQ_QUEUE_KEY", "dept_ops")
+    monkeypatch.setattr(settings, "DEPT_REQ_COST_CURRENCY", "$")
+    monkeypatch.setattr(bot, "_post", fake_post)
+
+    yield db, calls, dept
+
+    db.close()
+    eng.dispose()
+
+
+def _msg(user_id: int, text: str, *, username: str = "buyer1") -> dict:
+    return {
+        "message": {
+            "chat": {"id": user_id},
+            "from": {"id": user_id, "first_name": "Test", "username": username},
+            "text": text,
+        }
+    }
+
+
+def _cb(user_id: int, data: str, *, cb_id: str = "cb1", username: str = "buyer1") -> dict:
+    return {
+        "callback_query": {
+            "id": cb_id,
+            "from": {"id": user_id, "first_name": "Test", "username": username},
+            "data": data,
+            "message": {"chat": {"id": user_id}, "message_id": 1},
+        }
+    }
+
+
+def test_full_wizard_create_take_complete_with_new_soc(bot_env):
+    db, calls, dept = bot_env
+
+    # Start -> Create -> Tag -> Needs new soc -> Logs -> Invalid count -> Valid count -> Skip TZ -> Urgent -> Confirm
+    bot.handle_update(_msg(111, "/start"), db=db)
+    bot.handle_update(_cb(111, "dr:menu:create"), db=db)
+    bot.handle_update(_msg(111, "alpha-tag"), db=db)
+    bot.handle_update(_cb(111, "dr:wiz:new_soc"), db=db)
+    bot.handle_update(_cb(111, "dr:wiz:cons:logs"), db=db)
+    bot.handle_update(_msg(111, "not-a-number"), db=db)
+    wiz = db.get(DeptRequestTgSession, "111")
+    assert wiz is not None and wiz.step == "ad_accounts_count"
+    bot.handle_update(_msg(111, "4"), db=db)
+    bot.handle_update(_cb(111, "dr:wiz:skip_tz"), db=db)
+    bot.handle_update(_cb(111, "dr:wiz:prio:urgent"), db=db)
+    bot.handle_update(_cb(111, "dr:wiz:confirm"), db=db)
+
+    assert db.get(DeptRequestTgSession, "111") is None
+    reqs = db.query(DeptRequest).all()
+    assert len(reqs) == 1
+    req = reqs[0]
+    assert req.status == "new"
+    assert req.department_id == dept.id
+    assert req.tag == "alpha-tag"
+    assert req.needs_new_soc is True
+    assert req.consumable_type == "logs"
+    assert req.ad_accounts_count == 4
+    assert req.priority == "urgent"
+    assert req.requester_tg_message_id is not None
+    assert req.operator_tg_chat_id == "999"
+    assert req.operator_tg_message_id is not None
+
+    # Non-operator cannot take
+    bot.handle_update(_cb(222, f"dr:take:{req.id}", username="intruder"), db=db)
+    db.refresh(req)
+    assert req.status == "new"
+
+    # Operator takes in progress
+    bot.handle_update(_cb(999, f"dr:take:{req.id}", username="operator"), db=db)
+    db.refresh(req)
+    assert req.status == "in_progress"
+    assert req.operator_tg_id == "999"
+    assert req.taken_at is not None
+
+    # Non-operator cannot complete or cancel in_progress
+    bot.handle_update(_cb(111, f"dr:done:{req.id}"), db=db)
+    bot.handle_update(_cb(111, f"dr:cancel:{req.id}"), db=db)
+    db.refresh(req)
+    assert req.status == "in_progress"
+
+    # Operator completes: soc_name -> ad_account_ids -> invalid cost -> valid cost
+    bot.handle_update(_cb(999, f"dr:done:{req.id}", username="operator"), db=db)
+    bot.handle_update(_msg(999, "New King Soc", username="operator"), db=db)
+    bot.handle_update(_msg(999, "1001, 1002, 1003, 1004", username="operator"), db=db)
+    bot.handle_update(_msg(999, "invalid", username="operator"), db=db)
+    db.refresh(req)
+    assert req.status == "in_progress"
+
+    bot.handle_update(_msg(999, "240,50", username="operator"), db=db)
+    db.refresh(req)
+    assert req.status == "done"
+    assert req.cost == pytest.approx(240.5)
+    assert req.completion_data_json["soc_name"] == "New King Soc"
+    assert req.completion_data_json["ad_account_ids"] == "1001, 1002, 1003, 1004"
+    assert req.resolved_at is not None
+
+    edited = [p for m, p in calls if m == "editMessageText"]
+    assert len(edited) >= 4  # both cards updated on take & done
+
+
+def test_requester_cancel_while_new_and_wizard_cancel(bot_env):
+    db, _calls, _dept = bot_env
+
+    # Cancel wizard mid-way
+    bot.handle_update(_cb(111, "dr:menu:create"), db=db)
+    bot.handle_update(_msg(111, "/cancel"), db=db)
+    assert db.get(DeptRequestTgSession, "111") is None
+
+    # Create request with explicit soc & tz
+    req = bot.create_request(
+        db,
+        queue_key="dept_ops",
+        requester_tg_id="111",
+        requester_tg_chat_id="111",
+        requester_name="Buyer",
+        creation_data={
+            "tag": "beta",
+            "target_soc": "Existing Soc",
+            "needs_new_soc": False,
+            "consumable_type": "autoregs",
+            "ad_accounts_count": 2,
+            "tz_currency": "UTC+0 EUR",
+            "priority": "normal",
+        },
+        now=1000.0,
+    )
+    bot.handle_update(_cb(111, f"dr:cancel:{req.id}"), db=db)
+    bot.handle_update(_msg(111, "Уже не нужно"), db=db)
+    db.refresh(req)
+    assert req.status == "cancelled"
+    assert req.cancel_reason == "Уже не нужно"
+    assert req.resolved_at is not None

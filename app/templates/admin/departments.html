@@ -32,6 +32,10 @@
       <div class="row">
         <label class="grow">Описание<input name="description" maxlength="2000"></label>
         <label>Адрес (латиницей, необязательно)<input name="slug" maxlength="60" pattern="[a-z0-9][a-z0-9\-]*" placeholder="создаётся из названия"></label>
+        <label>Очередь заявок<select name="request_queue_key">
+          <option value="">— не привязана —</option>
+          {% for qk, ql in request_queues %}<option value="{{ qk }}">{{ ql }}</option>{% endfor %}
+        </select></label>
       </div>
     </details>
     <div><button class="primary">Создать отдел</button></div>
@@ -53,6 +57,10 @@
       <label class="wide">Название<input name="name" value="{{ d.name }}" maxlength="200" required></label>
       <label class="wide">Ответственный<input name="kpi_holder" value="{{ d.kpi_holder }}" maxlength="200"></label>
       <label class="wide">Описание<input name="description" value="{{ d.description }}" maxlength="2000"></label>
+      <label class="wide">Очередь заявок<select name="request_queue_key">
+        <option value="">— не привязана —</option>
+        {% for qk, ql in request_queues %}<option value="{{ qk }}" {{ 'selected' if d.request_queue_key == qk }}>{{ ql }}</option>{% endfor %}
+      </select></label>
       <div class="wide"><button class="primary">Сохранить</button></div>
     </form>
 

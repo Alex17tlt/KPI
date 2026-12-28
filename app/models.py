@@ -29,6 +29,7 @@ class Department(Base):
     kpi_holder: Mapped[str] = mapped_column(String(200), default="")
     rules_json: Mapped[dict] = mapped_column(JSON)          # template for new months
     rules_version: Mapped[int] = mapped_column(Integer, default=1)
+    request_queue_key: Mapped[str | None] = mapped_column(String(40), nullable=True, default=None)
     active: Mapped[bool] = mapped_column(Boolean, default=True)
     created_at: Mapped[str] = mapped_column(String(30), default=now_iso)
     updated_at: Mapped[str] = mapped_column(String(30), default=now_iso, onupdate=now_iso)
@@ -316,4 +317,73 @@ class SlackChannelSync(Base):
     channel_id: Mapped[str] = mapped_column(String(32), primary_key=True)
     last_scanned_ts: Mapped[float] = mapped_column(Float)
     updated_at: Mapped[str] = mapped_column(String(30), default=now_iso, onupdate=now_iso)
+
+
+class DeptRequest(Base):
+    """Structured department request submitted and fulfilled through the Telegram bot."""
+    __tablename__ = "dept_requests"
+    __table_args__ = (
+        Index("idx_dept_requests_queue_created", "queue_key", "created_at"),
+        Index("idx_dept_requests_queue_status", "queue_key", "status"),
+    )
+    id: Mapped[int] = mapped_column(primary_key=True)
+    queue_key: Mapped[str] = mapped_column(String(40), index=True, default="dept_ops")
+    department_id: Mapped[int | None] = mapped_column(
+        ForeignKey("departments.id", ondelete="SET NULL"), nullable=True, index=True
+    )
+    status: Mapped[str] = mapped_column(String(20), index=True, default="new")  # new | in_progress | done | cancelled
+
+    requester_tg_id: Mapped[str] = mapped_column(String(32), index=True)
+    requester_tg_chat_id: Mapped[str] = mapped_column(String(32))
+    requester_name: Mapped[str] = mapped_column(String(200), default="")
+    operator_tg_id: Mapped[str | None] = mapped_column(String(32), nullable=True, index=True)
+    operator_name: Mapped[str] = mapped_column(String(200), default="")
+
+    # Denormalized typed fields for fast SQL filtering & analytics
+    tag: Mapped[str] = mapped_column(String(120), index=True, default="")
+    consumable_type: Mapped[str] = mapped_column(String(20), index=True, default="")  # logs | autoregs
+    priority: Mapped[str] = mapped_column(String(20), index=True, default="normal")   # normal | urgent
+    needs_new_soc: Mapped[bool] = mapped_column(Boolean, default=False)
+    ad_accounts_count: Mapped[int] = mapped_column(Integer, default=0)
+    cost: Mapped[float | None] = mapped_column(Float, nullable=True)
+
+    creation_data_json: Mapped[dict] = mapped_column(JSON, default=dict)
+    completion_data_json: Mapped[dict] = mapped_column(JSON, default=dict)
+    cancel_reason: Mapped[str] = mapped_column(Text, default="")
+
+    requester_tg_message_id: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    operator_tg_chat_id: Mapped[str | None] = mapped_column(String(32), nullable=True)
+    operator_tg_message_id: Mapped[int | None] = mapped_column(Integer, nullable=True)
+
+    created_at: Mapped[float] = mapped_column(Float, index=True)
+    taken_at: Mapped[float | None] = mapped_column(Float, nullable=True)
+    resolved_at: Mapped[float | None] = mapped_column(Float, nullable=True, index=True)
+    updated_at: Mapped[float | None] = mapped_column(Float, nullable=True)
+
+
+class DeptRequestTgSession(Base):
+    """Persistent multi-step wizard state for the department requests Telegram bot."""
+    __tablename__ = "dept_req_tg_sessions"
+    tg_user_id: Mapped[str] = mapped_column(String(32), primary_key=True)
+    chat_id: Mapped[str] = mapped_column(String(32))
+    flow: Mapped[str] = mapped_column(String(20))   # create | complete | cancel
+    step: Mapped[str] = mapped_column(String(40))
+    target_request_id: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    draft_json: Mapped[dict] = mapped_column(JSON, default=dict)
+    prompt_message_id: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    updated_at: Mapped[float] = mapped_column(Float)
+
+
+class RequestShareLink(Base):
+    """Read-only magic link for external stakeholders to inspect request stats."""
+    __tablename__ = "request_share_links"
+    id: Mapped[int] = mapped_column(primary_key=True)
+    queue_key: Mapped[str] = mapped_column(String(40), index=True)
+    label: Mapped[str] = mapped_column(String(200), default="")
+    token_hash: Mapped[str] = mapped_column(String(64), unique=True, index=True)
+    created_by_id: Mapped[int | None] = mapped_column(ForeignKey("users.id", ondelete="SET NULL"), nullable=True)
+    created_at: Mapped[str] = mapped_column(String(30), default=now_iso)
+    expires_at: Mapped[str | None] = mapped_column(String(30), nullable=True)
+    revoked_at: Mapped[str | None] = mapped_column(String(30), nullable=True)
+    last_used_at: Mapped[str | None] = mapped_column(String(30), nullable=True)
 

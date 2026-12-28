@@ -1,0 +1,377 @@
+"""Statistics and view-model builders for structured department requests (`DeptRequest`)."""
+from __future__ import annotations
+
+from collections import defaultdict
+from datetime import datetime, timedelta
+from typing import Any
+
+from sqlalchemy import select
+from sqlalchemy.orm import Session
+
+from app.config import settings
+from app.engine.calendar import last_date, local_date, tz, utcnow
+from app.models import DeptRequest
+from app.services.dept_request_fields import (
+    CONSUMABLE_TYPES,
+    PRIORITIES,
+    STATUS_ORDER,
+    consumable_label,
+    format_cost,
+    priority_label,
+    soc_display,
+    status_label,
+)
+from app.services.request_stats import (
+    _avg,
+    _build_column_chart,
+    _median,
+    _parse_period_bounds,
+    build_time_buckets,
+    month_bounds_ts,
+)
+
+_OPEN_STATUSES = ("new", "in_progress")
+
+
+def _resolution_seconds(req: DeptRequest) -> float | None:
+    if req.status != "done" or req.resolved_at is None:
+        return None
+    return max(0.0, req.resolved_at - req.created_at)
+
+
+def _take_seconds(req: DeptRequest) -> float | None:
+    if req.taken_at is None:
+        return None
+    return max(0.0, req.taken_at - req.created_at)
+
+
+def _row_view(req: DeptRequest, zone: Any, *, now_ts: float, currency: str) -> dict[str, Any]:
+    created_dt = datetime.fromtimestamp(req.created_at, tz=zone)
+    c_data = req.creation_data_json or {}
+    d_data = req.completion_data_json or {}
+    return {
+        "id": req.id,
+        "status": req.status,
+        "status_label": status_label(req.status),
+        "priority": req.priority,
+        "priority_label": priority_label(req.priority),
+        "is_urgent": req.priority == "urgent",
+        "created_label": created_dt.strftime("%d.%m %H:%M"),
+        "age_seconds": max(0.0, now_ts - req.created_at),
+        "requester_name": req.requester_name or req.requester_tg_id,
+        "operator_name": req.operator_name or "—",
+        "tag": req.tag or str(c_data.get("tag") or "—"),
+        "soc_display": soc_display(c_data),
+        "needs_new_soc": bool(req.needs_new_soc or c_data.get("needs_new_soc")),
+        "consumable_type": req.consumable_type,
+        "consumable_label": consumable_label(req.consumable_type),
+        "ad_accounts_count": req.ad_accounts_count or 0,
+        "tz_currency": (c_data.get("tz_currency") or "").strip(),
+        "soc_name": (d_data.get("soc_name") or "").strip(),
+        "ad_account_ids": (d_data.get("ad_account_ids") or "").strip(),
+        "cost": req.cost,
+        "cost_label": format_cost(req.cost, currency),
+        "cancel_reason": (req.cancel_reason or "").strip(),
+        "take_seconds": _take_seconds(req),
+        "resolution_seconds": _resolution_seconds(req),
+    }
+
+
+def _apply_filters(stmt, *, status: str, consumable_type: str, priority: str, tag: str):
+    if status:
+        stmt = stmt.where(DeptRequest.status == status)
+    if consumable_type:
+        stmt = stmt.where(DeptRequest.consumable_type == consumable_type)
+    if priority:
+        stmt = stmt.where(DeptRequest.priority == priority)
+    if tag:
+        stmt = stmt.where(DeptRequest.tag == tag)
+    return stmt
+
+
+def month_dept_requests_summary(db: Session, queue_key: str, month: str) -> dict[str, Any]:
+    """Compact monthly summary for `/dashboard` department card."""
+    start_ts, end_ts = month_bounds_ts(month)
+    created_rows = list(
+        db.scalars(
+            select(DeptRequest).where(
+                DeptRequest.queue_key == queue_key,
+                DeptRequest.created_at >= start_ts,
+                DeptRequest.created_at < end_ts,
+            )
+        )
+    )
+    done_rows = list(
+        db.scalars(
+            select(DeptRequest).where(
+                DeptRequest.queue_key == queue_key,
+                DeptRequest.status == "done",
+                DeptRequest.resolved_at.is_not(None),
+                DeptRequest.resolved_at >= start_ts,
+                DeptRequest.resolved_at < end_ts,
+            )
+        )
+    )
+    open_count = len(list(
+        db.scalars(
+            select(DeptRequest.id).where(
+                DeptRequest.queue_key == queue_key,
+                DeptRequest.status.in_(_OPEN_STATUSES),
+            )
+        )
+    ))
+    durs = [d for r in done_rows if (d := _resolution_seconds(r)) is not None]
+    total_cost = sum(float(r.cost or 0.0) for r in done_rows)
+    total_accounts = sum(int(r.ad_accounts_count or 0) for r in done_rows)
+    return {
+        "month": month,
+        "created_count": len(created_rows),
+        "done_count": len(done_rows),
+        "open_count": open_count,
+        "total_accounts": total_accounts,
+        "total_cost": round(total_cost, 2),
+        "total_cost_label": format_cost(total_cost, settings.DEPT_REQ_COST_CURRENCY) if done_rows else "—",
+        "median_resolution_seconds": _median(durs),
+    }
+
+
+def build_dept_requests_view(
+    db: Session,
+    *,
+    queue_key: str,
+    period: str = "month",
+    ref_date: str | None = None,
+    date_from: str | None = None,
+    date_to: str | None = None,
+    status: str = "",
+    consumable_type: str = "",
+    priority: str = "",
+    tag: str = "",
+    month_hint: str | None = None,
+    now: datetime | None = None,
+) -> dict[str, Any]:
+    """Build complete filterable view-model for `_sec_dept_requests.html`."""
+    current = now or utcnow()
+    zone = tz(settings.TIMEZONE)
+    today = local_date(current, settings.TIMEZONE)
+    week_from = today - timedelta(days=today.weekday())
+    week_to = week_from + timedelta(days=6)
+    month_from = today.replace(day=1)
+    month_to = last_date(today.strftime("%Y-%m"))
+    currency = settings.DEPT_REQ_COST_CURRENCY
+
+    bounds = _parse_period_bounds(
+        period, ref_date, month_hint, current, date_from=date_from, date_to=date_to,
+    )
+    start_day = bounds["start_day"]
+    end_day = bounds["end_day"]
+    start_ts = datetime(start_day.year, start_day.month, start_day.day, tzinfo=zone).timestamp()
+    end_ts = datetime(end_day.year, end_day.month, end_day.day, tzinfo=zone).timestamp()
+    bucket_unit = bounds["bucket_unit"]
+
+    sel_status = (status or "").strip()
+    sel_cons = (consumable_type or "").strip()
+    sel_prio = (priority or "").strip()
+    sel_tag = (tag or "").strip()
+
+    all_tags = sorted(
+        {t for t in db.scalars(select(DeptRequest.tag).where(DeptRequest.queue_key == queue_key).distinct()) if t},
+        key=str.lower,
+    )
+
+    created_stmt = _apply_filters(
+        select(DeptRequest).where(
+            DeptRequest.queue_key == queue_key,
+            DeptRequest.created_at >= start_ts,
+            DeptRequest.created_at < end_ts,
+        ),
+        status=sel_status, consumable_type=sel_cons, priority=sel_prio, tag=sel_tag,
+    )
+    done_stmt = _apply_filters(
+        select(DeptRequest).where(
+            DeptRequest.queue_key == queue_key,
+            DeptRequest.status == "done",
+            DeptRequest.resolved_at.is_not(None),
+            DeptRequest.resolved_at >= start_ts,
+            DeptRequest.resolved_at < end_ts,
+        ),
+        status=sel_status, consumable_type=sel_cons, priority=sel_prio, tag=sel_tag,
+    )
+    open_stmt = _apply_filters(
+        select(DeptRequest).where(
+            DeptRequest.queue_key == queue_key,
+            DeptRequest.status.in_(_OPEN_STATUSES),
+        ),
+        status=sel_status, consumable_type=sel_cons, priority=sel_prio, tag=sel_tag,
+    ).order_by(
+        # Urgent requests first, then oldest first
+        (DeptRequest.priority != "urgent").asc(),
+        DeptRequest.created_at.asc(),
+    )
+    recent_stmt = _apply_filters(
+        select(DeptRequest).where(
+            DeptRequest.queue_key == queue_key,
+            (
+                ((DeptRequest.created_at >= start_ts) & (DeptRequest.created_at < end_ts))
+                | (
+                    DeptRequest.resolved_at.is_not(None)
+                    & (DeptRequest.resolved_at >= start_ts)
+                    & (DeptRequest.resolved_at < end_ts)
+                )
+            ),
+        ),
+        status=sel_status, consumable_type=sel_cons, priority=sel_prio, tag=sel_tag,
+    ).order_by(DeptRequest.created_at.desc()).limit(50)
+
+    created_rows = list(db.scalars(created_stmt))
+    done_rows = list(db.scalars(done_stmt))
+    open_rows = list(db.scalars(open_stmt))
+    recent_rows = list(db.scalars(recent_stmt))
+
+    resolution_durs = [d for r in done_rows if (d := _resolution_seconds(r)) is not None]
+    take_durs = [d for r in created_rows if (d := _take_seconds(r)) is not None]
+    total_accounts = sum(int(r.ad_accounts_count or 0) for r in done_rows)
+    total_cost = round(sum(float(r.cost or 0.0) for r in done_rows), 2)
+    avg_cost_per_account = round(total_cost / total_accounts, 2) if (done_rows and total_accounts > 0) else None
+    urgent_open_count = sum(1 for r in open_rows if r.priority == "urgent")
+
+    stats = {
+        "created_count": len(created_rows),
+        "done_count": len(done_rows),
+        "open_count": len(open_rows),
+        "urgent_open_count": urgent_open_count,
+        "total_accounts": total_accounts,
+        "total_cost": total_cost,
+        "total_cost_label": format_cost(total_cost, currency) if done_rows else "—",
+        "avg_cost_per_account": avg_cost_per_account,
+        "avg_cost_per_account_label": format_cost(avg_cost_per_account, currency),
+        "avg_resolution_seconds": _avg(resolution_durs),
+        "median_resolution_seconds": _median(resolution_durs),
+        "median_take_seconds": _median(take_durs),
+    }
+
+    bucket_defs, bucket_key = build_time_buckets(start_day, end_day, bucket_unit, zone)
+    created_by_bucket: dict[Any, int] = defaultdict(int)
+    done_count_by_bucket: dict[Any, int] = defaultdict(int)
+    done_durs_by_bucket: dict[Any, list[float]] = defaultdict(list)
+
+    for r in created_rows:
+        created_by_bucket[bucket_key(r.created_at)] += 1
+    for r in done_rows:
+        if r.resolved_at is not None:
+            bk = bucket_key(r.resolved_at)
+            done_count_by_bucket[bk] += 1
+            dur = _resolution_seconds(r)
+            if dur is not None:
+                done_durs_by_bucket[bk].append(dur)
+
+    buckets = [
+        {
+            "key": str(key),
+            "label": label,
+            "full_label": full_label,
+            "created_count": created_by_bucket.get(key, 0),
+            "done_count": done_count_by_bucket.get(key, 0),
+            "median_resolution_seconds": _median(done_durs_by_bucket.get(key, [])),
+        }
+        for key, label, full_label in bucket_defs
+    ]
+    volume_chart = _build_column_chart(buckets, "created_count", kind="count")
+    volume_chart["start_marker"] = None
+    speed_chart = _build_column_chart(buckets, "median_resolution_seconds", kind="duration")
+
+    # Breakdowns
+    cons_data: dict[str, dict[str, Any]] = defaultdict(lambda: {"count": 0, "accounts": 0, "cost": 0.0})
+    prio_data: dict[str, dict[str, Any]] = defaultdict(lambda: {"count": 0, "accounts": 0, "cost": 0.0})
+    tag_data: dict[str, dict[str, Any]] = defaultdict(lambda: {"count": 0, "accounts": 0, "cost": 0.0})
+    status_counts: dict[str, int] = defaultdict(int)
+
+    for r in created_rows:
+        status_counts[r.status] += 1
+        c_key = r.consumable_type or "unknown"
+        cons_data[c_key]["count"] += 1
+        prio_data[r.priority or "normal"]["count"] += 1
+        tag_data[r.tag or "—"]["count"] += 1
+    for r in done_rows:
+        c_key = r.consumable_type or "unknown"
+        cons_data[c_key]["accounts"] += int(r.ad_accounts_count or 0)
+        cons_data[c_key]["cost"] += float(r.cost or 0.0)
+        prio_data[r.priority or "normal"]["accounts"] += int(r.ad_accounts_count or 0)
+        prio_data[r.priority or "normal"]["cost"] += float(r.cost or 0.0)
+        tag_data[r.tag or "—"]["accounts"] += int(r.ad_accounts_count or 0)
+        tag_data[r.tag or "—"]["cost"] += float(r.cost or 0.0)
+
+    def _meter_list(raw: dict[str, dict[str, Any]], label_fn, *, limit: int = 10) -> list[dict[str, Any]]:
+        max_cnt = max((v["count"] for v in raw.values()), default=0)
+        items = [
+            {
+                "key": k,
+                "name": label_fn(k),
+                "count": v["count"],
+                "accounts": v["accounts"],
+                "cost": round(v["cost"], 2),
+                "cost_label": format_cost(v["cost"], currency) if v["cost"] else "",
+                "bar_pct": round(100.0 * v["count"] / max_cnt, 1) if max_cnt else 0.0,
+            }
+            for k, v in raw.items()
+            if v["count"] > 0 or v["accounts"] > 0
+        ]
+        items.sort(key=lambda x: (-x["count"], -x["cost"], x["name"].lower()))
+        return items[:limit]
+
+    by_consumable = _meter_list(cons_data, consumable_label)
+    by_priority = _meter_list(prio_data, priority_label)
+    by_tag = _meter_list(tag_data, lambda k: k, limit=10)
+
+    max_status_cnt = max(status_counts.values(), default=0)
+    by_status = [
+        {
+            "key": key,
+            "name": label,
+            "count": status_counts.get(key, 0),
+            "bar_pct": round(100.0 * status_counts.get(key, 0) / max_status_cnt, 1) if max_status_cnt else 0.0,
+        }
+        for key, label in STATUS_ORDER
+        if status_counts.get(key, 0) > 0
+    ]
+
+    now_ts = current.timestamp()
+    open_requests = [_row_view(r, zone, now_ts=now_ts, currency=currency) for r in open_rows[:50]]
+    recent = [_row_view(r, zone, now_ts=now_ts, currency=currency) for r in recent_rows]
+
+    return {
+        "queue_key": queue_key,
+        "period": bounds["period"],
+        "range_label": bounds["range_label"],
+        "date_from": bounds["date_from"],
+        "date_to": bounds["date_to"],
+        "prev_from": bounds["prev_from"],
+        "prev_to": bounds["prev_to"],
+        "next_from": bounds["next_from"],
+        "next_to": bounds["next_to"],
+        "bucket_unit": bucket_unit,
+        "today": today.isoformat(),
+        "week_from": week_from.isoformat(),
+        "week_to": week_to.isoformat(),
+        "month_from": month_from.isoformat(),
+        "month_to": month_to.isoformat(),
+        "status": sel_status,
+        "consumable_type": sel_cons,
+        "priority": sel_prio,
+        "tag": sel_tag,
+        "status_options": STATUS_ORDER,
+        "consumable_options": CONSUMABLE_TYPES,
+        "priority_options": PRIORITIES,
+        "tag_options": all_tags,
+        "currency": currency,
+        "stats": stats,
+        "buckets": buckets,
+        "volume_chart": volume_chart,
+        "speed_chart": speed_chart,
+        "by_consumable": by_consumable,
+        "by_priority": by_priority,
+        "by_tag": by_tag,
+        "by_status": by_status,
+        "open_requests": open_requests,
+        "recent": recent,
+    }

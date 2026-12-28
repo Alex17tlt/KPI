@@ -139,6 +139,16 @@ def bootstrap(db: Session) -> None:
         db.rollback()
 
     try:
+        dept_cols = {row[1] for row in db.execute(text("PRAGMA table_info(departments)"))}
+        if dept_cols and "request_queue_key" not in dept_cols:
+            db.execute(text("ALTER TABLE departments ADD COLUMN request_queue_key VARCHAR(40)"))
+            log.info("Добавлена колонка request_queue_key в departments")
+        db.commit()
+    except Exception as e:
+        log.warning("Миграция колонок departments: %s", e)
+        db.rollback()
+
+    try:
         changed = False
         for dept in db.scalars(select(Department)):
             updated = _without_accounting_inputs(dept.rules_json or {})
@@ -177,4 +187,9 @@ def bootstrap(db: Session) -> None:
         db.add(RuleVersion(department_id=dept.id, version=1, rules_json=rules,
                            reason="Начальная редакция: Notion, 5 блоков, утро 12:00", source="seed"))
         log.info("Создан отдел «Финансы»")
+    if settings.DEPT_REQ_DEPARTMENT_SLUG:
+        linked = db.scalar(select(Department).where(Department.slug == settings.DEPT_REQ_DEPARTMENT_SLUG))
+        if linked is not None and not linked.request_queue_key:
+            linked.request_queue_key = settings.DEPT_REQ_QUEUE_KEY
+            log.info("Отдел «%s» связан с очередью заявок %s", linked.name, settings.DEPT_REQ_QUEUE_KEY)
     db.commit()

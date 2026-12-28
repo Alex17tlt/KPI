@@ -1,0 +1,37 @@
+<!doctype html>
+<html lang="ru">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="robots" content="noindex, nofollow">
+  <meta name="referrer" content="no-referrer">
+  <title>{{ queue_title }} · Статистика заявок</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="/static/app.css?v=20261228-1">
+</head>
+<body>
+<header class="top">
+  <div class="container bar">
+    <span class="brand">
+      <span class="brand-badge">KPI</span>
+      <span>Seven Group</span>
+    </span>
+    <span class="muted small">Только просмотр · {{ share_label }}</span>
+  </div>
+</header>
+<main class="container">
+  <div class="page-head">
+    <div>
+      <h1>{{ queue_title }}</h1>
+      <p class="muted small">Статистика заявок (доступ по ссылке для чтения).</p>
+    </div>
+  </div>
+  {% set req_panel_open = true %}
+  {% set dept_requests_title = 'Подробная статистика по заявкам' %}
+  {% include "_sec_dept_requests.html" %}
+</main>
+<script src="/static/vx.js?v=20261228-1" defer></script>
+</body>
+</html>
