@@ -362,10 +362,18 @@ def _operator_cards(req: FarmEgorRequest) -> dict[str, int]:
     return cards
 
 
-def _sync_cards(req: FarmEgorRequest) -> None:
+def _sync_cards(
+    req: FarmEgorRequest,
+    *,
+    extra_operator_card: tuple[str, int] | None = None,
+) -> None:
     op_text = format_request_card(req, for_operator=True)
     op_markup = _operator_markup(req)
-    for chat_id, msg_id in _operator_cards(req).items():
+    targets: list[tuple[str, int]] = list(_operator_cards(req).items())
+    if extra_operator_card is not None and extra_operator_card[0] and extra_operator_card[1]:
+        if extra_operator_card not in targets:
+            targets.append(extra_operator_card)
+    for chat_id, msg_id in targets:
         _edit_message(chat_id, msg_id, op_text, reply_markup=op_markup)
     if req.requester_tg_chat_id and req.requester_tg_message_id:
         _edit_message(
@@ -781,6 +789,7 @@ def _handle_callback(session: Session, cb: dict[str, Any]) -> None:
     user_name = _tg_user_name(user_obj)
     msg = cb.get("message") or {}
     chat_id = str((msg.get("chat") or {}).get("id") or tg_user_id)
+    clicked_msg_id = int(msg["message_id"]) if msg.get("message_id") is not None else None
 
     if data == _CB_MENU_CREATE:
         _answer_callback(cb_id)
@@ -865,7 +874,8 @@ def _handle_callback(session: Session, cb: dict[str, Any]) -> None:
                 _answer_callback(cb_id, str(exc), show_alert=True)
                 return
             _answer_callback(cb_id, "Принято в работу")
-            _sync_cards(req)
+            extra_card = (chat_id, clicked_msg_id) if clicked_msg_id is not None else None
+            _sync_cards(req, extra_operator_card=extra_card)
             if req.requester_tg_chat_id:
                 _send_message(
                     req.requester_tg_chat_id,

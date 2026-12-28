@@ -207,3 +207,41 @@ def test_multiple_operator_ids_receive_and_sync_cards(bot_env, monkeypatch):
     assert req.operator_tg_id == "888"
     edited_chats = {p["chat_id"] for m, p in calls if m == "editMessageText"}
     assert {"999", "888", "111"}.issubset(edited_chats)
+
+
+def test_take_from_active_list_updates_clicked_card_with_complete_button(bot_env):
+    db, calls, _dept = bot_env
+    req = bot.create_request(
+        db,
+        queue_key="farm_egor",
+        requester_tg_id="111",
+        requester_tg_chat_id="111",
+        requester_name="Buyer",
+        creation_data={
+            "tag": "active-list",
+            "target_soc": "Soc Z",
+            "needs_new_soc": False,
+            "consumable_type": "logs",
+            "ad_accounts_count": 2,
+            "tz_currency": "",
+            "priority": "urgent",
+        },
+        now=1000.0,
+    )
+    # Operator clicks a card from «Активные заявки» whose message_id (555) is not stored on req
+    cb = {
+        "callback_query": {
+            "id": "cb-active",
+            "from": {"id": 999, "first_name": "Op", "username": "op"},
+            "data": f"dr:take:{req.id}",
+            "message": {"chat": {"id": 999}, "message_id": 555},
+        }
+    }
+    bot.handle_update(cb, db=db)
+    db.refresh(req)
+    assert req.status == "in_progress"
+    edited = [p for m, p in calls if m == "editMessageText" and p["message_id"] == 555]
+    assert len(edited) == 1
+    buttons = [b["callback_data"] for row in edited[0]["reply_markup"]["inline_keyboard"] for b in row]
+    assert f"dr:done:{req.id}" in buttons
+    assert f"dr:cancel:{req.id}" in buttons
