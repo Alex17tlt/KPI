@@ -28,21 +28,100 @@
 </div>
 {% endmacro %}
 
-{% macro blocks_table(k) %}
+{% macro blocks_table(k, show_detail_links=false) %}
 <table>
   <thead><tr><th>Блок</th><th class="num">Лимит</th><th class="num">Нарушения</th><th class="num">Коэф.</th><th class="num">Прогноз</th><th class="num">Начислено</th><th>Комментарий</th></tr></thead>
   <tbody>
   {% for b in k.blocks %}
+    {% set has_detail = show_detail_links and (b.violation_details or (b.max > 0 and b.coefficient < 1)) %}
     <tr>
       <td>{{ b.id }}. {{ b.name }}</td>
       {% if b.max == 0 %}<td class="num">—</td><td class="num">—</td><td class="num">—</td>{% else %}
-      <td class="num">{{ b.max|num }}</td><td class="num">{{ b.violations }}</td>
+      <td class="num">{{ b.max|num }}</td>
+      <td class="num">{% if has_detail and b.violations %}<a class="bad viol-count-link" href="#viol-block-{{ b.id }}" title="Показать нарушения блока">{{ b.violations }}</a>{% else %}{{ b.violations }}{% endif %}</td>
       <td class="num"><span class="{{ score_class(b.coefficient * 100) }}">{{ (b.coefficient * 100)|num }}%</span></td>{% endif %}
-      <td class="num">{{ b.potential|num }}</td><td class="num">{{ b.earned|num }}</td><td class="muted">{{ b.reason }}</td>
+      <td class="num">{{ b.potential|num }}</td><td class="num">{{ b.earned|num }}</td>
+      <td class="muted">{{ b.reason }}{% if has_detail %} <a class="viol-inline-link" href="#viol-block-{{ b.id }}">{{ 'Что нарушено ↓' if b.violation_details else 'Подробнее ↓' }}</a>{% endif %}</td>
     </tr>
   {% endfor %}
   </tbody>
 </table>
+{% endmacro %}
+
+{% macro violation_breakdown(k, rules) %}
+{% set reduced = [] %}
+{% for b in k.blocks %}
+  {% if b.violation_details or (b.max > 0 and b.coefficient < 1) %}{% set _ = reduced.append(b) %}{% endif %}
+{% endfor %}
+{% set fin_pens = k.penalty_rows|selectattr('total', 'gt', 0)|list %}
+{% if reduced or fin_pens %}
+<section class="viol-section" id="viol-details" aria-labelledby="viol-details-title">
+  <h3 class="viol-heading" id="viol-details-title">Разбор нарушений и снижений</h3>
+  {% for b in reduced %}
+    {% set lost = (b.max - b.potential) if (b.max > b.potential and b.coefficient < 1) else 0 %}
+    <details class="viol-block" id="viol-block-{{ b.id }}" open>
+      <summary class="viol-block-head">
+        <span class="viol-block-title">{{ b.id }}. {{ b.name }}</span>
+        <span class="viol-block-meta">
+          {% if b.id in k.zeroed_blocks %}<span class="vstate vstate-bad">Обнулён · 0%</span>
+          {% else %}<span class="vstate {{ 'vstate-bad' if b.coefficient == 0 else ('vstate-warn' if b.coefficient < 1 else 'vstate-good') }}">{{ (b.coefficient * 100)|num }}%</span>{% endif %}
+          {% if b.violations %}<span class="vchip">Нарушений: {{ b.violations }}</span>{% endif %}
+          {% if lost > 0 %}<span class="bad small viol-lost">−{{ lost|num }} {{ rules.currency }}</span>{% endif %}
+        </span>
+      </summary>
+      <div class="viol-block-body">
+        {% if b.id in k.zeroed_blocks %}
+          <div class="vnote vnote-bad small">{{ k.zeroed_blocks[b.id] }}</div>
+        {% elif not b.violation_details %}
+          <p class="muted small viol-empty-note">{{ b.reason }}</p>
+        {% endif %}
+        {% if b.violation_details %}
+          <ul class="viol-list">
+            {% for d in b.violation_details %}
+            <li class="viol-item">
+              <div class="viol-item-top">
+                <span class="vdot vdot-overdue" aria-hidden="true"></span>
+                <b class="viol-item-title">{{ d.title }}</b>
+                {% if d.zeroed %}<span class="vstate vstate-bad">обнуляет блок</span>{% endif %}
+                {% if d.awaiting %}<span class="vstate vstate-warn">на проверке</span>{% endif %}
+                {% if d.also_counts %}<span class="vchip">из блока {{ d.source_block }}</span>{% endif %}
+                {% if d.kind == 'issue' and d.date %}<span class="vchip">{{ d.date }}</span>{% endif %}
+              </div>
+              {% if d.kind == 'task' %}
+                <div class="viol-item-meta muted small">
+                  {% if d.deadline %}<span>Срок: {{ d.deadline|msk }}</span>{% endif %}
+                  {% if d.submitted_at %}<span>Сдано: {{ d.submitted_at|msk }}</span>{% endif %}
+                </div>
+                <div class="bad small">{{ d.reason }}</div>
+                {% if d.failed_checks %}
+                  <ul class="viol-checks">
+                    {% for ch in d.failed_checks %}<li class="bad small">✕ {{ ch }}</li>{% endfor %}
+                  </ul>
+                {% endif %}
+                <div class="viol-item-link">
+                  {% if d.awaiting %}<a href="#review">Открыть на проверке →</a>
+                  {% elif d.submitted_at %}<a href="#done">Открыть в сданных →</a>
+                  {% else %}<a href="#overdue">Открыть в просроченных →</a>{% endif %}
+                </div>
+              {% else %}
+                {% if d.reason %}<div class="viol-issue-desc small">{{ d.reason }}</div>{% endif %}
+                <div class="viol-item-link"><a href="#issues">Открыть в замечаниях →</a></div>
+              {% endif %}
+            </li>
+            {% endfor %}
+          </ul>
+        {% endif %}
+      </div>
+    </details>
+  {% endfor %}
+  {% if fin_pens %}
+    <div class="viol-fines">
+      <span>Денежные штрафы по замечаниям: <b class="bad">−{{ fin_pens|sum(attribute='total')|num }} {{ rules.currency }}</b> ({{ fin_pens|length }})</span>
+      <a class="viol-inline-link" href="#issues">Открыть замечания →</a>
+    </div>
+  {% endif %}
+</section>
+{% endif %}
 {% endmacro %}
 
 {% macro money_bar(mo, cur) %}

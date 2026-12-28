@@ -103,6 +103,9 @@
       <span class="{{ 'is-bad' if calc.overdue_count }}">Просрочено <b>{{ calc.overdue_count }}</b></span>
       {% if calc.variable_bonus or not calc.has_kpi %}<span>{{ 'Итог' if not calc.provisional else 'Прогноз' }} бонуса <b>{{ (calc.bonus if not calc.provisional else calc.potential_bonus)|num }} {{ rules.currency }}</b></span>
       {% elif calc.has_kpi %}<span>{{ 'Итог' if not calc.provisional else 'Прогноз' }} <b>{{ (calc.score_pct if not calc.provisional else calc.potential_score_pct)|num }}%</b></span>{% endif %}
+      {% if not calc.variable_bonus and (calc.blocks|selectattr('violation_details')|list or calc.zeroed_blocks) %}
+      <a class="viol-inline-link" href="#viol-details">Разбор нарушений →</a>
+      {% endif %}
     </div>
     <div class="vboard{{ ' vboard-compact' if not n_today or not n_wait }}">
       <details class="vcol vcol-fold vcol-primary" id="today"{{ ' open' if n_today }}>
@@ -125,8 +128,12 @@
             <div class="vcard-meta">
               <span class="vmeta">срок {{ r.task.deadline|msk }}</span>
               <span class="vstate vstate-warn">На проверке</span>
+              {% if r.status == 'violation' %}<span class="vstate vstate-bad">С опозданием</span>{% endif %}
             </div>
             <div class="vsub">Сдано {{ s.at|msk }}{% if s.comment %} · «{{ s.comment }}»{% endif %}</div>
+            {% if r.status == 'violation' %}
+            <div class="vnote vnote-bad small">Сдано после срока ({{ s.at|msk }}, срок {{ r.task.deadline|msk }}) — засчитано как нарушение{% if r.task.zero_block_if_late %}, блок {{ r.task.block }} обнулён{% endif %}.</div>
+            {% endif %}
             {% if s.attachment_url %}
             <div class="attachment-pill">
               <a href="{{ s.attachment_url }}" target="_blank" rel="noopener noreferrer" class="file-link">
@@ -280,6 +287,9 @@
           <div class="bad small">✕ {{ c.label }}</div>{% set ns.failed = true %}
         {% endif %}{% endfor %}
         {% if not ns.failed %}<div class="good small">Все проверки пройдены</div>{% endif %}
+        {% if r.status == 'violation' and r.submission.at > r.task.deadline %}
+          <div class="bad small">Сдано после срока ({{ r.submission.at|msk }}, срок {{ r.task.deadline|msk }})</div>
+        {% endif %}
         {% if r.submission.comment %}<div class="vsub">«{{ r.submission.comment }}»</div>{% endif %}
         {% if r.submission.attachment_url %}
         <div class="attachment-pill small">
@@ -317,7 +327,10 @@
         {% endfor %}
       </ul>
       {% endif %}
-      {% if calc.needs_tasks %}<div class="scroll">{{ m.blocks_table(calc) }}</div>{% endif %}
+      {% if calc.needs_tasks %}
+      <div class="scroll">{{ m.blocks_table(calc, show_detail_links=true) }}</div>
+      {{ m.violation_breakdown(calc, rules) }}
+      {% endif %}
     </details>
   </section>
   {% endif %}

@@ -90,6 +90,24 @@ class MonthState:
 
 
 @dataclass
+class ViolationDetail:
+    """Exact task or issue contributing to a block's violation count or zeroing."""
+    kind: str  # task | issue
+    title: str
+    reason: str
+    task_id: str = ""
+    issue_id: str = ""
+    date: str = ""
+    deadline: datetime | None = None
+    submitted_at: datetime | None = None
+    failed_checks: list[str] = field(default_factory=list)
+    zeroed: bool = False
+    also_counts: bool = False
+    source_block: int = 0
+    awaiting: bool = False
+
+
+@dataclass
 class BlockResult:
     id: int
     name: str
@@ -100,6 +118,7 @@ class BlockResult:
     potential: float
     pending: int
     reason: str
+    violation_details: list[ViolationDetail] = field(default_factory=list)
 
 
 @dataclass
@@ -324,28 +343,79 @@ def calculate_month(state: MonthState, now=None, history: list[Issue] | tuple = 
 
     ids = [b.id for b in rules.blocks]
     violations = {i: set() for i in ids}
+    violation_details: dict[int, dict[str, ViolationDetail]] = {i: {} for i in ids}
     pending = {i: set() for i in ids}
     eligible = {i: set() for i in ids}
     zeroed: dict[int, str] = {}
 
     for r in results:
         t = r.task
-        eligible[t.block].add(t.id)
-        if r.status in ("overdue", "violation"):
-            violations[t.block].add(t.id)
-        if r.status == "pending":
-            pending[t.block].add(t.id)
         s = _submitted(r.submission, effective)
         past = effective > t.deadline
         on_review = s is None and t.id in state.awaiting
         missed = not s and past and not on_review
-        if t.zero_block_if_late and ((s and s.at > t.deadline) or missed or t.id in late_ids):
+        is_zero = bool(t.zero_block_if_late and ((s and s.at > t.deadline) or missed or t.id in late_ids))
+        eligible[t.block].add(t.id)
+        if r.status in ("overdue", "violation"):
+            violations[t.block].add(t.id)
+            if r.status == "overdue":
+                detail = ViolationDetail(
+                    kind="task", task_id=t.id, title=t.title, deadline=t.deadline,
+                    reason="Не сдано в срок", zeroed=is_zero, source_block=t.block,
+                )
+            elif t.id in late_ids:
+                detail = ViolationDetail(
+                    kind="task", task_id=t.id, title=t.title, deadline=t.deadline,
+                    submitted_at=state.awaiting_at.get(t.id),
+                    reason="Сдано после срока (на проверке у фаундера)",
+                    zeroed=is_zero, source_block=t.block, awaiting=True,
+                )
+            else:
+                late = s is not None and s.at > t.deadline
+                failed = [c.label for c in t.checks if s is not None and s.checks.get(c.key) is False]
+                unmarked = [c.label for c in t.checks if s is not None and not isinstance(s.checks.get(c.key), bool)]
+                if late and (failed or unmarked):
+                    reason = "Сдано после срока; не пройдены пункты проверки"
+                elif late:
+                    reason = "Сдано после срока"
+                elif failed and unmarked:
+                    reason = "Не пройдены или не отмечены пункты проверки"
+                elif unmarked:
+                    reason = "Не отмечены пункты проверки"
+                else:
+                    reason = "Не пройдены пункты проверки"
+                check_items = failed + [f"{lbl} (не отмечено)" for lbl in unmarked]
+                detail = ViolationDetail(
+                    kind="task", task_id=t.id, title=t.title, deadline=t.deadline,
+                    submitted_at=s.at if s is not None else None,
+                    reason=reason, failed_checks=check_items, zeroed=is_zero, source_block=t.block,
+                )
+            violation_details[t.block].setdefault(t.id, detail)
+        if r.status == "pending":
+            pending[t.block].add(t.id)
+        if is_zero:
             zeroed.setdefault(t.block, t.zero_reason or f"Просрочена задача «{t.title}»: блок обнулён")
         for ac in t.also_counts:
             eligible[ac.block].add(t.id)
             val = s.checks.get(ac.check) if s else None
             if missed or val is False or (s and not isinstance(val, bool) and past):
                 violations[ac.block].add(t.id)
+                check_label = next((c.label for c in t.checks if c.key == ac.check), ac.check)
+                if missed:
+                    ac_reason = f"Не сдано в срок (пункт проверки: «{check_label}»)"
+                    ac_checks: list[str] = []
+                elif val is False:
+                    ac_reason = "Не пройден пункт проверки"
+                    ac_checks = [check_label]
+                else:
+                    ac_reason = "Не отмечен пункт проверки"
+                    ac_checks = [f"{check_label} (не отмечено)"]
+                violation_details[ac.block].setdefault(t.id, ViolationDetail(
+                    kind="task", task_id=t.id, title=t.title, deadline=t.deadline,
+                    submitted_at=s.at if s is not None else None,
+                    reason=ac_reason, failed_checks=ac_checks,
+                    also_counts=ac.block != t.block, source_block=t.block,
+                ))
             elif not s or not isinstance(val, bool):
                 pending[ac.block].add(t.id)
 
@@ -391,7 +461,8 @@ def calculate_month(state: MonthState, now=None, history: list[Issue] | tuple = 
         elif isinstance(b.scoring, MetricScoring):
             sc, m = b.scoring, metric_defs[b.scoring.metric]
             mv = state.metrics.get(sc.metric)
-            events = sum(1 for i in issues if i.kind == sc.event_kind) if sc.event_kind else 0
+            event_issues = [i for i in issues if i.kind == sc.event_kind] if sc.event_kind else []
+            events = len(event_issues)
             miss = sc.metric in missing
             c = _metric_coef(sc.missing_tiers if miss else sc.tiers, sc.else_coef, None if miss else mv.value, events)
             potential = b.amount * c if has_eligible and tasks else 0
@@ -399,15 +470,23 @@ def calculate_month(state: MonthState, now=None, history: list[Issue] | tuple = 
             kind_label = pen.kind_labels.get(sc.event_kind or "", sc.event_kind or "")
             reason = (f"Нужны значение «{m.label}» и основание" if miss
                       else f"{m.label}: {fmt_num(mv.value)}{m.unit}; {kind_label.lower()}: {events}")
+            issue_details = [
+                ViolationDetail(
+                    kind="issue", issue_id=i.id, title=pen.kind_labels.get(i.kind, i.kind),
+                    date=i.date, reason=i.description,
+                )
+                for i in event_issues
+            ]
             blocks.append(BlockResult(b.id, b.name, b.amount, events, c, 0 if not_ready else potential,
-                                      potential, 1 if not_ready else 0, reason))
+                                      potential, 1 if not_ready else 0, reason, issue_details))
         else:
             count = len(violations[b.id])
             c = 0.0 if b.id in zeroed else _violation_coef(b.scoring, count)
             potential = b.amount * c if eligible[b.id] else 0
             earned = potential if not pending[b.id] and period_ended else 0
             reason = zeroed.get(b.id) or f"Нарушений: {count}; ожидается задач: {len(pending[b.id])}"
-            blocks.append(BlockResult(b.id, b.name, b.amount, count, c, earned, potential, len(pending[b.id]), reason))
+            blocks.append(BlockResult(b.id, b.name, b.amount, count, c, earned, potential, len(pending[b.id]),
+                                      reason, list(violation_details[b.id].values())))
 
     rows: list[PenaltyRow] = []
     for i in issues:

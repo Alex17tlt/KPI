@@ -38,7 +38,7 @@
       });
     })();
   </script>
-  <link rel="stylesheet" href="/static/app.css?v=20261224-2">
+  <link rel="stylesheet" href="/static/app.css?v=20261228-1">
 </head>
 <body>
 {% if impersonating and user %}
@@ -96,11 +96,11 @@
 <script>
   // Reveal the pane containing the fragment, including links from review and calendar actions.
   (function () {
-    var panes = document.querySelectorAll('.tab-pane');
-    var tabs = document.querySelectorAll('[data-tab]');
+    function paneNodes() { return document.querySelectorAll('.tab-pane'); }
+    function tabNodes() { return document.querySelectorAll('[data-tab]'); }
     function showPane(name) {
-      panes.forEach(function (p) { p.classList.toggle('on', p.dataset.pane === name); });
-      tabs.forEach(function (t) {
+      paneNodes().forEach(function (p) { p.classList.toggle('on', p.dataset.pane === name); });
+      tabNodes().forEach(function (t) {
         var selected = t.dataset.tab === name;
         t.classList.toggle('on', selected);
         if (t.getAttribute('role') === 'tab') {
@@ -112,23 +112,28 @@
         }
       });
     }
+    function openHashTarget(el) {
+      if (!el) return;
+      if (el.tagName === 'DETAILS') el.open = true;
+      for (var parent = el.parentElement; parent; parent = parent.parentElement) {
+        if (parent.tagName === 'DETAILS') parent.open = true;
+      }
+    }
     function openTarget() {
       var hash = location.hash;
       var id = hash.slice(1);
       try { id = decodeURIComponent(id); } catch (_) {}
       var el = id ? document.getElementById(id) : null;
       var pane = el && el.closest('.tab-pane');
+      var panes = paneNodes();
       if (panes.length) {
         showPane(pane ? pane.dataset.pane : (document.querySelector('main').dataset.defaultPane || 'tasks'));
         panes.forEach(function (p) { p.querySelectorAll(':scope > details.card:not([data-keep-fold])').forEach(function (d) { d.open = true; }); });
       }
-      if (el && el.tagName === 'DETAILS') el.open = true;
+      openHashTarget(el);
       if (el) {
-        for (var parent = el.parentElement; parent; parent = parent.parentElement) {
-          if (parent.tagName === 'DETAILS') parent.open = true;
-        }
         // Native fragment jump can run before nested details are opened.
-        if (!workspaceTabLink(hash)) {
+        if (!sectionTabLink(hash)) {
           requestAnimationFrame(function () {
             if (location.hash !== hash) return;
             var header = document.querySelector('.top');
@@ -137,37 +142,42 @@
         }
       }
     }
-    // Workspace tiles share ids with their sections, so a plain #tab-tasks click
-    // scrolls the tasks block up under the header. Keep those switches at the top.
-    function workspaceTabLink(hash) {
+    // Section tabs share ids with their panes, so a plain hash click
+    // scrolls the target block up under the header. Keep those switches at the top.
+    function sectionTabLink(hash) {
       if (!hash) return null;
-      var links = document.querySelectorAll('.vtiles [data-tab]');
+      var links = document.querySelectorAll('.vtiles [data-tab], .founder-sidebar [data-tab]');
       for (var i = 0; i < links.length; i++) {
         if (links[i].getAttribute('href') === hash) return links[i];
       }
       return null;
     }
-    function pinWorkspaceTab() {
-      if (!workspaceTabLink(location.hash)) return;
+    function pinSectionTab() {
+      if (!sectionTabLink(location.hash)) return;
       window.scrollTo(0, 0);
     }
-    document.querySelectorAll('.vtiles [data-tab]').forEach(function (tab) {
-      tab.addEventListener('click', function (e) {
-        var href = tab.getAttribute('href') || '';
-        if (href.charAt(0) !== '#') return;
-        e.preventDefault();
-        if (location.hash !== href) history.pushState(null, '', href);
-        openTarget();
-        pinWorkspaceTab();
-      });
+    document.addEventListener('click', function (e) {
+      var tab = e.target.closest && e.target.closest('.vtiles [data-tab], .founder-sidebar [data-tab]');
+      if (!tab || e.metaKey || e.ctrlKey || e.shiftKey || e.altKey || e.button !== 0) return;
+      var href = tab.getAttribute('href') || '';
+      if (href.charAt(0) !== '#') return;
+      e.preventDefault();
+      if (location.hash !== href) history.pushState(null, '', href);
+      showPane(tab.dataset.tab);
+      var panes = paneNodes();
+      panes.forEach(function (p) { p.querySelectorAll(':scope > details.card:not([data-keep-fold])').forEach(function (d) { d.open = true; }); });
+      var id = href.slice(1);
+      try { id = decodeURIComponent(id); } catch (_) {}
+      openHashTarget(id ? document.getElementById(id) : null);
+      pinSectionTab();
     });
     openTarget();
-    pinWorkspaceTab();
-    requestAnimationFrame(pinWorkspaceTab);
-    window.addEventListener('load', pinWorkspaceTab);
+    pinSectionTab();
+    requestAnimationFrame(pinSectionTab);
+    window.addEventListener('load', pinSectionTab);
     window.addEventListener('hashchange', function () {
       openTarget();
-      pinWorkspaceTab();
+      pinSectionTab();
     });
     document.addEventListener('click', function (e) {
       var link = e.target.closest && e.target.closest('a.req-stat-link[href="#unresolved-requests"]');
@@ -178,6 +188,6 @@
     });
   })();
 </script>
-<script src="/static/vx.js?v=20261224-2" defer></script>
+<script src="/static/vx.js?v=20261228-2" defer></script>
 </body>
 </html>

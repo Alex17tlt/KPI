@@ -477,3 +477,62 @@ def test_review_state_and_decline_flow():
     _add_submission(db, rec, tid)                              # ????????? ????? ????? ?????
     rv = review_state(rec)
     assert [s.task_id for s in rv["awaiting"]] == [tid]
+
+
+def test_violation_details_cover_direct_cross_block_late_zeroed_and_issues():
+    st = successful()
+    mornings = tasks_of(st, lambda t: t.kind == "morning")
+    # 1. Failed check with also_counts (Block 1 + Block 4)
+    fail(st, mornings[0], "cards")
+    # 2. Late submission (Block 1 only, cards=True)
+    st.submissions[mornings[1].id].at = mornings[1].deadline + timedelta(hours=1)
+    # 3. Overdue task (Block 1 + Block 4 because missed)
+    del st.submissions[mornings[2].id]
+    # 4. Zeroing payment task submitted late (Block 2)
+    pay = tasks_of(st, lambda t: t.zero_block_if_late)[0]
+    st.submissions[pay.id].at = pay.deadline + timedelta(minutes=10)
+    # 5. MetricScoring issue event (Block 3)
+    st.issues = [issue(id="alert-1", kind="alert", description="Пропущен алерт по выручке")]
+
+    res = calc(st)
+    by_id = {b.id: b for b in res.blocks}
+
+    b1 = {d.task_id: d for d in by_id[1].violation_details}
+    assert len(b1) == by_id[1].violations == 3
+    assert b1[mornings[0].id].failed_checks == [next(c.label for c in mornings[0].checks if c.key == "cards")]
+    assert b1[mornings[0].id].also_counts is False
+    assert "после срока" in b1[mornings[1].id].reason
+    assert b1[mornings[1].id].failed_checks == []
+    assert b1[mornings[2].id].reason == "Не сдано в срок"
+
+    b2 = {d.task_id: d for d in by_id[2].violation_details}
+    assert len(b2) == by_id[2].violations == 1
+    assert b2[pay.id].zeroed is True
+    assert "после срока" in b2[pay.id].reason
+
+    assert len(by_id[3].violation_details) == by_id[3].violations == 1
+    assert by_id[3].violation_details[0].kind == "issue"
+    assert by_id[3].violation_details[0].reason == "Пропущен алерт по выручке"
+
+    b4 = {d.task_id: d for d in by_id[4].violation_details}
+    assert len(b4) == by_id[4].violations == 2
+    assert mornings[1].id not in b4
+    assert b4[mornings[0].id].also_counts is True
+    assert b4[mornings[0].id].source_block == 1
+    assert b4[mornings[2].id].also_counts is True
+
+
+def test_violation_details_for_late_awaiting_task():
+    st = successful()
+    task = tasks_of(st, lambda t: t.zero_block_if_late)[0]
+    del st.submissions[task.id]
+    st.awaiting.add(task.id)
+    when = task.deadline + timedelta(minutes=30)
+    st.awaiting_at[task.id] = when
+    res = calc(st, when)
+    b = next(b for b in res.blocks if b.id == task.block)
+    assert len(b.violation_details) == 1
+    d = b.violation_details[0]
+    assert d.task_id == task.id and d.awaiting is True and d.zeroed is True
+    assert d.submitted_at == when
+    assert "на проверке" in d.reason

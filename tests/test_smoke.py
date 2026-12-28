@@ -928,3 +928,69 @@ def test_overdue_custom_task_marked_and_listed_for_employee(client, db):
     # once submitted it is accepted by default and no longer overdue
     client.post(f"/w/finance/custom/{task.id}/submit", data={"comment": ""}, follow_redirects=False)
     assert 'data-overdue="1"' not in client.get("/w/finance").text
+
+
+def test_employee_sees_exact_violation_breakdown(client, db, monkeypatch):
+    s, dept, rec, maker = db
+    rules = rules_of(rec)
+    tasks = generate_tasks(rec.month, rules, rec.start_date)
+    morning = next(t for t in tasks if t.kind == "morning")
+    evening = next(t for t in tasks if t.kind == "evening" and t.date == morning.date)
+    now = evening.deadline + timedelta(hours=1)
+    monkeypatch.setattr("app.services.months.utcnow", lambda: now)
+    monkeypatch.setattr("app.routers.workspace.utcnow", lambda: now)
+
+    # morning accepted with a failed cross-block check ("cards" -> block 4)
+    checks_m = {c.key: (c.key != "cards") for c in morning.checks}
+    s.add(TaskSubmission(month_id=rec.id, task_id=morning.id, at=iso(morning.deadline),
+                         checks_json=checks_m, comment="", by_name="Даниил"))
+    s.add(TaskReview(month_id=rec.id, task_id=morning.id, action="accepted", comment="ок", snapshot_json={}))
+    # evening accepted late with all checks passing
+    checks_e = {c.key: True for c in evening.checks}
+    s.add(TaskSubmission(month_id=rec.id, task_id=evening.id, at=iso(evening.deadline + timedelta(minutes=20)),
+                         checks_json=checks_e, comment="", by_name="Даниил"))
+    s.add(TaskReview(month_id=rec.id, task_id=evening.id, action="accepted", comment="ок", snapshot_json={}))
+    # add an alert issue (affects block 3) and a fined error issue
+    s.add(IssueRecord(month_id=rec.id, department_id=dept.id, date=morning.date.isoformat(),
+                      kind="alert", severity="minor", description="Пропущен алерт ДЗ"))
+    s.add(IssueRecord(month_id=rec.id, department_id=dept.id, date=morning.date.isoformat(),
+                      kind="error", severity="minor", description="Ошибка в сумме"))
+    s.commit()
+
+    _login(client, "e@x.io")
+    page = client.get(f"/w/finance?month={rec.month}")
+    assert page.status_code == 200
+    html = page.text
+    assert 'id="viol-details"' in html
+    assert 'id="viol-block-1"' in html and 'id="viol-block-4"' in html and 'id="viol-block-3"' in html
+    assert 'href="#viol-block-1"' in html and "Что нарушено ↓" in html
+    assert morning.title in html and evening.title in html
+    assert "из блока 1" in html
+    assert "Списания разнесены; по непонятным задан вопрос" in html
+    assert "Сдано после срока" in html
+    assert "Пропущен алерт ДЗ" in html
+    assert "Денежные штрафы по замечаниям:" in html
+    assert 'href="#issues"' in html
+
+
+def test_employee_sees_late_awaiting_violation_warning(client, db, monkeypatch):
+    s, dept, rec, maker = db
+    rules = rules_of(rec)
+    tasks = generate_tasks(rec.month, rules, rec.start_date)
+    task = next(t for t in tasks if t.zero_block_if_late)
+    late_at = task.deadline + timedelta(minutes=30)
+    monkeypatch.setattr("app.services.months.utcnow", lambda: late_at)
+    monkeypatch.setattr("app.routers.workspace.utcnow", lambda: late_at)
+
+    s.add(TaskSubmission(month_id=rec.id, task_id=task.id, at=iso(late_at),
+                         checks_json={c.key: True for c in task.checks}, comment="сдал", by_name="Даниил"))
+    s.commit()
+
+    _login(client, "e@x.io")
+    page = client.get(f"/w/finance?month={rec.month}")
+    assert page.status_code == 200
+    html = page.text
+    assert "С опозданием" in html
+    assert "обнуляет блок" in html
+    assert f"блок {task.block} обнулён" in html
+    assert 'href="#review"' in html

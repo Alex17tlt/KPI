@@ -824,17 +824,8 @@
       main.replaceChildren.apply(main, Array.prototype.slice.call(nextMain.childNodes));
       main.classList.remove('is-loading');
       if (push && history && history.pushState) history.pushState(null, '', url);
+      lastPageUrl = location.pathname + location.search;
       applyPane(keepPane);
-      main.querySelectorAll('.vtiles [data-tab]').forEach(function (tab) {
-        tab.addEventListener('click', function (ev) {
-          var href = tab.getAttribute('href') || '';
-          if (href.charAt(0) !== '#') return;
-          ev.preventDefault();
-          if (location.hash !== href) history.pushState(null, '', href);
-          applyPane(tab.dataset.tab);
-          window.scrollTo(0, 0);
-        });
-      });
       initAll(main);
     }).catch(function () {
       if (mySeq === pageSeq) {
@@ -851,7 +842,11 @@
     loadPageFast(link.href, true);
   });
 
+  var lastPageUrl = location.pathname + location.search;
   window.addEventListener('popstate', function () {
+    var now = location.pathname + location.search;
+    if (now === lastPageUrl) return;
+    lastPageUrl = now;
     if (document.querySelector('[data-fast-month], [data-fast-range]')) loadPageFast(location.href, false);
   });
 

@@ -1382,6 +1382,30 @@ textarea.vauto { width: 100%; min-height: 38px; resize: none; overflow: hidden; 
 .vcol-primary { background: var(--primary-soft); border-color: var(--primary-border); }
 .vx .attachment-box { display: flex; flex-direction: column; gap: 8px; }
 
+/* violation breakdown */
+.viol-count-link { font-weight: 700; text-decoration: underline; text-underline-offset: 2px; }
+.viol-inline-link { font-size: 12.5px; font-weight: 600; color: var(--primary); white-space: nowrap; margin-left: 4px; }
+.viol-inline-link:hover { color: var(--primary-hover); }
+.viol-section { margin-top: var(--sp-5); display: flex; flex-direction: column; gap: var(--sp-3); }
+.viol-heading { margin: 0; font-size: 15px; font-weight: 700; }
+.viol-block { border: 1px solid var(--bad-line); border-radius: var(--radius-sm); background: var(--card); overflow: hidden; }
+.viol-block-head { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px 12px; padding: 12px 16px; cursor: pointer; background: var(--subtle); font-size: 14px; font-weight: 600; }
+.viol-block-head:hover { background: var(--bad-bg); }
+.viol-block-title { flex: 1 1 auto; min-width: min(100%, 14rem); }
+.viol-block-meta { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.viol-lost { font-weight: 700; font-variant-numeric: tabular-nums; }
+.viol-block-body { padding: 12px 16px; display: flex; flex-direction: column; gap: 10px; border-top: 1px solid var(--line-light); }
+.viol-empty-note { margin: 0; }
+.viol-list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 10px; }
+.viol-item { display: flex; flex-direction: column; gap: 4px; padding: 10px 12px; border: 1px solid var(--line); border-radius: var(--radius-sm); background: var(--subtle); }
+.viol-item-top { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 8px; }
+.viol-item-title { font-size: 13.5px; }
+.viol-item-meta { display: flex; flex-wrap: wrap; gap: 4px 12px; }
+.viol-checks { margin: 2px 0 0; padding-left: 16px; list-style: none; }
+.viol-issue-desc { color: var(--text-2); }
+.viol-item-link { margin-top: 2px; font-size: 12.5px; font-weight: 600; }
+.viol-fines { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px; padding: 10px 14px; border: 1px solid var(--line); border-radius: var(--radius-sm); background: var(--subtle); font-size: 13.5px; }
+
 /* ── buying requests visual overview ── */
 .req-panel {
   --req-series: #338ced;
