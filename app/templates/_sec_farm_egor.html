@@ -80,8 +80,8 @@
       <div class="stat-main"><b>{{ st.done_count }}</b><span>Завершено за период</span></div>
       <div><b>{{ st.total_accounts }}</b><span>Выдано РК</span></div>
       <div><b>{{ st.total_cost_label }}</b><span>Общий cost{% if st.avg_cost_per_account is not none %} · {{ st.avg_cost_per_account_label }}/РК{% endif %}</span></div>
-      <div><b>{{ st.median_take_seconds | dur }}</b><span>Медиана взятия в работу</span></div>
-      <div><b>{{ st.median_resolution_seconds | dur }}</b><span>Медиана решения</span></div>
+      <div><b>{{ st.median_take_seconds | dur }}</b><span>Как быстро заявка берется в работу (в среднем)</span></div>
+      <div><b>{{ st.median_resolution_seconds | dur }}</b><span>Как быстро заявка решается (в среднем)</span></div>
       <a class="req-stat-link" href="#farm-egor-unresolved-requests">
         <b>{{ st.open_count }}</b>
         <span>Открыто сейчас{% if st.urgent_open_count %} ({{ st.urgent_open_count }} срочн.){% endif %}</span>

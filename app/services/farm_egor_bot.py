@@ -68,9 +68,18 @@ def _with_db(db: Session | None, fn):
         return fn(session)
 
 
+def _operator_ids() -> list[str]:
+    raw = settings.FARM_EGOR_OPERATOR_TG_ID or ""
+    seen: list[str] = []
+    for part in raw.split(","):
+        uid = part.strip()
+        if uid and uid not in seen:
+            seen.append(uid)
+    return seen
+
+
 def _is_operator(tg_user_id: str | int) -> bool:
-    op = (settings.FARM_EGOR_OPERATOR_TG_ID or "").strip()
-    return bool(op) and str(tg_user_id) == op
+    return str(tg_user_id) in _operator_ids()
 
 
 def _tg_user_name(user_obj: dict[str, Any] | None) -> str:
@@ -338,14 +347,26 @@ def _requester_markup(req: FarmEgorRequest) -> dict[str, Any] | None:
     return None
 
 
-def _sync_cards(req: FarmEgorRequest) -> None:
+def _operator_cards(req: FarmEgorRequest) -> dict[str, int]:
+    cards: dict[str, int] = {}
+    stored = (req.creation_data_json or {}).get("_operator_cards")
+    if isinstance(stored, dict):
+        for chat_id, msg_id in stored.items():
+            if chat_id and msg_id is not None:
+                try:
+                    cards[str(chat_id)] = int(msg_id)
+                except (TypeError, ValueError):
+                    pass
     if req.operator_tg_chat_id and req.operator_tg_message_id:
-        _edit_message(
-            req.operator_tg_chat_id,
-            req.operator_tg_message_id,
-            format_request_card(req, for_operator=True),
-            reply_markup=_operator_markup(req),
-        )
+        cards.setdefault(str(req.operator_tg_chat_id), int(req.operator_tg_message_id))
+    return cards
+
+
+def _sync_cards(req: FarmEgorRequest) -> None:
+    op_text = format_request_card(req, for_operator=True)
+    op_markup = _operator_markup(req)
+    for chat_id, msg_id in _operator_cards(req).items():
+        _edit_message(chat_id, msg_id, op_text, reply_markup=op_markup)
     if req.requester_tg_chat_id and req.requester_tg_message_id:
         _edit_message(
             req.requester_tg_chat_id,
@@ -588,16 +609,22 @@ def _finish_creation(session: Session, wiz: FarmEgorTgSession, user_name: str) -
     if req_msg_id is not None:
         req.requester_tg_message_id = req_msg_id
 
-    op_chat_id = (settings.FARM_EGOR_OPERATOR_TG_ID or "").strip()
-    if op_chat_id:
-        op_msg_id = _send_message(
-            op_chat_id,
-            format_request_card(req, for_operator=True),
-            reply_markup=_operator_markup(req),
-        )
-        if op_msg_id is not None:
-            req.operator_tg_chat_id = op_chat_id
-            req.operator_tg_message_id = op_msg_id
+    op_ids = _operator_ids()
+    if op_ids:
+        sent_cards: dict[str, int] = {}
+        op_text = format_request_card(req, for_operator=True)
+        op_markup = _operator_markup(req)
+        for op_chat_id in op_ids:
+            op_msg_id = _send_message(op_chat_id, op_text, reply_markup=op_markup)
+            if op_msg_id is not None:
+                sent_cards[op_chat_id] = op_msg_id
+                if req.operator_tg_chat_id is None:
+                    req.operator_tg_chat_id = op_chat_id
+                    req.operator_tg_message_id = op_msg_id
+        if sent_cards:
+            data = dict(req.creation_data_json or {})
+            data["_operator_cards"] = sent_cards
+            req.creation_data_json = data
     else:
         log.warning("FARM_EGOR_OPERATOR_TG_ID is not set; request #%s was not delivered to an operator", req.id)
     session.commit()
@@ -617,8 +644,8 @@ def _finish_cancellation(session: Session, req_id: int, actor_tg_id: str, reason
         if req.requester_tg_chat_id:
             _send_message(req.requester_tg_chat_id, f"❌ Заявка <b>#{req.id}</b> отменена оператором.{reason_line}")
     else:
-        if req.operator_tg_chat_id:
-            _send_message(req.operator_tg_chat_id, f"❌ Заявка <b>#{req.id}</b> отменена автором.{reason_line}")
+        for op_chat_id in _operator_cards(req).keys() or _operator_ids():
+            _send_message(op_chat_id, f"❌ Заявка <b>#{req.id}</b> отменена автором.{reason_line}")
 
 
 def _handle_text_message(session: Session, message: dict[str, Any]) -> None:

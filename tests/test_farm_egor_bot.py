@@ -174,3 +174,36 @@ def test_requester_cancel_while_new_and_wizard_cancel(bot_env):
     assert req.status == "cancelled"
     assert req.cancel_reason == "Уже не нужно"
     assert req.resolved_at is not None
+
+
+def test_multiple_operator_ids_receive_and_sync_cards(bot_env, monkeypatch):
+    db, calls, _dept = bot_env
+    monkeypatch.setattr(settings, "FARM_EGOR_OPERATOR_TG_ID", "999, 888 , 999")
+
+    assert bot._operator_ids() == ["999", "888"]
+    assert bot._is_operator("999") is True
+    assert bot._is_operator("888") is True
+    assert bot._is_operator("777") is False
+
+    # Create through wizard
+    bot.handle_update(_cb(111, "dr:menu:create"), db=db)
+    bot.handle_update(_msg(111, "multi-op"), db=db)
+    bot.handle_update(_msg(111, "Soc X"), db=db)
+    bot.handle_update(_cb(111, "dr:wiz:cons:logs"), db=db)
+    bot.handle_update(_msg(111, "1"), db=db)
+    bot.handle_update(_cb(111, "dr:wiz:skip_tz"), db=db)
+    bot.handle_update(_cb(111, "dr:wiz:prio:normal"), db=db)
+    bot.handle_update(_cb(111, "dr:wiz:confirm"), db=db)
+
+    req = db.query(FarmEgorRequest).one()
+    sent_to = [p["chat_id"] for m, p in calls if m == "sendMessage" and "Заявка #" in p["text"]]
+    assert "999" in sent_to and "888" in sent_to
+
+    # Second operator takes it in work -> both operator cards and requester card get edited
+    calls.clear()
+    bot.handle_update(_cb(888, f"dr:take:{req.id}", username="tester_op"), db=db)
+    db.refresh(req)
+    assert req.status == "in_progress"
+    assert req.operator_tg_id == "888"
+    edited_chats = {p["chat_id"] for m, p in calls if m == "editMessageText"}
+    assert {"999", "888", "111"}.issubset(edited_chats)
