@@ -43,7 +43,7 @@ def _dept_tab_label(db: Session) -> str:
 
 def _source_tabs(db: Session) -> list[dict[str, str]]:
     return [
-        {"key": "buying", "label": "Заявки баинга"},
+        {"key": "buying", "label": "Заявки по аккаунтам (Олеся)"},
         {"key": "dept", "label": _dept_tab_label(db)},
         {"key": "finance", "label": "Финансовые заявки"},
     ]

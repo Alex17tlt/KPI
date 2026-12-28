@@ -43,6 +43,7 @@ log = logging.getLogger("kpi.farm_egor_tg")
 
 _offset = 0
 _task: asyncio.Task | None = None
+_remind_task: asyncio.Task | None = None
 
 _OPEN_STATUSES = ("new", "in_progress")
 _TERMINAL_STATUSES = ("done", "cancelled")
@@ -945,6 +946,109 @@ def handle_update(update: dict[str, Any], db: Session | None = None) -> None:
     _with_db(db, apply)
 
 
+# ── Overdue reminders ─────────────────────────────────────────────────────────
+
+def _fmt_age(seconds: float) -> str:
+    total = max(0, int(round(seconds)))
+    minutes = total // 60
+    if minutes < 60:
+        return f"{max(1, minutes)} мин"
+    hours, rem_min = divmod(minutes, 60)
+    if hours < 24:
+        return f"{hours} ч {rem_min} мин" if rem_min else f"{hours} ч"
+    days, rem_hours = divmod(hours, 24)
+    return f"{days} д {rem_hours} ч" if rem_hours else f"{days} д"
+
+
+def _reminder_due(base_ts: float, last_at: float | None, *, now_ts: float, after_min: int, repeat_min: int) -> bool:
+    if after_min <= 0:
+        return False
+    if now_ts - base_ts < after_min * 60:
+        return False
+    if last_at is None:
+        return True
+    if repeat_min <= 0:
+        return False
+    return (now_ts - last_at) >= repeat_min * 60
+
+
+def send_overdue_reminders(db: Session | None = None, *, now: float | None = None) -> dict[str, int]:
+    """Send Telegram reminders for untaken (`new`) and stuck (`in_progress`) requests."""
+    counts = {"untaken": 0, "in_progress": 0}
+    untaken_min = int(settings.FARM_EGOR_UNTAKEN_REMIND_MINUTES)
+    in_prog_min = int(settings.FARM_EGOR_IN_PROGRESS_REMIND_MINUTES)
+    repeat_min = int(settings.FARM_EGOR_REMIND_REPEAT_MINUTES)
+    if untaken_min <= 0 and in_prog_min <= 0:
+        return counts
+    op_ids = _operator_ids()
+    if not op_ids:
+        return counts
+
+    now_ts = time.time() if now is None else float(now)
+
+    def apply(session: Session) -> dict[str, int]:
+        rows = list(
+            session.scalars(
+                select(FarmEgorRequest).where(
+                    FarmEgorRequest.queue_key == settings.FARM_EGOR_QUEUE_KEY,
+                    FarmEgorRequest.status.in_(_OPEN_STATUSES),
+                )
+            )
+        )
+        changed = False
+        for req in rows:
+            data = dict(req.creation_data_json or {})
+            rem = dict(data.get("_reminders") or {})
+
+            if req.status == "new":
+                last_at = rem.get("untaken_last_at")
+                if not _reminder_due(req.created_at, last_at, now_ts=now_ts, after_min=untaken_min, repeat_min=repeat_min):
+                    continue
+                age = _fmt_age(now_ts - req.created_at)
+                prio = " · 🔥 <b>СРОЧНО</b>" if req.priority == "urgent" else ""
+                text = (
+                    f"⏰ <b>Напоминание: заявка #{req.id} не принята в работу</b>{prio}\n"
+                    f"Ждёт уже: <b>{age}</b>\n\n"
+                    f"{format_request_card(req, for_operator=True)}"
+                )
+                markup = _operator_markup(req)
+                for chat_id in op_ids:
+                    _send_message(chat_id, text, reply_markup=markup)
+                rem["untaken_last_at"] = now_ts
+                data["_reminders"] = rem
+                req.creation_data_json = data
+                counts["untaken"] += 1
+                changed = True
+            elif req.status == "in_progress":
+                base_ts = req.taken_at or req.created_at
+                last_at = rem.get("in_progress_last_at")
+                if not _reminder_due(base_ts, last_at, now_ts=now_ts, after_min=in_prog_min, repeat_min=repeat_min):
+                    continue
+                age = _fmt_age(now_ts - base_ts)
+                prio = " · 🔥 <b>СРОЧНО</b>" if req.priority == "urgent" else ""
+                text = (
+                    f"⏰ <b>Напоминание: заявка #{req.id} в работе, но не завершена</b>{prio}\n"
+                    f"В работе уже: <b>{age}</b>\n\n"
+                    f"{format_request_card(req, for_operator=True)}"
+                )
+                targets = [req.operator_tg_id] if req.operator_tg_id else op_ids
+                markup = _operator_markup(req)
+                for chat_id in targets:
+                    if chat_id:
+                        _send_message(str(chat_id), text, reply_markup=markup)
+                rem["in_progress_last_at"] = now_ts
+                data["_reminders"] = rem
+                req.creation_data_json = data
+                counts["in_progress"] += 1
+                changed = True
+
+        if changed:
+            session.commit()
+        return counts
+
+    return _with_db(db, apply)
+
+
 # ── Long-polling lifecycle ────────────────────────────────────────────────────
 
 def _consume(data: dict[str, Any] | None) -> None:
@@ -974,21 +1078,34 @@ async def _poll() -> None:
         await asyncio.to_thread(_consume, data)
 
 
+async def _remind_loop() -> None:
+    while True:
+        interval = max(10, int(settings.FARM_EGOR_REMIND_CHECK_SECONDS))
+        await asyncio.sleep(interval)
+        try:
+            await asyncio.to_thread(send_overdue_reminders)
+        except Exception:
+            log.exception("farm_egor_tg reminder check failed")
+
+
 def start_polling() -> None:
-    global _task
+    global _task, _remind_task
     if not enabled() or _task is not None:
         return
     _task = asyncio.create_task(_poll())
+    _remind_task = asyncio.create_task(_remind_loop())
     log.info("farm_egor_tg polling started")
 
 
 async def stop_polling() -> None:
-    global _task
-    if _task is None:
-        return
-    _task.cancel()
-    try:
-        await _task
-    except asyncio.CancelledError:
-        pass
+    global _task, _remind_task
+    for task in (_task, _remind_task):
+        if task is None:
+            continue
+        task.cancel()
+        try:
+            await task
+        except asyncio.CancelledError:
+            pass
     _task = None
+    _remind_task = None

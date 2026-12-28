@@ -44,6 +44,10 @@ class Settings:
     FARM_EGOR_DEPARTMENT_NAME: str = os.getenv("FARM_EGOR_DEPARTMENT_NAME", "Фарм Егор").strip() or "Фарм Егор"
     FARM_EGOR_DEPARTMENT_SLUG: str = os.getenv("FARM_EGOR_DEPARTMENT_SLUG", "").strip().lower()
     FARM_EGOR_COST_CURRENCY: str = os.getenv("FARM_EGOR_COST_CURRENCY", "$").strip() or "$"
+    FARM_EGOR_UNTAKEN_REMIND_MINUTES: int = int(os.getenv("FARM_EGOR_UNTAKEN_REMIND_MINUTES", "30"))
+    FARM_EGOR_IN_PROGRESS_REMIND_MINUTES: int = int(os.getenv("FARM_EGOR_IN_PROGRESS_REMIND_MINUTES", "120"))
+    FARM_EGOR_REMIND_REPEAT_MINUTES: int = int(os.getenv("FARM_EGOR_REMIND_REPEAT_MINUTES", "60"))
+    FARM_EGOR_REMIND_CHECK_SECONDS: int = int(os.getenv("FARM_EGOR_REMIND_CHECK_SECONDS", "60"))
 
     SLACK_BOT_TOKEN: str = os.getenv("SLACK_BOT_TOKEN", "").strip()
     SLACK_APP_TOKEN: str = os.getenv("SLACK_APP_TOKEN", "").strip()

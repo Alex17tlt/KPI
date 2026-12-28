@@ -245,3 +245,75 @@ def test_take_from_active_list_updates_clicked_card_with_complete_button(bot_env
     buttons = [b["callback_data"] for row in edited[0]["reply_markup"]["inline_keyboard"] for b in row]
     assert f"dr:done:{req.id}" in buttons
     assert f"dr:cancel:{req.id}" in buttons
+
+
+def test_overdue_reminders_untaken_and_in_progress(bot_env, monkeypatch):
+    db, calls, _dept = bot_env
+    monkeypatch.setattr(settings, "FARM_EGOR_OPERATOR_TG_ID", "999,888")
+    monkeypatch.setattr(settings, "FARM_EGOR_UNTAKEN_REMIND_MINUTES", 30)
+    monkeypatch.setattr(settings, "FARM_EGOR_IN_PROGRESS_REMIND_MINUTES", 120)
+    monkeypatch.setattr(settings, "FARM_EGOR_REMIND_REPEAT_MINUTES", 60)
+
+    req_new = bot.create_request(
+        db,
+        queue_key="farm_egor",
+        requester_tg_id="111",
+        requester_tg_chat_id="111",
+        requester_name="Buyer",
+        creation_data={
+            "tag": "stale-new",
+            "target_soc": "Soc A",
+            "needs_new_soc": False,
+            "consumable_type": "logs",
+            "ad_accounts_count": 1,
+            "tz_currency": "",
+            "priority": "normal",
+        },
+        now=1000.0,
+    )
+    req_prog = bot.create_request(
+        db,
+        queue_key="farm_egor",
+        requester_tg_id="111",
+        requester_tg_chat_id="111",
+        requester_name="Buyer",
+        creation_data={
+            "tag": "stale-prog",
+            "target_soc": "Soc B",
+            "needs_new_soc": False,
+            "consumable_type": "autoregs",
+            "ad_accounts_count": 2,
+            "tz_currency": "",
+            "priority": "urgent",
+        },
+        now=1000.0,
+    )
+    bot.take_request(db, req_prog.id, operator_tg_id="888", operator_name="Op888", now=1000.0)
+
+    # Too early -> nothing sent
+    assert bot.send_overdue_reminders(db, now=1000.0 + 10 * 60) == {"untaken": 0, "in_progress": 0}
+    assert calls == []
+
+    # 35 min later -> untaken reminder sent to both operators
+    assert bot.send_overdue_reminders(db, now=1000.0 + 35 * 60) == {"untaken": 1, "in_progress": 0}
+    sent_untaken = [p["chat_id"] for m, p in calls if m == "sendMessage"]
+    assert sent_untaken == ["999", "888"]
+    calls.clear()
+
+    # 50 min later -> before repeat window (60 min) -> nothing sent
+    assert bot.send_overdue_reminders(db, now=1000.0 + 50 * 60) == {"untaken": 0, "in_progress": 0}
+
+    # 125 min later -> both untaken (repeat after 90 min) and in_progress (first at 125 min) fire
+    assert bot.send_overdue_reminders(db, now=1000.0 + 125 * 60) == {"untaken": 1, "in_progress": 1}
+    prog_msgs = [p for m, p in calls if m == "sendMessage" and f"#{req_prog.id}" in p["text"]]
+    assert [p["chat_id"] for p in prog_msgs] == ["888"]
+    assert any(
+        b["callback_data"] == f"dr:done:{req_prog.id}"
+        for row in prog_msgs[0]["reply_markup"]["inline_keyboard"]
+        for b in row
+    )
+
+    # Disabled repeat -> no second reminder
+    monkeypatch.setattr(settings, "FARM_EGOR_REMIND_REPEAT_MINUTES", 0)
+    assert bot.send_overdue_reminders(db, now=1000.0 + 500 * 60) == {"untaken": 0, "in_progress": 0}
+    assert req_new.status == "new"
