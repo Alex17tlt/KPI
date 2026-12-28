@@ -7,6 +7,7 @@ os.environ.setdefault("DATABASE_URL", "sqlite://")   # tests use their own in-me
 os.environ.setdefault("TELEGRAM_BOT_TOKEN", "")      # tests must not poll a real bot
 os.environ.setdefault("SLACK_BOT_TOKEN", "")         # tests must not connect to Slack
 os.environ.setdefault("SLACK_APP_TOKEN", "")
+os.environ.setdefault("REQUESTS_INVITE_SECRET", "test-requests-invite-secret")
 
 
 @pytest.fixture(autouse=True)

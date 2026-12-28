@@ -33,6 +33,8 @@ class Settings:
     LLM_FALLBACK_MODELS: list[str] = [m.strip() for m in os.getenv(
         "LLM_FALLBACK_MODELS", "qwen/qwen3.6-plus,qwen/qwen3.7-plus,z-ai/glm-5.2").split(",") if m.strip()]
     LLM_TIMEOUT: int = int(os.getenv("LLM_TIMEOUT", "90"))
+    REQUESTS_ANALYSIS_MODEL: str = "deepseek/deepseek-v4.1-flash-1214"
+    REQUESTS_ANALYSIS_TIMEOUT: int = int(os.getenv("REQUESTS_ANALYSIS_TIMEOUT", "180"))
 
     TELEGRAM_BOT_TOKEN: str = os.getenv("TELEGRAM_BOT_TOKEN", "").strip()
 
@@ -45,6 +47,8 @@ class Settings:
 
     SLACK_BOT_TOKEN: str = os.getenv("SLACK_BOT_TOKEN", "").strip()
     SLACK_APP_TOKEN: str = os.getenv("SLACK_APP_TOKEN", "").strip()
+    # Invite secret for viewing /requests without a KPI account. Empty disables guest access.
+    REQUESTS_INVITE_SECRET: str = os.getenv("ACC_REQUESTS_INVITE_SECRET", "").strip()
     SLACK_RECHECK_OPEN_ON_STARTUP: bool = _bool("SLACK_RECHECK_OPEN_ON_STARTUP", False)
     SLACK_TEAM_ID: str = "T09T15BDACQ"
     SLACK_WORKSPACE_URL: str = "https://seven-group-talk.slack.com"

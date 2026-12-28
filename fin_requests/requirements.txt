@@ -1,0 +1,7 @@
+pyTelegramBotAPI>=4.22
+gspread>=6.0
+slack_bolt>=1.18
+sqlalchemy>=2.0.30
+python-dotenv>=1.0
+tzdata>=2024.1
+pytest>=8.0

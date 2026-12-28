@@ -40,6 +40,8 @@ def ui_env(monkeypatch):
     s.add_all([
         User(email="admin@x.io", password_hash=hash_password("pass-word-1"), role="admin", status="active",
              full_name="Админ"),
+        User(email="founder@x.io", password_hash=hash_password("pass-word-1"), role="founder", status="active",
+             full_name="Фаундер"),
         User(email="fin@x.io", password_hash=hash_password("pass-word-1"), role="employee", status="active",
              department_id=other_dept.id, full_name="Даниил"),
         User(email="viewer@x.io", password_hash=hash_password("pass-word-1"), role="viewer", status="active",
@@ -66,6 +68,7 @@ def ui_env(monkeypatch):
     # Reset name caches and stub Slack tokens off
     monkeypatch.setattr(settings, "SLACK_BOT_TOKEN", "")
     monkeypatch.setattr(settings, "SLACK_WORKER_IDS", frozenset({"UW1", "UW2"}))
+    monkeypatch.setattr(settings, "REQUESTS_INVITE_SECRET", "test-requests-invite-secret")
     monkeypatch.setattr(sr, "_channel_names_cache", {"C1": "#группа-nzd", "C2": "#группа-rdp"})
     monkeypatch.setattr(sr, "_channel_names_expires", 9e12)
     monkeypatch.setattr(sr, "_user_names_cache", {"UW1": "Олеся", "UW2": "Иван", "UB1": "Баер 1", "UB2": "Баер 2"})
@@ -103,8 +106,9 @@ def test_dur_filter():
 def test_requests_page_requires_login_and_works_for_other_dept_employee(ui_env):
     client, _s = ui_env
     unauth = client.get("/requests", follow_redirects=False)
-    assert unauth.status_code == 303
-    assert "/login" in unauth.headers["location"]
+    assert unauth.status_code == 403
+    assert "Нужна ссылка-приглашение" in unauth.text
+    assert "/login?next=/requests" in unauth.text
 
     # Employee from Finance can view /requests without seeing accounting salary/bonus
     _login(client, "fin@x.io")
@@ -113,7 +117,7 @@ def test_requests_page_requires_login_and_works_for_other_dept_employee(ui_env):
     body = resp.text
     assert "Заявки баинга" in body
     assert "Подробная статистика по заявкам" in body
-    assert '<details class="card req-panel" id="buying-requests"' in body
+    assert '<details class="card req-panel" id="buying-requests" open' in body
     assert "Среднее время решения" in body
     assert "Медиана решения" not in body
     assert "Первый ответ (среднее)" not in body
@@ -224,7 +228,7 @@ def test_requests_panel_endpoint_and_unresolved_block(ui_env):
     assert "<!doctype html>" not in body.lower()  # fragment only
     assert 'data-req-base="/requests"' in body   # unsafe base sanitized
     assert "Подробная статистика по заявкам" in body
-    assert '<details class="card req-panel" id="buying-requests"' in body
+    assert '<details class="card req-panel" id="buying-requests" open' in body
     assert 'class="req-panel-body"' in body
     assert 'id="unresolved-requests"' in body
     assert "Нерешенные задачи" in body
@@ -367,4 +371,164 @@ def test_cross_month_range_keeps_kpi_on_start_month(ui_env):
     assert "Замените прокси" in page
     assert "Селфи по аккаунту" in page
     assert "data-range-picker" in page
+
+
+def test_requests_invite_link_grants_guest_access_without_account(ui_env):
+    client, _s = ui_env
+    secret = "test-requests-invite-secret"
+
+    denied = client.get("/requests", follow_redirects=False)
+    assert denied.status_code == 403
+    assert "Заявки баинга" not in denied.text
+
+    wrong = client.get("/requests?invite=wrong-secret", follow_redirects=False)
+    assert wrong.status_code == 403
+    assert "Нужна ссылка-приглашение" in wrong.text
+
+    invited = client.get(
+        f"/requests?invite={secret}&req_period=day&req_date=2026-12-16",
+        follow_redirects=False,
+    )
+    assert invited.status_code == 303
+    assert invited.headers["location"] == "/requests?req_period=day&req_date=2026-12-16"
+    assert "kpi_requests_guest" in invited.cookies
+
+    page = client.get("/requests?req_period=day&req_date=2026-12-16")
+    assert page.status_code == 200
+    assert "Заявки баинга" in page.text
+    assert '<details class="card req-panel" id="buying-requests" open' in page.text
+    assert "Замените прокси" in page.text
+    assert "Выйти" not in page.text
+    assert "Дашборд" not in page.text
+    assert secret not in page.text
+    assert "Ссылка без входа" not in page.text
+
+    panel = client.get("/requests/panel?req_period=day&req_date=2026-12-16")
+    assert panel.status_code == 200
+    assert "Подробная статистика по заявкам" in panel.text
+
+    dash = client.get("/dashboard", follow_redirects=False)
+    assert dash.status_code == 303
+    assert "/login" in dash.headers["location"]
+
+
+def test_admin_sees_requests_invite_link(ui_env):
+    client, _s = ui_env
+    _login(client, "admin@x.io")
+    body = client.get("/requests").text
+    assert "Ссылка без входа" in body
+    assert "invite=test-requests-invite-secret" in body
+
+
+def test_requests_guest_access_disabled_without_secret(ui_env, monkeypatch):
+    client, _s = ui_env
+    monkeypatch.setattr(settings, "REQUESTS_INVITE_SECRET", "")
+    unauth = client.get("/requests", follow_redirects=False)
+    assert unauth.status_code == 303
+    assert "/login" in unauth.headers["location"]
+
+
+def _stub_analysis(monkeypatch, prompts):
+    def fake_fetch(client, channel_id, thread_ts):
+        parent = {"ts": thread_ts, "user": "UB1", "text": "parent"}
+        reply = {"ts": f"{thread_ts}9", "user": "UW1", "text": f"ответ по треду {thread_ts}"}
+        return [parent, reply]
+
+    def fake_ask(prompt, model=None, timeout=None, **_kw):
+        prompts.append(prompt)
+        return (
+            "Видна задержка первого ответа. "
+            "slack://channel?team=T09T15BDACQ&id=C1&message=1"
+        )
+
+    monkeypatch.setattr(sr, "fetch_thread_replies", fake_fetch)
+    monkeypatch.setattr("app.services.requests_analysis.ask", fake_ask)
+
+
+def test_requests_analysis_visible_to_founder_and_invite_guest_only(ui_env):
+    client, _s = ui_env
+    _login(client, "founder@x.io")
+    founder_page = client.get("/requests?req_from=2026-12-01&req_to=2026-12-16").text
+    assert "Проанализировать заявки с помощью ИИ" in founder_page
+    assert 'id="requests-analysis"' in founder_page
+
+    client.cookies.clear()
+    _login(client, "fin@x.io")
+    employee_page = client.get("/requests?req_from=2026-12-01&req_to=2026-12-16").text
+    assert "Проанализировать заявки с помощью ИИ" not in employee_page
+    assert 'id="requests-analysis"' not in employee_page
+    denied = client.post("/requests/analyze", data={"req_from": "2026-12-01", "req_to": "2026-12-16"},
+                         follow_redirects=False)
+    assert denied.status_code == 403
+
+    client.cookies.clear()
+    _login(client, "viewer@x.io")
+    viewer_page = client.get("/requests").text
+    assert "Проанализировать заявки с помощью ИИ" not in viewer_page
+
+    client.cookies.clear()
+    invited = client.get("/requests?invite=test-requests-invite-secret", follow_redirects=True)
+    assert invited.status_code == 200
+    assert "Проанализировать заявки с помощью ИИ" in invited.text
+
+
+def test_requests_analysis_runs_once_and_reuses_saved_result(ui_env, monkeypatch):
+    client, s = ui_env
+    prompts = []
+    _stub_analysis(monkeypatch, prompts)
+    _login(client, "founder@x.io")
+
+    first = client.post(
+        "/requests/analyze",
+        data={"req_from": "2026-12-14", "req_to": "2026-12-16"},
+        follow_redirects=False,
+    )
+    assert first.status_code == 200
+    assert "<!doctype html>" not in first.text.lower()
+    assert 'id="requests-analysis"' in first.text
+    assert "Видна задержка первого ответа." in first.text
+    assert "Обновить анализ" in first.text
+    assert len(prompts) == 1
+    assert "Замените прокси" in prompts[0]
+    assert "Нужен бан" in prompts[0]
+    assert "ответ по треду 1" in prompts[0]
+    assert "Селфи по аккаунту" not in prompts[0]
+    assert "все чатов" in prompts[0] or "всех чатов" in prompts[0]
+    assert "slack://channel?team=T09T15BDACQ&id=C1&message=1" in prompts[0]
+    assert "slack://channel?team=T09T15BDACQ&id=C2&message=2" in prompts[0]
+    assert "Если упоминаешь конкретную заявку, поставь рядом её ссылку точно как в переписке." in prompts[0]
+    assert 'href="slack://channel?team=T09T15BDACQ&amp;id=C1&amp;message=1"' in first.text
+    assert ">Открыть</a>" in first.text
+
+    second = client.get("/requests?req_from=2026-12-14&req_to=2026-12-16")
+    assert "Видна задержка первого ответа." in second.text
+    assert 'href="slack://channel?team=T09T15BDACQ&amp;id=C1&amp;message=1"' in second.text
+    assert len(prompts) == 1
+
+    other = client.get("/requests?req_from=2026-12-01&req_to=2026-12-16")
+    assert "Видна задержка первого ответа." not in other.text
+    assert "Проанализировать заявки с помощью ИИ" in other.text
+    assert "Анализа за этот период ещё нет." in other.text
+
+    from app.models import RequestAnalysis
+    saved = s.query(RequestAnalysis).all()
+    assert len(saved) == 1
+    assert saved[0].date_from == "2026-12-14"
+    assert saved[0].date_to == "2026-12-16"
+    assert saved[0].request_count == 2
+
+    client.cookies.clear()
+    client.get("/requests?invite=test-requests-invite-secret", follow_redirects=True)
+    guest = client.post(
+        "/requests/analyze",
+        data={"req_from": "2026-12-14", "req_to": "2026-12-16"},
+        follow_redirects=False,
+    )
+    assert guest.status_code == 200
+    assert "Видна задержка первого ответа." in guest.text
+    assert len(prompts) == 1
+
+    fragment = client.get("/requests/analysis?req_from=2026-12-14&req_to=2026-12-16")
+    assert fragment.status_code == 200
+    assert "Видна задержка первого ответа." in fragment.text
 

@@ -1,7 +1,8 @@
-"""Unified requests overview with tabs (buying, dept, finance) and fast HTML partial endpoint."""
+"""Unified requests overview with tabs (buying, dept, finance), guest invite, AI analysis, and partial endpoint."""
 import re
 
-from fastapi import APIRouter, Depends, Request
+from fastapi import APIRouter, Depends, Form, Request
+from fastapi.responses import RedirectResponse
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
@@ -9,8 +10,21 @@ from app.config import settings
 from app.db import get_db
 from app.models import Department, User
 from app.routers.requests_share import list_active_share_links
-from app.security import current_user
+from app.security import (
+    REQUESTS_INVITE_PARAM,
+    Forbidden,
+    LoginRequired,
+    has_requests_guest_access,
+    limiter,
+    optional_user,
+    requests_invite_enabled,
+    requests_invite_matches,
+    requests_invite_url,
+    requests_url_without_invite,
+    set_requests_guest_cookie,
+)
 from app.services.dept_requests_stats import build_dept_requests_view
+from app.services.requests_analysis import AnalysisError, find_analysis, run_analysis
 from app.services.slack_requests import build_requests_view
 from app.web import render, templates
 
@@ -35,6 +49,79 @@ def _source_tabs(db: Session) -> list[dict[str, str]]:
     ]
 
 
+def _client_ip(request: Request) -> str:
+    return request.client.host if request.client else "unknown"
+
+
+def _invite_limited(request: Request) -> bool:
+    return limiter.blocked(f"requests-invite:{_client_ip(request)}", limit=20, window=900)
+
+
+def _deny_guest(request: Request, *, as_page: bool):
+    if as_page and requests_invite_enabled():
+        return render(request, "requests_invite.html", status_code=403)
+    if not requests_invite_enabled():
+        raise LoginRequired()
+    raise Forbidden()
+
+
+def _ensure_requests_access(request: Request, user: User | None, *, as_page: bool):
+    """Allow logged-in users, or guests who arrived via the invite link."""
+    if user is not None:
+        return None
+    invite = request.query_params.get(REQUESTS_INVITE_PARAM)
+    if invite:
+        if _invite_limited(request):
+            return _deny_guest(request, as_page=as_page)
+        if requests_invite_matches(invite):
+            limiter.reset(f"requests-invite:{_client_ip(request)}")
+            if as_page:
+                redirect = RedirectResponse(requests_url_without_invite(request), status_code=303)
+                set_requests_guest_cookie(redirect)
+                return redirect
+            return None
+        limiter.hit(f"requests-invite:{_client_ip(request)}")
+        return _deny_guest(request, as_page=as_page)
+    if has_requests_guest_access(request):
+        return None
+    return _deny_guest(request, as_page=as_page)
+
+
+def can_analyze_requests(request: Request, user: User | None) -> bool:
+    if user is not None:
+        return user.is_founder
+    return has_requests_guest_access(request)
+
+
+def _requests_view(db: Session, req_period: str, req_date: str | None, req_from: str | None,
+                   req_to: str | None, req_channel: str, req_handler: str, month_hint: str | None = None):
+    return build_requests_view(
+        db,
+        period=req_period,
+        ref_date=req_date,
+        date_from=req_from,
+        date_to=req_to,
+        channel_id=req_channel,
+        handler_id=req_handler,
+        month_hint=month_hint,
+    )
+
+
+def _analysis_fragment(request: Request, requests_view: dict, analysis, error: str | None = None,
+                       status_code: int = 200):
+    return templates.TemplateResponse(
+        request,
+        "_sec_requests_analysis.html",
+        {
+            "requests_view": requests_view,
+            "requests_analysis": analysis,
+            "analysis_error": error,
+        },
+        status_code=status_code,
+        headers={"Cache-Control": "no-store"},
+    )
+
+
 @router.get("/requests")
 def requests_overview(
     request: Request,
@@ -49,29 +136,39 @@ def requests_overview(
     dr_cons: str = "",
     dr_prio: str = "",
     dr_tag: str = "",
-    user: User = Depends(current_user),
+    user: User | None = Depends(optional_user),
     db: Session = Depends(get_db),
 ):
+    denied = _ensure_requests_access(request, user, as_page=True)
+    if denied is not None:
+        return denied
+
     active_tab = tab if tab in _VALID_TABS else "buying"
+    # Buying-requests invite guests only have access to the buying tab.
+    if user is None and active_tab != "buying":
+        raise LoginRequired()
+
     ctx: dict = {
         "active_tab": active_tab,
-        "source_tabs": _source_tabs(db),
+        "source_tabs": _source_tabs(db) if user is not None else [{"key": "buying", "label": "Заявки баинга"}],
         "requests_view": None,
         "dept_requests_view": None,
         "dept_requests_title": _dept_tab_label(db),
         "share_links": [],
-        "created_share_url": request.session.pop("created_share_url", None),
+        "created_share_url": request.session.pop("created_share_url", None) if user is not None else None,
     }
     if active_tab == "buying":
-        ctx["requests_view"] = build_requests_view(
-            db,
-            period=req_period,
-            ref_date=req_date,
-            date_from=req_from,
-            date_to=req_to,
-            channel_id=req_channel,
-            handler_id=req_handler,
+        requests_view = _requests_view(
+            db, req_period, req_date, req_from, req_to, req_channel, req_handler,
         )
+        ctx["requests_view"] = requests_view
+        if user is not None and user.is_admin:
+            ctx["requests_invite_url"] = requests_invite_url()
+        if can_analyze_requests(request, user):
+            ctx["can_analyze_requests"] = True
+            ctx["requests_analysis"] = find_analysis(
+                db, requests_view["date_from"], requests_view["date_to"]
+            )
     elif active_tab == "dept":
         qk = settings.DEPT_REQ_QUEUE_KEY
         ctx["dept_requests_view"] = build_dept_requests_view(
@@ -86,9 +183,76 @@ def requests_overview(
             priority=dr_prio,
             tag=dr_tag,
         )
-        if user.is_founder:
+        if user is not None and user.is_founder:
             ctx["share_links"] = list_active_share_links(db, qk)
     return render(request, "requests.html", **ctx)
+
+
+def _analysis_view(db: Session, req_period: str, req_date: str | None, req_from: str | None,
+                   req_to: str | None, req_channel: str, req_handler: str):
+    requests_view = _requests_view(
+        db, req_period, req_date, req_from, req_to, req_channel, req_handler,
+    )
+    analysis = find_analysis(db, requests_view["date_from"], requests_view["date_to"])
+    return requests_view, analysis
+
+
+@router.get("/requests/analysis")
+def requests_analysis_fragment(
+    request: Request,
+    req_period: str = "month",
+    req_date: str | None = None,
+    req_from: str | None = None,
+    req_to: str | None = None,
+    req_channel: str = "",
+    req_handler: str = "",
+    user: User | None = Depends(optional_user),
+    db: Session = Depends(get_db),
+):
+    denied = _ensure_requests_access(request, user, as_page=False)
+    if denied is not None:
+        return denied
+    if not can_analyze_requests(request, user):
+        raise Forbidden()
+    requests_view, analysis = _analysis_view(
+        db, req_period, req_date, req_from, req_to, req_channel, req_handler,
+    )
+    return _analysis_fragment(request, requests_view, analysis)
+
+
+@router.post("/requests/analyze")
+def requests_analyze(
+    request: Request,
+    req_period: str = Form("month"),
+    req_date: str = Form(""),
+    req_from: str = Form(""),
+    req_to: str = Form(""),
+    req_channel: str = Form(""),
+    req_handler: str = Form(""),
+    force: str = Form(""),
+    user: User | None = Depends(optional_user),
+    db: Session = Depends(get_db),
+):
+    denied = _ensure_requests_access(request, user, as_page=False)
+    if denied is not None:
+        return denied
+    if not can_analyze_requests(request, user):
+        raise Forbidden()
+    requests_view, analysis = _analysis_view(
+        db, req_period, req_date or None, req_from or None, req_to or None, req_channel, req_handler,
+    )
+    try:
+        analysis = run_analysis(
+            db,
+            date_from=requests_view["date_from"],
+            date_to=requests_view["date_to"],
+            range_label=requests_view["range_label"],
+            user_id=user.id if user is not None else None,
+            force=force == "1",
+        )
+        return _analysis_fragment(request, requests_view, analysis)
+    except AnalysisError as e:
+        return _analysis_fragment(request, requests_view, analysis, error=str(e), status_code=502)
 
 
 @router.get("/requests/panel")
@@ -107,12 +271,17 @@ def requests_panel(
     dr_tag: str = "",
     req_base: str = "/requests",
     req_month: str = "",
-    user: User = Depends(current_user),
+    user: User | None = Depends(optional_user),
     db: Session = Depends(get_db),
 ):
+    denied = _ensure_requests_access(request, user, as_page=False)
+    if denied is not None:
+        return denied
     safe_base = req_base if _SAFE_BASE_RE.match(req_base or "") else "/requests"
     safe_month = req_month if _SAFE_MONTH_RE.match(req_month or "") else ""
     if req_tab == "dept":
+        if user is None:
+            raise Forbidden()
         qk = settings.DEPT_REQ_QUEUE_KEY
         view = build_dept_requests_view(
             db,
@@ -144,14 +313,8 @@ def requests_panel(
             headers={"Cache-Control": "no-store"},
         )
 
-    requests_view = build_requests_view(
-        db,
-        period=req_period,
-        ref_date=req_date,
-        date_from=req_from,
-        date_to=req_to,
-        channel_id=req_channel,
-        handler_id=req_handler,
+    requests_view = _requests_view(
+        db, req_period, req_date, req_from, req_to, req_channel, req_handler,
         month_hint=safe_month or None,
     )
     return templates.TemplateResponse(

@@ -169,6 +169,20 @@ def test_submission_awaiting_review_is_not_overdue_after_deadline():
     assert missed.overdue_count == 1 and task.block in missed.zeroed_blocks
 
 
+def test_late_submission_awaiting_review_stays_a_violation():
+    st = successful()
+    task = tasks_of(st, lambda t: t.zero_block_if_late)[0]
+    del st.submissions[task.id]
+    st.awaiting.add(task.id)
+    when = task.deadline + timedelta(minutes=30)
+    st.awaiting_at[task.id] = when
+    res = calc(st, when)
+    assert next(r for r in res.task_results if r.task.id == task.id).status == "violation"
+    assert task.block in res.zeroed_blocks
+    st.awaiting_at[task.id] = task.deadline - timedelta(minutes=1)
+    assert next(r for r in calc(st, when).task_results if r.task.id == task.id).status == "pending"
+
+
 def test_future_tasks_not_penalised_and_empty_month_not_earned():
     st = successful()
     st.submissions = {}

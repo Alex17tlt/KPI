@@ -5,7 +5,7 @@
   {{- base -}}?{%- if req_month %}month={{ req_month | urlencode }}&amp;{% endif -%}req_from={{ date_from | urlencode }}&amp;req_to={{ date_to | urlencode }}{% if ch %}&amp;req_channel={{ ch | urlencode }}{% endif %}{% if hd %}&amp;req_handler={{ hd | urlencode }}{% endif %}
 {%- endmacro %}
 
-<details class="card req-panel" id="buying-requests" aria-labelledby="req-panel-title"
+<details class="card req-panel" id="buying-requests" open aria-labelledby="req-panel-title"
          data-req-base="{{ base }}" data-req-month="{{ req_month or '' }}">
   <summary class="h2" id="req-panel-title">Подробная статистика по заявкам</summary>
   <div class="req-panel-body">

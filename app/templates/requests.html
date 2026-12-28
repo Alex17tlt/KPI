@@ -3,11 +3,15 @@
 {% block content %}
 <div class="page-head">
   <div>
-    <h1>Заявки</h1>
-    <p class="muted small">Единая статистика по всем очередям заявок компании.</p>
+    <h1>{{ 'Заявки' if source_tabs | length > 1 else 'Заявки баинга' }}</h1>
+    <p class="muted small">{{ 'Единая статистика по всем очередям заявок компании.' if source_tabs | length > 1 else 'Количество и скорость решения заявок из Slack-чатов.' }}</p>
+    {% if active_tab == 'buying' and requests_invite_url %}
+    <p class="muted small">Ссылка без входа: <a href="{{ requests_invite_url }}">{{ requests_invite_url }}</a></p>
+    {% endif %}
   </div>
 </div>
 
+{% if source_tabs | length > 1 %}
 <nav class="req-source-tabs" aria-label="Типы заявок">
   {% for t in source_tabs %}
   <a href="/requests{% if t.key != 'buying' %}?tab={{ t.key }}{% endif %}"
@@ -15,11 +19,15 @@
      {% if active_tab == t.key %}aria-current="page"{% endif %}>{{ t.label }}</a>
   {% endfor %}
 </nav>
+{% endif %}
 
 {% if active_tab == 'buying' %}
   {% set req_base = '/requests' %}
   {% set req_month = '' %}
   {% include "_sec_requests.html" %}
+  {% if can_analyze_requests %}
+  {% include "_sec_requests_analysis.html" %}
+  {% endif %}
 {% elif active_tab == 'dept' %}
   {% set req_base = '/requests' %}
   {% set req_month = '' %}
