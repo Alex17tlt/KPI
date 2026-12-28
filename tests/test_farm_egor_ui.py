@@ -231,3 +231,36 @@ def test_magic_link_create_read_filter_and_revoke(dept_ui_env):
     client.post("/logout")
     r_dead = client.get(f"/s/requests/{token}")
     assert r_dead.status_code == 404
+
+
+def test_magic_link_available_on_all_tabs_and_buying_share_works(dept_ui_env):
+    client, _s, _dept = dept_ui_env
+    _login(client)
+
+    for url in ("/requests", "/requests?tab=dept", "/requests?tab=finance"):
+        resp = client.get(url)
+        assert resp.status_code == 200
+        assert "Публичная ссылка для просмотра (magic link)" in resp.text
+
+    # Create a magic link for buying requests
+    r_create = client.post(
+        "/requests/share",
+        data={"queue_key": "buying", "label": "Buying stakeholders", "expires_days": "30", "next_url": "/requests"},
+        follow_redirects=True,
+    )
+    assert r_create.status_code == 200
+    marker = 'value="http://localhost:8000/s/requests/'
+    assert marker in r_create.text
+    token = r_create.text.split(marker, 1)[1].split('"', 1)[0]
+
+    client.post("/logout")
+    r_pub = client.get(f"/s/requests/{token}?req_from=2026-12-01&req_to=2026-12-31")
+    assert r_pub.status_code == 200
+    assert "Заявки баинга" in r_pub.text
+    assert "Замените прокси" in r_pub.text
+    assert "Публичная ссылка" not in r_pub.text
+    assert "/admin/users" not in r_pub.text
+
+    r_panel = client.get(f"/s/requests/{token}/panel?req_from=2026-12-01&req_to=2026-12-31")
+    assert r_panel.status_code == 200
+    assert 'id="buying-requests"' in r_panel.text

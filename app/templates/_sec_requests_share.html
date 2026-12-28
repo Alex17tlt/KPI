@@ -1,0 +1,47 @@
+{% if not (is_shared | default(false)) and user is defined and user and user.is_founder %}
+<section class="card req-share-card">
+  <details class="req-share-box"{{ ' open' if created_share_url }}>
+    <summary>Публичная ссылка для просмотра (magic link)</summary>
+    <div class="req-share-body">
+      {% if created_share_url %}
+      <div class="flash ok req-share-created">
+        <span>Новая ссылка (сохраните — показывается один раз):</span>
+        <input type="text" readonly value="{{ created_share_url }}" onclick="this.select()" aria-label="Созданная ссылка">
+      </div>
+      {% endif %}
+      <form method="post" action="/requests/share" class="req-filters req-share-form">
+        <input type="hidden" name="queue_key" value="{{ share_queue_key }}">
+        <input type="hidden" name="next_url" value="{{ share_next_url }}">
+        <input type="text" name="label" maxlength="200" placeholder="Название (например, Для руководства)" class="grow">
+        <select name="expires_days" aria-label="Срок действия">
+          <option value="7">7 дней</option>
+          <option value="30" selected>30 дней</option>
+          <option value="90">90 дней</option>
+          <option value="never">Бессрочно</option>
+        </select>
+        <button type="submit" class="primary">Создать ссылку</button>
+      </form>
+      {% if share_links %}
+      <ul class="req-share-list">
+        {% for ln in share_links %}
+        <li>
+          <div>
+            <b>{{ ln.label }}</b>
+            <span class="muted small">
+              · создана {{ ln.created_at | msk }}
+              {% if ln.expires_at %} · до {{ ln.expires_at | msk }}{% else %} · бессрочно{% endif %}
+              {% if ln.last_used_at %} · посл. визит {{ ln.last_used_at | msk }}{% endif %}
+            </span>
+          </div>
+          <form method="post" action="/requests/share/{{ ln.id }}/revoke" class="inline" onsubmit="return confirm('Отозвать ссылку? Она перестанет работать сразу.')">
+            <input type="hidden" name="next_url" value="{{ share_next_url }}">
+            <button type="submit" class="danger small-btn">Отозвать</button>
+          </form>
+        </li>
+        {% endfor %}
+      </ul>
+      {% else %}<p class="muted small">Активных ссылок нет.</p>{% endif %}
+    </div>
+  </details>
+</section>
+{% endif %}

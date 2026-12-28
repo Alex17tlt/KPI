@@ -169,6 +169,8 @@ def requests_overview(
             ctx["requests_analysis"] = find_analysis(
                 db, requests_view["date_from"], requests_view["date_to"]
             )
+        if user is not None and user.is_founder:
+            ctx["share_links"] = list_active_share_links(db, "buying")
     elif active_tab == "dept":
         qk = settings.FARM_EGOR_QUEUE_KEY
         ctx["farm_egor_view"] = build_farm_egor_view(
@@ -185,6 +187,9 @@ def requests_overview(
         )
         if user is not None and user.is_founder:
             ctx["share_links"] = list_active_share_links(db, qk)
+    elif active_tab == "finance":
+        if user is not None and user.is_founder:
+            ctx["share_links"] = list_active_share_links(db, "finance")
     return render(request, "requests.html", **ctx)
 
 

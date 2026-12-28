@@ -28,9 +28,19 @@
       <p class="muted small">Статистика заявок (доступ по ссылке для чтения).</p>
     </div>
   </div>
-  {% set req_panel_open = true %}
-  {% set farm_egor_title = 'Подробная статистика по заявкам' %}
-  {% include "_sec_farm_egor.html" %}
+  {% if share_kind == 'buying' %}
+    {% set req_month = '' %}
+    {% include "_sec_requests.html" %}
+  {% elif share_kind == 'finance' %}
+    <section class="card">
+      <h2>Финансовые заявки</h2>
+      <p class="muted">Этот раздел подготовлен для переноса финансового бота (Telegram + Slack). Пока данные по финансовым заявкам ведутся отдельно.</p>
+    </section>
+  {% else %}
+    {% set req_panel_open = true %}
+    {% set farm_egor_title = 'Подробная статистика по заявкам' %}
+    {% include "_sec_farm_egor.html" %}
+  {% endif %}
 </main>
 <script src="/static/vx.js?v=20261228-1" defer></script>
 </body>

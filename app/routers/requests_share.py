@@ -1,4 +1,4 @@
-"""Read-only stakeholder magic links for department request statistics."""
+"""Read-only stakeholder magic links for all request tabs (buying, farm_egor, finance)."""
 from __future__ import annotations
 
 import re
@@ -15,7 +15,8 @@ from app.engine.calendar import iso, parse_ts, utcnow
 from app.models import Department, RequestShareLink, User
 from app.security import hash_token, limiter, new_token, require_founder
 from app.services.farm_egor_stats import build_farm_egor_view
-from app.web import flash, render, templates
+from app.services.slack_requests import build_requests_view
+from app.web import flash, templates
 
 router = APIRouter()
 
@@ -40,6 +41,10 @@ def list_active_share_links(db: Session, queue_key: str) -> list[RequestShareLin
 
 
 def _queue_title(db: Session, queue_key: str) -> str:
+    if queue_key == "buying":
+        return "Заявки баинга"
+    if queue_key == "finance":
+        return "Финансовые заявки"
     dept = db.scalar(select(Department).where(Department.request_queue_key == queue_key).limit(1))
     if dept is not None:
         return dept.name
@@ -141,6 +146,8 @@ def shared_requests_page(
     req_date: str | None = None,
     req_from: str | None = None,
     req_to: str | None = None,
+    req_channel: str = "",
+    req_handler: str = "",
     dr_status: str = "",
     dr_cons: str = "",
     dr_prio: str = "",
@@ -148,30 +155,47 @@ def shared_requests_page(
     db: Session = Depends(get_db),
 ):
     link = _valid_share_link(request, db, token)
-    view = build_farm_egor_view(
-        db,
-        queue_key=link.queue_key,
-        period=req_period,
-        ref_date=req_date,
-        date_from=req_from,
-        date_to=req_to,
-        status=dr_status,
-        consumable_type=dr_cons,
-        priority=dr_prio,
-        tag=dr_tag,
-    )
+    ctx: dict = {
+        "queue_title": _queue_title(db, link.queue_key),
+        "share_label": link.label,
+        "share_token": token,
+        "req_base": f"/s/requests/{token}",
+        "req_panel_url": f"/s/requests/{token}/panel",
+        "is_shared": True,
+        "share_kind": "dept",
+        "requests_view": None,
+        "farm_egor_view": None,
+    }
+    if link.queue_key == "buying":
+        ctx["share_kind"] = "buying"
+        ctx["requests_view"] = build_requests_view(
+            db,
+            period=req_period,
+            ref_date=req_date,
+            date_from=req_from,
+            date_to=req_to,
+            channel_id=req_channel,
+            handler_id=req_handler,
+        )
+    elif link.queue_key == "finance":
+        ctx["share_kind"] = "finance"
+    else:
+        ctx["farm_egor_view"] = build_farm_egor_view(
+            db,
+            queue_key=link.queue_key,
+            period=req_period,
+            ref_date=req_date,
+            date_from=req_from,
+            date_to=req_to,
+            status=dr_status,
+            consumable_type=dr_cons,
+            priority=dr_prio,
+            tag=dr_tag,
+        )
     return templates.TemplateResponse(
         request,
         "requests_shared.html",
-        {
-            "farm_egor_view": view,
-            "queue_title": _queue_title(db, link.queue_key),
-            "share_label": link.label,
-            "share_token": token,
-            "req_base": f"/s/requests/{token}",
-            "req_panel_url": f"/s/requests/{token}/panel",
-            "is_shared": True,
-        },
+        ctx,
         headers=_SECURITY_HEADERS,
     )
 
@@ -184,6 +208,8 @@ def shared_requests_panel(
     req_date: str | None = None,
     req_from: str | None = None,
     req_to: str | None = None,
+    req_channel: str = "",
+    req_handler: str = "",
     dr_status: str = "",
     dr_cons: str = "",
     dr_prio: str = "",
@@ -191,6 +217,29 @@ def shared_requests_panel(
     db: Session = Depends(get_db),
 ):
     link = _valid_share_link(request, db, token)
+    if link.queue_key == "buying":
+        view = build_requests_view(
+            db,
+            period=req_period,
+            ref_date=req_date,
+            date_from=req_from,
+            date_to=req_to,
+            channel_id=req_channel,
+            handler_id=req_handler,
+        )
+        return templates.TemplateResponse(
+            request,
+            "_sec_requests.html",
+            {
+                "requests_view": view,
+                "req_base": f"/s/requests/{token}",
+                "req_panel_url": f"/s/requests/{token}/panel",
+                "req_month": "",
+            },
+            headers=_SECURITY_HEADERS,
+        )
+    if link.queue_key == "finance":
+        raise HTTPException(404, "Фильтры для этого раздела пока недоступны.")
     view = build_farm_egor_view(
         db,
         queue_key=link.queue_key,

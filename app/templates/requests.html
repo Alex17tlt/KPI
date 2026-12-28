@@ -28,6 +28,9 @@
   {% if can_analyze_requests %}
   {% include "_sec_requests_analysis.html" %}
   {% endif %}
+  {% set share_queue_key = 'buying' %}
+  {% set share_next_url = '/requests' %}
+  {% include "_sec_requests_share.html" %}
 {% elif active_tab == 'dept' %}
   {% set req_base = '/requests' %}
   {% set req_month = '' %}
@@ -40,5 +43,8 @@
     <h2>Финансовые заявки</h2>
     <p class="muted">Этот раздел подготовлен для переноса финансового бота (Telegram + Slack). Пока данные по финансовым заявкам ведутся отдельно.</p>
   </section>
+  {% set share_queue_key = 'finance' %}
+  {% set share_next_url = '/requests?tab=finance' %}
+  {% include "_sec_requests_share.html" %}
 {% endif %}
 {% endblock %}
