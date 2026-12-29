@@ -349,6 +349,9 @@ def test_farmer_filter_lifecycle_and_ad_accounts_ledger(dept_ui_env, monkeypatch
     client.post("/logout")
     r_pub = client.get(f"/s/requests/{token}?req_from=2026-12-01&req_to=2026-12-31&dr_acct_q=SASHA-777")
     assert r_pub.status_code == 200
+    assert 'data-theme="light"' in r_pub.text
+    assert 'id="theme-toggle"' in r_pub.text
+    assert "Тёмная тема" in r_pub.text
     assert "SASHA-777" in r_pub.text
     assert "Реестр рекламных кабинетов" in r_pub.text
     assert "По фармерам" in r_pub.text

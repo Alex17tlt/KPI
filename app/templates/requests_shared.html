@@ -1,5 +1,5 @@
 <!doctype html>
-<html lang="ru">
+<html lang="ru" data-theme="light">
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
@@ -9,6 +9,33 @@
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet">
+  <script>
+    (function () {
+      var root = document.documentElement;
+      var key = 'kpi-theme';
+      var choice;
+      try { choice = localStorage.getItem(key); } catch (_) {}
+      if (choice !== 'light' && choice !== 'dark') choice = null;
+
+      function apply() {
+        root.dataset.theme = choice || 'light';
+      }
+      apply();
+      document.addEventListener('DOMContentLoaded', function () {
+        var button = document.getElementById('theme-toggle');
+        if (!button) return;
+        function sync() { button.setAttribute('aria-pressed', String(root.dataset.theme === 'dark')); }
+        sync();
+        button.hidden = false;
+        button.addEventListener('click', function () {
+          choice = root.dataset.theme === 'dark' ? 'light' : 'dark';
+          try { localStorage.setItem(key, choice); } catch (_) {}
+          apply();
+          sync();
+        });
+      });
+    })();
+  </script>
   <link rel="stylesheet" href="/static/app.css?v=20261228-1">
 </head>
 <body>
@@ -18,6 +45,10 @@
       <span class="brand-badge">KPI</span>
       <span>Seven Group</span>
     </span>
+    <button type="button" class="theme-toggle" id="theme-toggle" aria-pressed="false" hidden>
+      <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true"><path d="M20 15a8 8 0 0 1-11-11 8.5 8.5 0 1 0 11 11Z"/></svg>
+      Тёмная тема
+    </button>
     <span class="muted small">Только просмотр · {{ share_label }}</span>
   </div>
 </header>
