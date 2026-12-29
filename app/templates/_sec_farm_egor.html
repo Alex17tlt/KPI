@@ -14,7 +14,7 @@
   <summary class="h2" id="farm-egor-panel-title">{{ farm_egor_title | default('Статистика по заявкам отдела') }}</summary>
   <div class="req-panel-body">
     <p class="muted small req-range">
-      {{ dv.range_label }}{% if dv.consumable_type %} · фильтр по расходнику{% endif %}{% if dv.priority %} · фильтр по приоритету{% endif %}{% if dv.tag %} · фильтр по тэгу{% endif %}{% if dv.status %} · фильтр по статусу{% endif %}
+      {{ dv.range_label }}{% if dv.consumable_type %} · фильтр по виду аккаунта{% endif %}{% if dv.priority %} · фильтр по приоритету{% endif %}{% if dv.tag %} · фильтр по тэгу{% endif %}{% if dv.status %} · фильтр по статусу{% endif %}
     </p>
 
     <form method="get" action="{{ base }}" class="req-filters" aria-label="Фильтры заявок отдела">
@@ -53,8 +53,8 @@
         {% endfor %}
       </select>
 
-      <select name="dr_cons" aria-label="Вид расходника" onchange="this.form.submit()">
-        <option value="">Все расходники</option>
+      <select name="dr_cons" aria-label="Вид рабочего аккаунта" onchange="this.form.submit()">
+        <option value="">Все виды аккаунтов</option>
         {% for k, label in dv.consumable_options %}
         <option value="{{ k }}"{{ ' selected' if k == dv.consumable_type }}>{{ label }}</option>
         {% endfor %}
@@ -78,8 +78,8 @@
     <div class="stats req-stats">
       <div class="stat-main"><b>{{ st.created_count }}</b><span>Создано за период</span></div>
       <div class="stat-main"><b>{{ st.done_count }}</b><span>Завершено за период</span></div>
-      <div><b>{{ st.total_accounts }}</b><span>Выдано РК</span></div>
-      <div><b>{{ st.total_cost_label }}</b><span>Общий cost{% if st.avg_cost_per_account is not none %} · {{ st.avg_cost_per_account_label }}/РК{% endif %}</span></div>
+      <div><b>{{ st.total_accounts }}</b><span>Выдано аккаунтов</span></div>
+      <div><b>{{ st.total_cost_label }}</b><span>Общий cost{% if st.avg_cost_per_account is not none %} · {{ st.avg_cost_per_account_label }}/акк.{% endif %}</span></div>
       <div><b>{{ st.median_take_seconds | dur }}</b><span>Как быстро заявка берется в работу (в среднем)</span></div>
       <div><b>{{ st.median_resolution_seconds | dur }}</b><span>Как быстро заявка решается (в среднем)</span></div>
       <a class="req-stat-link" href="#farm-egor-unresolved-requests">
@@ -150,14 +150,14 @@
 
     <div class="req-breakdowns">
       <div class="req-breakdown-card">
-        <h3>По виду расходника</h3>
+        <h3>По виду рабочего аккаунта</h3>
         {% if dv.by_consumable %}
         <ul class="req-meter-list">
           {% for item in dv.by_consumable %}
           <li>
             <div class="req-meter-top">
               <span class="req-meter-name">{{ item.name }}</span>
-              <span class="req-meter-val"><b>{{ item.count }}</b>{% if item.accounts %} <span class="muted small">· {{ item.accounts }} РК{% if item.cost_label %} · {{ item.cost_label }}{% endif %}</span>{% endif %}</span>
+              <span class="req-meter-val"><b>{{ item.count }}</b>{% if item.accounts %} <span class="muted small">· {{ item.accounts }} акк.{% if item.cost_label %} · {{ item.cost_label }}{% endif %}</span>{% endif %}</span>
             </div>
             <div class="req-meter-track"><span class="req-meter-fill" style="width: {{ item.bar_pct }}%"></span></div>
           </li>
@@ -174,7 +174,7 @@
           <li>
             <div class="req-meter-top">
               <span class="req-meter-name">{{ item.name }}</span>
-              <span class="req-meter-val"><b>{{ item.count }}</b>{% if item.accounts %} <span class="muted small">· {{ item.accounts }} РК{% if item.cost_label %} · {{ item.cost_label }}{% endif %}</span>{% endif %}</span>
+              <span class="req-meter-val"><b>{{ item.count }}</b>{% if item.accounts %} <span class="muted small">· {{ item.accounts }} акк.{% if item.cost_label %} · {{ item.cost_label }}{% endif %}</span>{% endif %}</span>
             </div>
             <div class="req-meter-track"><span class="req-meter-fill" style="width: {{ item.bar_pct }}%"></span></div>
           </li>
@@ -191,7 +191,7 @@
           <li>
             <div class="req-meter-top">
               <span class="req-meter-name">{{ item.name }}</span>
-              <span class="req-meter-val"><b>{{ item.count }}</b>{% if item.accounts %} <span class="muted small">· {{ item.accounts }} РК{% if item.cost_label %} · {{ item.cost_label }}{% endif %}</span>{% endif %}</span>
+              <span class="req-meter-val"><b>{{ item.count }}</b>{% if item.accounts %} <span class="muted small">· {{ item.accounts }} акк.{% if item.cost_label %} · {{ item.cost_label }}{% endif %}</span>{% endif %}</span>
             </div>
             <div class="req-meter-track"><span class="req-meter-fill" style="width: {{ item.bar_pct }}%"></span></div>
           </li>
@@ -242,8 +242,9 @@
                 <th>Статус</th>
                 <th>Тэг</th>
                 <th>Соц</th>
-                <th>Расходник</th>
-                <th class="num">РК</th>
+                <th>БМ</th>
+                <th>Аккаунт</th>
+                <th class="num">Кол-во</th>
                 <th>TZ &amp; валюта</th>
                 <th>Автор</th>
               </tr>
@@ -260,6 +261,7 @@
                 <td class="req-nowrap"><span class="vstate {{ 'vstate-warn' if r.status == 'in_progress' else '' }}">{{ r.status_label }}</span></td>
                 <td class="req-nowrap">{{ r.tag }}</td>
                 <td class="req-text-cell">{% if r.needs_new_soc %}<span class="vstate vstate-warn">Новый соц</span>{% else %}{{ r.soc_display }}{% endif %}</td>
+                <td class="req-text-cell">{% if r.needs_new_bm %}<span class="vstate vstate-warn">Новый БМ</span>{% else %}{{ r.bm_display }}{% endif %}</td>
                 <td class="req-nowrap">{{ r.consumable_label }}</td>
                 <td class="num req-nowrap">{{ r.ad_accounts_count }}</td>
                 <td class="req-nowrap">{{ r.tz_currency or '—' }}</td>
@@ -285,11 +287,12 @@
               <th>Приоритет</th>
               <th>Тэг</th>
               <th>Соц (запрос)</th>
-              <th>Расходник</th>
-              <th class="num">РК</th>
+              <th>БМ</th>
+              <th>Аккаунт</th>
+              <th class="num">Кол-во</th>
               <th>TZ &amp; валюта</th>
               <th>Соц (итог)</th>
-              <th>ID РК</th>
+              <th>ID аккаунтов</th>
               <th class="num">Cost</th>
               <th class="num">Взято</th>
               <th class="num">Решение</th>
@@ -306,6 +309,7 @@
               </td>
               <td class="req-nowrap">{{ r.tag }}</td>
               <td class="req-text-cell">{% if r.needs_new_soc %}Нужен новый соц{% else %}{{ r.soc_display }}{% endif %}</td>
+              <td class="req-text-cell">{% if r.needs_new_bm %}Нужен новый БМ{% else %}{{ r.bm_display }}{% endif %}</td>
               <td class="req-nowrap">{{ r.consumable_label }}</td>
               <td class="num req-nowrap">{{ r.ad_accounts_count }}</td>
               <td class="req-nowrap">{{ r.tz_currency or '—' }}</td>

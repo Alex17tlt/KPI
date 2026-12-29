@@ -6,43 +6,72 @@ import pytest
 from app.services import farm_egor_fields as f
 
 
-def test_validate_creation_data_with_existing_soc():
+def test_validate_creation_data_with_existing_soc_and_bm():
     data = f.validate_creation_data({
         "tag": "  team-alpha  ",
         "target_soc": "Soc #42",
         "needs_new_soc": False,
-        "consumable_type": "logs",
+        "target_bm": "BM #7",
+        "needs_new_bm": False,
+        "consumable_type": "log",
         "ad_accounts_count": "5",
         "tz_currency": "UTC+3 USD",
         "priority": "urgent",
+        "assigned_operator_tg_id": "999",
+        "assigned_operator_name": "Егор",
     })
     assert data == {
         "tag": "team-alpha",
         "target_soc": "Soc #42",
         "needs_new_soc": False,
-        "consumable_type": "logs",
+        "target_bm": "BM #7",
+        "needs_new_bm": False,
+        "consumable_type": "log",
         "ad_accounts_count": 5,
         "tz_currency": "UTC+3 USD",
         "priority": "urgent",
+        "assigned_operator_tg_id": "999",
+        "assigned_operator_name": "Егор",
     }
 
 
-def test_validate_creation_data_needs_new_soc_and_optional_tz():
+def test_validate_creation_data_needs_new_soc_bm_and_optional_tz():
     data = f.validate_creation_data({
         "tag": "alpha",
         "target_soc": "",
         "needs_new_soc": True,
-        "consumable_type": "Автореги",
+        "target_bm": "",
+        "needs_new_bm": True,
+        "consumable_type": "Автик",
         "ad_accounts_count": 3,
         "tz_currency": "",
         "priority": "Обычный",
     })
     assert data["needs_new_soc"] is True
     assert data["target_soc"] == ""
-    assert data["consumable_type"] == "autoregs"
+    assert data["needs_new_bm"] is True
+    assert data["target_bm"] == ""
+    assert data["consumable_type"] == "avtik"
     assert data["priority"] == "normal"
     assert data["tz_currency"] == ""
     assert f.soc_display(data) == "Нужен новый соц"
+    assert f.bm_display(data) == "Нужен новый БМ"
+
+
+@pytest.mark.parametrize("raw, expected", [
+    ("avtik", "avtik"),
+    ("лог", "log"),
+    ("БМ+3", "bm3"),
+    ("logs", "logs"),
+    ("Автореги", "autoregs"),
+])
+def test_validate_consumable_type_accepts_current_and_legacy(raw, expected):
+    assert f.validate_consumable_type(raw) == expected
+
+
+def test_validate_consumable_type_rejects_unknown():
+    with pytest.raises(ValueError):
+        f.validate_consumable_type("unknown")
 
 
 @pytest.mark.parametrize("bad_count", ["", "0", "-3", "2.5", "abc", True])
@@ -51,10 +80,13 @@ def test_validate_ad_accounts_count_rejects_invalid(bad_count):
         f.validate_ad_accounts_count(bad_count)
 
 
-def test_validate_target_soc_required_unless_new_soc():
+def test_validate_target_soc_and_bm_required_unless_new():
     with pytest.raises(ValueError):
         f.validate_target_soc("", needs_new_soc=False)
     assert f.validate_target_soc("", needs_new_soc=True) == ("", True)
+    with pytest.raises(ValueError):
+        f.validate_target_bm("", needs_new_bm=False)
+    assert f.validate_target_bm("", needs_new_bm=True) == ("", True)
 
 
 def test_validate_completion_data_and_cost_parsing():
@@ -81,16 +113,22 @@ def test_format_lines_escape_html():
         "tag": "<script>",
         "target_soc": "<b>soc</b>",
         "needs_new_soc": False,
-        "consumable_type": "logs",
+        "target_bm": "<bm>",
+        "needs_new_bm": False,
+        "consumable_type": "log",
         "ad_accounts_count": 2,
         "tz_currency": "MSK & $",
         "priority": "urgent",
+        "assigned_operator_name": "Егор",
     }
     text = "\n".join(f.format_creation_lines(creation))
     assert "<script>" not in text
     assert "&lt;script&gt;" in text
+    assert "&lt;bm&gt;" in text
     assert "MSK &amp; $" in text
     assert "Срочный" in text
+    assert "лог" in text
+    assert "Егор" in text
 
     done_text = "\n".join(f.format_completion_lines({
         "soc_name": "A & B",

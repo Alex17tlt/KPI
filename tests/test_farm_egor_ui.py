@@ -158,7 +158,7 @@ def test_unified_requests_tabs_and_dept_pages(dept_ui_env):
 
     r_buy = client.get("/requests")
     assert r_buy.status_code == 200
-    assert "Заявки баинга" in r_buy.text
+    assert "Заявки по аккаунтам (Олеся)" in r_buy.text
     assert "Операционный отдел" in r_buy.text
     assert "Финансовые заявки" in r_buy.text
 
@@ -167,6 +167,11 @@ def test_unified_requests_tabs_and_dept_pages(dept_ui_env):
     assert "Soc Alpha" in r_dept.text
     assert "$250" in r_dept.text
     assert "Публичная ссылка" in r_dept.text
+    assert "БМ" in r_dept.text
+    assert "По виду рабочего аккаунта" in r_dept.text
+    assert "Автик" in r_dept.text
+    assert "лог" in r_dept.text
+    assert "БМ+3" in r_dept.text
 
     r_fin = client.get("/requests?tab=finance")
     assert r_fin.status_code == 200

@@ -8,9 +8,25 @@ from sqlalchemy.pool import StaticPool
 
 from app.config import settings
 from app.db import Base
-from app.models import Department, FarmEgorRequest, FarmEgorTgSession
+from app.models import Department, FarmEgorRequest, FarmEgorTgSession, FarmEgorTgUser
 from app.rules import load_template
 from app.services import farm_egor_bot as bot
+
+
+def _creation(**overrides):
+    data = {
+        "tag": "beta",
+        "target_soc": "Existing Soc",
+        "needs_new_soc": False,
+        "target_bm": "Existing BM",
+        "needs_new_bm": False,
+        "consumable_type": "avtik",
+        "ad_accounts_count": 2,
+        "tz_currency": "UTC+0 EUR",
+        "priority": "normal",
+    }
+    data.update(overrides)
+    return data
 
 
 @pytest.fixture()
@@ -40,6 +56,10 @@ def bot_env(monkeypatch):
         return {"ok": True, "result": True}
 
     monkeypatch.setattr(settings, "FARM_EGOR_TELEGRAM_BOT_TOKEN", "test-token")
+    monkeypatch.setattr(settings, "FARM_OPERATOR_EGOR_TG_ID", "")
+    monkeypatch.setattr(settings, "FARM_OPERATOR_SASHA_TG_ID", "")
+    monkeypatch.setattr(settings, "FARM_OPERATOR_EGOR_NAME", "Егор")
+    monkeypatch.setattr(settings, "FARM_OPERATOR_SASHA_NAME", "Саша")
     monkeypatch.setattr(settings, "FARM_EGOR_OPERATOR_TG_ID", "999")
     monkeypatch.setattr(settings, "FARM_EGOR_QUEUE_KEY", "farm_egor")
     monkeypatch.setattr(settings, "FARM_EGOR_COST_CURRENCY", "$")
@@ -72,15 +92,48 @@ def _cb(user_id: int, data: str, *, cb_id: str = "cb1", username: str = "buyer1"
     }
 
 
+def _seed_profile(db, user_id: str, *, tag: str = "alpha-tag", operator_id: str = "") -> None:
+    db.add(FarmEgorTgUser(
+        tg_user_id=user_id,
+        tag=tag,
+        preferred_operator_tg_id=operator_id,
+        updated_at=1.0,
+    ))
+    db.commit()
+
+
+def test_first_start_requires_tag_for_non_operator(bot_env):
+    db, calls, _dept = bot_env
+    bot.handle_update(_msg(111, "/start"), db=db)
+    wiz = db.get(FarmEgorTgSession, "111")
+    assert wiz is not None and wiz.flow == "onboard" and wiz.step == "tag"
+    assert any("тэг" in (p.get("text") or "").lower() for m, p in calls if m == "sendMessage")
+
+    bot.handle_update(_msg(111, "buyer-tag"), db=db)
+    profile = db.get(FarmEgorTgUser, "111")
+    assert profile is not None and profile.tag == "buyer-tag"
+    assert db.get(FarmEgorTgSession, "111") is None
+
+
+def test_operator_start_skips_tag_onboarding(bot_env):
+    db, calls, _dept = bot_env
+    bot.handle_update(_msg(999, "/start", username="operator"), db=db)
+    assert db.get(FarmEgorTgSession, "999") is None
+    texts = [p.get("text") or "" for m, p in calls if m == "sendMessage"]
+    assert any("Выберите действие" in t for t in texts)
+
+
 def test_full_wizard_create_take_complete_with_new_soc(bot_env):
     db, calls, dept = bot_env
+    _seed_profile(db, "111")
 
-    # Start -> Create -> Tag -> Needs new soc -> Logs -> Invalid count -> Valid count -> Skip TZ -> Urgent -> Confirm
     bot.handle_update(_msg(111, "/start"), db=db)
     bot.handle_update(_cb(111, "dr:menu:create"), db=db)
-    bot.handle_update(_msg(111, "alpha-tag"), db=db)
+    wiz = db.get(FarmEgorTgSession, "111")
+    assert wiz is not None and wiz.step == "target_soc"
     bot.handle_update(_cb(111, "dr:wiz:new_soc"), db=db)
-    bot.handle_update(_cb(111, "dr:wiz:cons:logs"), db=db)
+    bot.handle_update(_cb(111, "dr:wiz:new_bm"), db=db)
+    bot.handle_update(_cb(111, "dr:wiz:cons:log"), db=db)
     bot.handle_update(_msg(111, "not-a-number"), db=db)
     wiz = db.get(FarmEgorTgSession, "111")
     assert wiz is not None and wiz.step == "ad_accounts_count"
@@ -97,32 +150,30 @@ def test_full_wizard_create_take_complete_with_new_soc(bot_env):
     assert req.department_id == dept.id
     assert req.tag == "alpha-tag"
     assert req.needs_new_soc is True
-    assert req.consumable_type == "logs"
+    assert req.creation_data_json["needs_new_bm"] is True
+    assert req.consumable_type == "log"
     assert req.ad_accounts_count == 4
     assert req.priority == "urgent"
     assert req.requester_tg_message_id is not None
+    assert req.operator_tg_id == "999"
     assert req.operator_tg_chat_id == "999"
     assert req.operator_tg_message_id is not None
 
-    # Non-operator cannot take
     bot.handle_update(_cb(222, f"dr:take:{req.id}", username="intruder"), db=db)
     db.refresh(req)
     assert req.status == "new"
 
-    # Operator takes in progress
     bot.handle_update(_cb(999, f"dr:take:{req.id}", username="operator"), db=db)
     db.refresh(req)
     assert req.status == "in_progress"
     assert req.operator_tg_id == "999"
     assert req.taken_at is not None
 
-    # Non-operator cannot complete or cancel in_progress
     bot.handle_update(_cb(111, f"dr:done:{req.id}"), db=db)
     bot.handle_update(_cb(111, f"dr:cancel:{req.id}"), db=db)
     db.refresh(req)
     assert req.status == "in_progress"
 
-    # Operator completes: soc_name -> ad_account_ids -> invalid cost -> valid cost
     bot.handle_update(_cb(999, f"dr:done:{req.id}", username="operator"), db=db)
     bot.handle_update(_msg(999, "New King Soc", username="operator"), db=db)
     bot.handle_update(_msg(999, "1001, 1002, 1003, 1004", username="operator"), db=db)
@@ -139,33 +190,35 @@ def test_full_wizard_create_take_complete_with_new_soc(bot_env):
     assert req.resolved_at is not None
 
     edited = [p for m, p in calls if m == "editMessageText"]
-    assert len(edited) >= 4  # both cards updated on take & done
+    assert len(edited) >= 4
+
+
+def test_second_request_reuses_tag_and_skips_operator_when_only_one(bot_env):
+    db, _calls, _dept = bot_env
+    _seed_profile(db, "111", tag="keep-me")
+    bot.handle_update(_cb(111, "dr:menu:create"), db=db)
+    wiz = db.get(FarmEgorTgSession, "111")
+    assert wiz is not None
+    assert wiz.step == "target_soc"
+    assert wiz.draft_json["tag"] == "keep-me"
+    assert wiz.draft_json["assigned_operator_tg_id"] == "999"
 
 
 def test_requester_cancel_while_new_and_wizard_cancel(bot_env):
     db, _calls, _dept = bot_env
+    _seed_profile(db, "111")
 
-    # Cancel wizard mid-way
     bot.handle_update(_cb(111, "dr:menu:create"), db=db)
     bot.handle_update(_msg(111, "/cancel"), db=db)
     assert db.get(FarmEgorTgSession, "111") is None
 
-    # Create request with explicit soc & tz
     req = bot.create_request(
         db,
         queue_key="farm_egor",
         requester_tg_id="111",
         requester_tg_chat_id="111",
         requester_name="Buyer",
-        creation_data={
-            "tag": "beta",
-            "target_soc": "Existing Soc",
-            "needs_new_soc": False,
-            "consumable_type": "autoregs",
-            "ad_accounts_count": 2,
-            "tz_currency": "UTC+0 EUR",
-            "priority": "normal",
-        },
+        creation_data=_creation(),
         now=1000.0,
     )
     bot.handle_update(_cb(111, f"dr:cancel:{req.id}"), db=db)
@@ -176,37 +229,64 @@ def test_requester_cancel_while_new_and_wizard_cancel(bot_env):
     assert req.resolved_at is not None
 
 
-def test_multiple_operator_ids_receive_and_sync_cards(bot_env, monkeypatch):
+def test_two_named_operators_choice_and_routing(bot_env, monkeypatch):
     db, calls, _dept = bot_env
-    monkeypatch.setattr(settings, "FARM_EGOR_OPERATOR_TG_ID", "999, 888 , 999")
+    monkeypatch.setattr(settings, "FARM_EGOR_OPERATOR_TG_ID", "")
+    monkeypatch.setattr(settings, "FARM_OPERATOR_EGOR_TG_ID", "999")
+    monkeypatch.setattr(settings, "FARM_OPERATOR_SASHA_TG_ID", "888")
 
     assert bot._operator_ids() == ["999", "888"]
-    assert bot._is_operator("999") is True
-    assert bot._is_operator("888") is True
+    assert bot._operator_name("999") == "Егор"
+    assert bot._operator_name("888") == "Саша"
     assert bot._is_operator("777") is False
 
-    # Create through wizard
+    _seed_profile(db, "111", tag="multi-op")
     bot.handle_update(_cb(111, "dr:menu:create"), db=db)
-    bot.handle_update(_msg(111, "multi-op"), db=db)
+    wiz = db.get(FarmEgorTgSession, "111")
+    assert wiz is not None and wiz.step == "operator"
+    bot.handle_update(_cb(111, "dr:wiz:op:888"), db=db)
+    profile = db.get(FarmEgorTgUser, "111")
+    assert profile is not None and profile.preferred_operator_tg_id == "888"
+
     bot.handle_update(_msg(111, "Soc X"), db=db)
-    bot.handle_update(_cb(111, "dr:wiz:cons:logs"), db=db)
+    bot.handle_update(_msg(111, "BM X"), db=db)
+    bot.handle_update(_cb(111, "dr:wiz:cons:avtik"), db=db)
     bot.handle_update(_msg(111, "1"), db=db)
     bot.handle_update(_cb(111, "dr:wiz:skip_tz"), db=db)
     bot.handle_update(_cb(111, "dr:wiz:prio:normal"), db=db)
     bot.handle_update(_cb(111, "dr:wiz:confirm"), db=db)
 
     req = db.query(FarmEgorRequest).one()
+    assert req.creation_data_json["assigned_operator_tg_id"] == "888"
     sent_to = [p["chat_id"] for m, p in calls if m == "sendMessage" and "Заявка #" in p["text"]]
-    assert "999" in sent_to and "888" in sent_to
+    assert "888" in sent_to
+    assert "999" not in sent_to
 
-    # Second operator takes it in work -> both operator cards and requester card get edited
+    bot.handle_update(_cb(999, f"dr:take:{req.id}", username="egor"), db=db)
+    db.refresh(req)
+    assert req.status == "new"
+
     calls.clear()
-    bot.handle_update(_cb(888, f"dr:take:{req.id}", username="tester_op"), db=db)
+    bot.handle_update(_cb(888, f"dr:take:{req.id}", username="sasha"), db=db)
     db.refresh(req)
     assert req.status == "in_progress"
     assert req.operator_tg_id == "888"
     edited_chats = {p["chat_id"] for m, p in calls if m == "editMessageText"}
-    assert {"999", "888", "111"}.issubset(edited_chats)
+    assert {"888", "111"}.issubset(edited_chats)
+    assert "999" not in edited_chats
+
+    bot.handle_update(_cb(111, "dr:menu:create"), db=db)
+    wiz = db.get(FarmEgorTgSession, "111")
+    assert wiz is not None and wiz.step == "target_soc"
+    assert wiz.draft_json["assigned_operator_tg_id"] == "888"
+
+
+def test_legacy_comma_separated_operator_ids_still_work(bot_env, monkeypatch):
+    db, _calls, _dept = bot_env
+    monkeypatch.setattr(settings, "FARM_EGOR_OPERATOR_TG_ID", "999, 888 , 999")
+    assert bot._operator_ids() == ["999", "888"]
+    assert bot._is_operator("999") is True
+    assert bot._is_operator("888") is True
 
 
 def test_take_from_active_list_updates_clicked_card_with_complete_button(bot_env):
@@ -217,18 +297,9 @@ def test_take_from_active_list_updates_clicked_card_with_complete_button(bot_env
         requester_tg_id="111",
         requester_tg_chat_id="111",
         requester_name="Buyer",
-        creation_data={
-            "tag": "active-list",
-            "target_soc": "Soc Z",
-            "needs_new_soc": False,
-            "consumable_type": "logs",
-            "ad_accounts_count": 2,
-            "tz_currency": "",
-            "priority": "urgent",
-        },
+        creation_data=_creation(tag="active-list", consumable_type="log", priority="urgent", tz_currency=""),
         now=1000.0,
     )
-    # Operator clicks a card from «Активные заявки» whose message_id (555) is not stored on req
     cb = {
         "callback_query": {
             "id": "cb-active",
@@ -249,7 +320,9 @@ def test_take_from_active_list_updates_clicked_card_with_complete_button(bot_env
 
 def test_overdue_reminders_untaken_and_in_progress(bot_env, monkeypatch):
     db, calls, _dept = bot_env
-    monkeypatch.setattr(settings, "FARM_EGOR_OPERATOR_TG_ID", "999,888")
+    monkeypatch.setattr(settings, "FARM_OPERATOR_EGOR_TG_ID", "999")
+    monkeypatch.setattr(settings, "FARM_OPERATOR_SASHA_TG_ID", "888")
+    monkeypatch.setattr(settings, "FARM_EGOR_OPERATOR_TG_ID", "")
     monkeypatch.setattr(settings, "FARM_EGOR_UNTAKEN_REMIND_MINUTES", 30)
     monkeypatch.setattr(settings, "FARM_EGOR_IN_PROGRESS_REMIND_MINUTES", 120)
     monkeypatch.setattr(settings, "FARM_EGOR_REMIND_REPEAT_MINUTES", 60)
@@ -260,15 +333,15 @@ def test_overdue_reminders_untaken_and_in_progress(bot_env, monkeypatch):
         requester_tg_id="111",
         requester_tg_chat_id="111",
         requester_name="Buyer",
-        creation_data={
-            "tag": "stale-new",
-            "target_soc": "Soc A",
-            "needs_new_soc": False,
-            "consumable_type": "logs",
-            "ad_accounts_count": 1,
-            "tz_currency": "",
-            "priority": "normal",
-        },
+        creation_data=_creation(
+            tag="stale-new",
+            target_soc="Soc A",
+            consumable_type="log",
+            ad_accounts_count=1,
+            tz_currency="",
+            assigned_operator_tg_id="999",
+            assigned_operator_name="Егор",
+        ),
         now=1000.0,
     )
     req_prog = bot.create_request(
@@ -277,33 +350,29 @@ def test_overdue_reminders_untaken_and_in_progress(bot_env, monkeypatch):
         requester_tg_id="111",
         requester_tg_chat_id="111",
         requester_name="Buyer",
-        creation_data={
-            "tag": "stale-prog",
-            "target_soc": "Soc B",
-            "needs_new_soc": False,
-            "consumable_type": "autoregs",
-            "ad_accounts_count": 2,
-            "tz_currency": "",
-            "priority": "urgent",
-        },
+        creation_data=_creation(
+            tag="stale-prog",
+            target_soc="Soc B",
+            consumable_type="avtik",
+            tz_currency="",
+            priority="urgent",
+            assigned_operator_tg_id="888",
+            assigned_operator_name="Саша",
+        ),
         now=1000.0,
     )
-    bot.take_request(db, req_prog.id, operator_tg_id="888", operator_name="Op888", now=1000.0)
+    bot.take_request(db, req_prog.id, operator_tg_id="888", operator_name="Саша", now=1000.0)
 
-    # Too early -> nothing sent
     assert bot.send_overdue_reminders(db, now=1000.0 + 10 * 60) == {"untaken": 0, "in_progress": 0}
     assert calls == []
 
-    # 35 min later -> untaken reminder sent to both operators
     assert bot.send_overdue_reminders(db, now=1000.0 + 35 * 60) == {"untaken": 1, "in_progress": 0}
     sent_untaken = [p["chat_id"] for m, p in calls if m == "sendMessage"]
-    assert sent_untaken == ["999", "888"]
+    assert sent_untaken == ["999"]
     calls.clear()
 
-    # 50 min later -> before repeat window (60 min) -> nothing sent
     assert bot.send_overdue_reminders(db, now=1000.0 + 50 * 60) == {"untaken": 0, "in_progress": 0}
 
-    # 125 min later -> both untaken (repeat after 90 min) and in_progress (first at 125 min) fire
     assert bot.send_overdue_reminders(db, now=1000.0 + 125 * 60) == {"untaken": 1, "in_progress": 1}
     prog_msgs = [p for m, p in calls if m == "sendMessage" and f"#{req_prog.id}" in p["text"]]
     assert [p["chat_id"] for p in prog_msgs] == ["888"]
@@ -313,7 +382,6 @@ def test_overdue_reminders_untaken_and_in_progress(bot_env, monkeypatch):
         for b in row
     )
 
-    # Disabled repeat -> no second reminder
     monkeypatch.setattr(settings, "FARM_EGOR_REMIND_REPEAT_MINUTES", 0)
     assert bot.send_overdue_reminders(db, now=1000.0 + 500 * 60) == {"untaken": 0, "in_progress": 0}
     assert req_new.status == "new"

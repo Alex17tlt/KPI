@@ -341,7 +341,7 @@ class FarmEgorRequest(Base):
 
     # Denormalized typed fields for fast SQL filtering & analytics
     tag: Mapped[str] = mapped_column(String(120), index=True, default="")
-    consumable_type: Mapped[str] = mapped_column(String(20), index=True, default="")  # logs | autoregs
+    consumable_type: Mapped[str] = mapped_column(String(20), index=True, default="")  # avtik | log | bm3 (legacy: logs | autoregs)
     priority: Mapped[str] = mapped_column(String(20), index=True, default="normal")   # normal | urgent
     needs_new_soc: Mapped[bool] = mapped_column(Boolean, default=False)
     ad_accounts_count: Mapped[int] = mapped_column(Integer, default=0)
@@ -361,12 +361,21 @@ class FarmEgorRequest(Base):
     updated_at: Mapped[float | None] = mapped_column(Float, nullable=True)
 
 
+class FarmEgorTgUser(Base):
+    """Persistent Telegram profile for farm_egor requesters (tag + preferred operator)."""
+    __tablename__ = "farm_egor_tg_users"
+    tg_user_id: Mapped[str] = mapped_column(String(32), primary_key=True)
+    tag: Mapped[str] = mapped_column(String(120), default="")
+    preferred_operator_tg_id: Mapped[str] = mapped_column(String(32), default="")
+    updated_at: Mapped[float] = mapped_column(Float, default=0.0)
+
+
 class FarmEgorTgSession(Base):
     """Persistent multi-step wizard state for the farm_egor Telegram bot."""
     __tablename__ = "farm_egor_tg_sessions"
     tg_user_id: Mapped[str] = mapped_column(String(32), primary_key=True)
     chat_id: Mapped[str] = mapped_column(String(32))
-    flow: Mapped[str] = mapped_column(String(20))   # create | complete | cancel
+    flow: Mapped[str] = mapped_column(String(20))   # create | complete | cancel | onboard | change_tag | change_operator
     step: Mapped[str] = mapped_column(String(40))
     target_request_id: Mapped[int | None] = mapped_column(Integer, nullable=True)
     draft_json: Mapped[dict] = mapped_column(JSON, default=dict)
