@@ -40,7 +40,7 @@ STATUS_ORDER: list[tuple[str, str]] = [
 REQUEST_STATUS_LABELS: dict[str, str] = dict(STATUS_ORDER)
 
 REQUEST_QUEUES: list[tuple[str, str]] = [
-    ("farm_egor", "Фарм Егор (Telegram-бот)"),
+    ("farm_egor", "Фарм (Telegram-бот)"),
 ]
 
 SASHA_ACTION_TYPES: list[tuple[str, str]] = [

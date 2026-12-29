@@ -45,7 +45,7 @@ class Settings:
     FARM_OPERATOR_EGOR_NAME: str = os.getenv("FARM_OPERATOR_EGOR_NAME", "Егор").strip() or "Егор"
     FARM_OPERATOR_SASHA_NAME: str = os.getenv("FARM_OPERATOR_SASHA_NAME", "Саша").strip() or "Саша"
     FARM_EGOR_QUEUE_KEY: str = os.getenv("FARM_EGOR_QUEUE_KEY", "farm_egor").strip() or "farm_egor"
-    FARM_EGOR_DEPARTMENT_NAME: str = os.getenv("FARM_EGOR_DEPARTMENT_NAME", "Фарм Егор").strip() or "Фарм Егор"
+    FARM_EGOR_DEPARTMENT_NAME: str = os.getenv("FARM_EGOR_DEPARTMENT_NAME", "Фарм").strip() or "Фарм"
     FARM_EGOR_DEPARTMENT_SLUG: str = os.getenv("FARM_EGOR_DEPARTMENT_SLUG", "").strip().lower()
     FARM_EGOR_COST_CURRENCY: str = os.getenv("FARM_EGOR_COST_CURRENCY", "$").strip() or "$"
     FARM_EGOR_UNTAKEN_REMIND_MINUTES: int = int(os.getenv("FARM_EGOR_UNTAKEN_REMIND_MINUTES", "30"))

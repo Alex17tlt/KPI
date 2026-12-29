@@ -222,4 +222,13 @@ def bootstrap(db: Session) -> None:
         if linked is not None and not linked.request_queue_key:
             linked.request_queue_key = settings.FARM_EGOR_QUEUE_KEY
             log.info("Отдел «%s» связан с очередью заявок %s", linked.name, settings.FARM_EGOR_QUEUE_KEY)
+    farm_dept = db.scalar(
+        select(Department).where(
+            Department.request_queue_key == settings.FARM_EGOR_QUEUE_KEY,
+            Department.name.in_(("Фарм Егор", "Фарм (Егор)", "Фарм (ЕГор)")),
+        )
+    )
+    if farm_dept is not None:
+        farm_dept.name = "Фарм"
+        log.info("Переименован отдел фарминга в «Фарм»")
     db.commit()
