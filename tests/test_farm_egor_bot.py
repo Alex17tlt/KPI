@@ -120,7 +120,7 @@ def test_operator_start_skips_tag_onboarding(bot_env):
     bot.handle_update(_msg(999, "/start", username="operator"), db=db)
     assert db.get(FarmEgorTgSession, "999") is None
     texts = [p.get("text") or "" for m, p in calls if m == "sendMessage"]
-    assert any("Выберите действие" in t for t in texts)
+    assert any("Фарм заявки" in t and "Выберите действие" in t for t in texts)
 
 
 def test_full_wizard_create_take_complete_with_new_soc(bot_env):

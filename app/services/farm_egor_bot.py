@@ -608,11 +608,11 @@ def _profile_summary(session: Session, tg_user_id: str) -> str:
 
 
 def _send_main_menu(session: Session, chat_id: str, tg_user_id: str) -> None:
-    dept_name = html.escape(settings.FARM_EGOR_DEPARTMENT_NAME)
+    header = "Фарм заявки"
     summary = _profile_summary(session, tg_user_id)
-    text = f"<b>{dept_name}</b>\nВыберите действие:"
+    text = f"<b>{header}</b>\nВыберите действие:"
     if summary:
-        text = f"<b>{dept_name}</b>\n{summary}\n\nВыберите действие:"
+        text = f"<b>{header}</b>\n{summary}\n\nВыберите действие:"
     _send_message(
         chat_id,
         text,
