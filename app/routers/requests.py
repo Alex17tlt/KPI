@@ -135,6 +135,9 @@ def requests_overview(
     dr_cons: str = "",
     dr_prio: str = "",
     dr_tag: str = "",
+    dr_op: str = "",
+    dr_kind: str = "",
+    dr_acct_q: str = "",
     user: User | None = Depends(optional_user),
     db: Session = Depends(get_db),
 ):
@@ -182,6 +185,9 @@ def requests_overview(
             consumable_type=dr_cons,
             priority=dr_prio,
             tag=dr_tag,
+            operator=dr_op,
+            request_kind=dr_kind,
+            acct_q=dr_acct_q,
         )
         if user is not None and user.is_founder:
             ctx["share_links"] = list_active_share_links(db, qk)
@@ -272,6 +278,9 @@ def requests_panel(
     dr_cons: str = "",
     dr_prio: str = "",
     dr_tag: str = "",
+    dr_op: str = "",
+    dr_kind: str = "",
+    dr_acct_q: str = "",
     req_base: str = "/requests",
     req_month: str = "",
     user: User | None = Depends(optional_user),
@@ -297,6 +306,9 @@ def requests_panel(
             consumable_type=dr_cons,
             priority=dr_prio,
             tag=dr_tag,
+            operator=dr_op,
+            request_kind=dr_kind,
+            acct_q=dr_acct_q,
             month_hint=safe_month or None,
         )
         return templates.TemplateResponse(

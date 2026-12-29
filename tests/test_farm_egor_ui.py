@@ -276,3 +276,79 @@ def test_magic_link_available_on_all_tabs_and_buying_share_works(dept_ui_env):
     assert r_again.status_code == 200
     assert f"http://localhost:8000/s/requests/{token}" in r_again.text
     assert "Ссылка без входа" not in r_again.text
+
+
+def test_farmer_filter_lifecycle_and_ad_accounts_ledger(dept_ui_env, monkeypatch):
+    from app.models import FarmAdAccount
+
+    client, s, dept = dept_ui_env
+    monkeypatch.setattr(settings, "FARM_OPERATOR_EGOR_TG_ID", "99")
+    monkeypatch.setattr(settings, "FARM_OPERATOR_SASHA_TG_ID", "88")
+
+    t_sasha = datetime(2026, 12, 17, 12, 0, tzinfo=timezone.utc).timestamp()
+    sasha_req = FarmEgorRequest(
+        queue_key="farm_egor", department_id=dept.id, status="done", request_kind="issue_setup",
+        requester_tg_id="20", requester_tg_chat_id="20", requester_name="Баер С",
+        operator_tg_id="88", operator_name="Саша",
+        tag="gamma", consumable_type="setup", priority="normal",
+        needs_new_soc=True, ad_accounts_count=1,
+        creation_data_json={"request_kind": "issue_setup", "tag": "gamma", "ad_accounts_count": 1},
+        completion_data_json={"soc_name": "Sasha King", "bm_id": "BM-888", "ad_account_ids": "SASHA-777"},
+        created_at=t_sasha, taken_at=t_sasha + 60, resolved_at=t_sasha + 600, updated_at=t_sasha + 600,
+    )
+    s.add(sasha_req)
+    s.flush()
+    s.add(FarmAdAccount(
+        account_id="SASHA-777",
+        request_id=sasha_req.id,
+        social_name="Sasha King",
+        bm_id="BM-888",
+        requester_tg_id="20",
+        requester_name="Баер С",
+        requester_tag="gamma",
+        operator_tg_id="88",
+        operator_name="Саша",
+        status="banned",
+        nocodb_raw_status="В бане",
+        spend=321.5,
+        farm_spend=45.0,
+        spend_currency="$",
+        nocodb_sync_status="synced",
+        issued_at=t_sasha + 600,
+        spend_synced_at=t_sasha + 900,
+        updated_at=t_sasha + 900,
+    ))
+    s.commit()
+
+    _login(client)
+    r = client.get("/requests?tab=dept&req_from=2026-12-01&req_to=2026-12-31")
+    assert r.status_code == 200
+    assert "По фармерам" in r.text
+    assert "Саша" in r.text
+    assert "Выдача · сетап" in r.text
+    assert "Реестр рекламных кабинетов" in r.text
+    assert "SASHA-777" in r.text
+    assert "BM-888" in r.text
+    assert "$321.5" in r.text
+    assert "$45" in r.text
+
+    # Filter by farmer (Sasha) + account search
+    r_op = client.get("/requests?tab=dept&req_from=2026-12-01&req_to=2026-12-31&dr_op=88&dr_kind=issue_setup&dr_acct_q=777")
+    assert r_op.status_code == 200
+    assert "SASHA-777" in r_op.text
+    assert "Soc Alpha" not in r_op.text
+
+    # Magic link view also renders the ledger and filters
+    r_create = client.post(
+        "/requests/share",
+        data={"queue_key": "farm_egor", "label": "Full", "expires_days": "30", "next_url": "/requests?tab=dept"},
+        follow_redirects=True,
+    )
+    marker = 'value="http://localhost:8000/s/requests/'
+    token = r_create.text.split(marker, 1)[1].split('"', 1)[0]
+    client.post("/logout")
+    r_pub = client.get(f"/s/requests/{token}?req_from=2026-12-01&req_to=2026-12-31&dr_acct_q=SASHA-777")
+    assert r_pub.status_code == 200
+    assert "SASHA-777" in r_pub.text
+    assert "Реестр рекламных кабинетов" in r_pub.text
+    assert "По фармерам" in r_pub.text

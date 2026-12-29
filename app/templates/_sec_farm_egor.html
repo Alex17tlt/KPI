@@ -3,8 +3,8 @@
 {% set panel_url = req_panel_url | default('/requests/panel') %}
 {% set st = dv.stats %}
 {% set shared = is_shared | default(false) %}
-{% macro dq_url(date_from=dv.date_from, date_to=dv.date_to, status=dv.status, cons=dv.consumable_type, prio=dv.priority, tag=dv.tag) -%}
-  {{- base -}}?{%- if req_tab %}tab={{ req_tab | urlencode }}&amp;{% endif %}{%- if req_month %}month={{ req_month | urlencode }}&amp;{% endif -%}req_from={{ date_from | urlencode }}&amp;req_to={{ date_to | urlencode }}{% if status %}&amp;dr_status={{ status | urlencode }}{% endif %}{% if cons %}&amp;dr_cons={{ cons | urlencode }}{% endif %}{% if prio %}&amp;dr_prio={{ prio | urlencode }}{% endif %}{% if tag %}&amp;dr_tag={{ tag | urlencode }}{% endif %}
+{% macro dq_url(date_from=dv.date_from, date_to=dv.date_to, status=dv.status, cons=dv.consumable_type, prio=dv.priority, tag=dv.tag, op=dv.operator, kind=dv.request_kind, acct_q=dv.acct_q) -%}
+  {{- base -}}?{%- if req_tab %}tab={{ req_tab | urlencode }}&amp;{% endif %}{%- if req_month %}month={{ req_month | urlencode }}&amp;{% endif -%}req_from={{ date_from | urlencode }}&amp;req_to={{ date_to | urlencode }}{% if status %}&amp;dr_status={{ status | urlencode }}{% endif %}{% if cons %}&amp;dr_cons={{ cons | urlencode }}{% endif %}{% if prio %}&amp;dr_prio={{ prio | urlencode }}{% endif %}{% if tag %}&amp;dr_tag={{ tag | urlencode }}{% endif %}{% if op %}&amp;dr_op={{ op | urlencode }}{% endif %}{% if kind %}&amp;dr_kind={{ kind | urlencode }}{% endif %}{% if acct_q %}&amp;dr_acct_q={{ acct_q | urlencode }}{% endif %}
 {%- endmacro %}
 
 <details class="card req-panel" id="farm-egor-requests" aria-labelledby="farm-egor-panel-title"
@@ -14,7 +14,7 @@
   <summary class="h2" id="farm-egor-panel-title">{{ farm_egor_title | default('Статистика по заявкам отдела') }}</summary>
   <div class="req-panel-body">
     <p class="muted small req-range">
-      {{ dv.range_label }}{% if dv.consumable_type %} · фильтр по виду аккаунта{% endif %}{% if dv.priority %} · фильтр по приоритету{% endif %}{% if dv.tag %} · фильтр по тэгу{% endif %}{% if dv.status %} · фильтр по статусу{% endif %}
+      {{ dv.range_label }}{% if dv.operator %} · фильтр по фармеру{% endif %}{% if dv.request_kind %} · фильтр по типу{% endif %}{% if dv.consumable_type %} · фильтр по виду аккаунта{% endif %}{% if dv.priority %} · фильтр по приоритету{% endif %}{% if dv.tag %} · фильтр по тэгу{% endif %}{% if dv.status %} · фильтр по статусу{% endif %}{% if dv.acct_q %} · поиск по кабинету: «{{ dv.acct_q }}»{% endif %}
     </p>
 
     <form method="get" action="{{ base }}" class="req-filters" aria-label="Фильтры заявок отдела">
@@ -67,12 +67,27 @@
         {% endfor %}
       </select>
 
+      <select name="dr_op" aria-label="Фармер" onchange="this.form.submit()">
+        <option value="">Все фармеры</option>
+        {% for op_id, op_label in dv.operator_options %}
+        <option value="{{ op_id }}"{{ ' selected' if op_id == dv.operator }}>{{ op_label }}</option>
+        {% endfor %}
+      </select>
+
+      <select name="dr_kind" aria-label="Тип заявки" onchange="this.form.submit()">
+        <option value="">Все типы заявок</option>
+        {% for k, label in dv.request_kind_options %}
+        <option value="{{ k }}"{{ ' selected' if k == dv.request_kind }}>{{ label }}</option>
+        {% endfor %}
+      </select>
+
       <select name="dr_tag" aria-label="Тэг" onchange="this.form.submit()">
         <option value="">Все тэги</option>
         {% for t in dv.tag_options %}
         <option value="{{ t }}"{{ ' selected' if t == dv.tag }}>{{ t }}</option>
         {% endfor %}
       </select>
+      {% if dv.acct_q %}<input type="hidden" name="dr_acct_q" value="{{ dv.acct_q }}">{% endif %}
     </form>
 
     <div class="stats req-stats">
@@ -149,6 +164,23 @@
     </div>
 
     <div class="req-breakdowns">
+      <div class="req-breakdown-card">
+        <h3>По фармерам</h3>
+        {% if dv.by_operator %}
+        <ul class="req-meter-list">
+          {% for item in dv.by_operator %}
+          <li>
+            <div class="req-meter-top">
+              <span class="req-meter-name">{{ item.name }}</span>
+              <span class="req-meter-val"><b>{{ item.done_count }}/{{ item.created_count }}</b> <span class="muted small">· {{ item.accounts }} акк.{% if item.open_count %} · откр. {{ item.open_count }}{% endif %}{% if item.median_take_seconds is not none %} · взятие {{ item.median_take_seconds | dur }}{% endif %}{% if item.median_resolution_seconds is not none %} · решение {{ item.median_resolution_seconds | dur }}{% endif %}{% if item.cost_label %} · {{ item.cost_label }}{% endif %}</span></span>
+            </div>
+            <div class="req-meter-track"><span class="req-meter-fill" style="width: {{ item.bar_pct }}%"></span></div>
+          </li>
+          {% endfor %}
+        </ul>
+        {% else %}<p class="muted small">Нет данных за этот период.</p>{% endif %}
+      </div>
+
       <div class="req-breakdown-card">
         <h3>По виду рабочего аккаунта</h3>
         {% if dv.by_consumable %}
@@ -236,8 +268,10 @@
             <thead>
               <tr>
                 <th>#</th>
-                <th>Дата</th>
+                <th>Создана</th>
                 <th class="num">Возраст</th>
+                <th>Фармер</th>
+                <th>Тип</th>
                 <th>Приоритет</th>
                 <th>Статус</th>
                 <th>Тэг</th>
@@ -253,8 +287,10 @@
             {% for r in dv.open_requests %}
               <tr>
                 <td class="req-nowrap">#{{ r.id }}</td>
-                <td class="req-nowrap">{{ r.created_label }}</td>
+                <td class="req-nowrap">{{ r.created_full_label }}</td>
                 <td class="num req-nowrap">{{ r.age_seconds | dur }}</td>
+                <td class="req-nowrap">{{ r.operator_name }}</td>
+                <td class="req-nowrap">{{ r.request_kind_label }}</td>
                 <td class="req-nowrap">
                   <span class="vstate {{ 'vstate-bad' if r.is_urgent else '' }}">{{ 'Срочный' if r.is_urgent else 'Обычный' }}</span>
                 </td>
@@ -283,18 +319,24 @@
           <thead>
             <tr>
               <th>#</th>
-              <th>Дата</th>
+              <th>Создана</th>
+              <th>Взята</th>
+              <th>Завершена</th>
+              <th>Фармер</th>
+              <th>Тип</th>
               <th>Приоритет</th>
-              <th>Тэг</th>
+              <th>Тэг / Автор</th>
               <th>Соц (запрос)</th>
               <th>БМ</th>
               <th>Аккаунт</th>
               <th class="num">Кол-во</th>
               <th>TZ &amp; валюта</th>
               <th>Соц (итог)</th>
-              <th>ID аккаунтов</th>
+              <th>БМ ID</th>
+              <th>ID кабинетов</th>
               <th class="num">Cost</th>
               <th class="num">Взято</th>
+              <th class="num">В работе</th>
               <th class="num">Решение</th>
               <th>Статус</th>
             </tr>
@@ -303,20 +345,32 @@
           {% for r in dv.recent %}
             <tr>
               <td class="req-nowrap">#{{ r.id }}</td>
-              <td class="req-nowrap">{{ r.created_label }}</td>
+              <td class="req-nowrap">{{ r.created_full_label }}</td>
+              <td class="req-nowrap">{{ r.taken_label }}</td>
+              <td class="req-nowrap">{{ r.resolved_label }}</td>
+              <td class="req-nowrap">{{ r.operator_name }}</td>
+              <td class="req-nowrap">{{ r.request_kind_label }}</td>
               <td class="req-nowrap">
                 <span class="vstate {{ 'vstate-bad' if r.is_urgent else '' }}">{{ r.priority_label }}</span>
               </td>
-              <td class="req-nowrap">{{ r.tag }}</td>
+              <td class="req-nowrap">{{ r.tag }}<div class="muted small">{{ r.requester_name }}</div></td>
               <td class="req-text-cell">{% if r.needs_new_soc %}Нужен новый соц{% else %}{{ r.soc_display }}{% endif %}</td>
               <td class="req-text-cell">{% if r.needs_new_bm %}Нужен новый БМ{% else %}{{ r.bm_display }}{% endif %}</td>
               <td class="req-nowrap">{{ r.consumable_label }}</td>
               <td class="num req-nowrap">{{ r.ad_accounts_count }}</td>
               <td class="req-nowrap">{{ r.tz_currency or '—' }}</td>
               <td class="req-text-cell">{{ r.soc_name or '—' }}</td>
-              <td class="req-text-cell">{{ r.ad_account_ids or '—' }}</td>
+              <td class="req-nowrap">{{ r.bm_id or '—' }}</td>
+              <td class="req-text-cell">
+                {% if r.ad_accounts %}
+                  {% for a in r.ad_accounts %}
+                    <span class="vstate {{ 'vstate-bad' if a.status == 'banned' else ('vstate-good' if a.status == 'active' else '') }}" title="{{ a.status_label }}{% if a.spend_label %} · {{ a.spend_label }}{% endif %}">{{ a.account_id }}{% if a.spend_label %} · {{ a.spend_label }}{% endif %}</span>
+                  {% endfor %}
+                {% else %}{{ r.ad_account_ids or '—' }}{% endif %}
+              </td>
               <td class="num req-nowrap">{{ r.cost_label }}</td>
               <td class="num req-nowrap">{{ r.take_seconds | dur }}</td>
+              <td class="num req-nowrap">{{ r.work_seconds | dur }}</td>
               <td class="num req-nowrap">{{ r.resolution_seconds | dur }}</td>
               <td class="req-nowrap">
                 <span class="vstate {{ 'vstate-good' if r.status == 'done' else ('vstate-warn' if r.status == 'in_progress' else ('vstate-bad' if r.status == 'cancelled' else '')) }}">{{ r.status_label }}</span>
@@ -327,6 +381,91 @@
         </table>
       </div>
       {% else %}<p class="muted small">Заявок за выбранный период нет.</p>{% endif %}
+    </details>
+
+    {% set av = dv.ad_accounts_view %}
+    <details class="req-recent-fold" id="farm-ad-accounts-ledger"{{ ' open' if dv.acct_q }}>
+      <summary>Реестр рекламных кабинетов <span class="muted">({{ av.total }})</span></summary>
+      <div class="req-panel-body">
+        <div class="stats req-stats">
+          <div><b>{{ av.total }}</b><span>Всего выдано</span></div>
+          <div><b>{{ av.active_count }}</b><span>Активны</span></div>
+          <div><b>{{ av.banned_count }}</b><span>В бане</span></div>
+          <div><b>{{ av.total_spend_label }}</b><span>Спенд баер</span></div>
+          <div><b>{{ av.total_farm_spend_label }}</b><span>Спенд фарм</span></div>
+          <div><b>{{ av.pending_sync_count }}{% if av.failed_sync_count %} ({{ av.failed_sync_count }} ош.){% endif %}</b><span>Ожидают NocoDB</span></div>
+        </div>
+
+        <form method="get" action="{{ base }}" class="req-filters" aria-label="Поиск рекламного кабинета">
+          {% if req_tab %}<input type="hidden" name="tab" value="{{ req_tab }}">{% endif %}
+          {% if req_month %}<input type="hidden" name="month" value="{{ req_month }}">{% endif %}
+          <input type="hidden" name="req_from" value="{{ dv.date_from }}">
+          <input type="hidden" name="req_to" value="{{ dv.date_to }}">
+          {% if dv.status %}<input type="hidden" name="dr_status" value="{{ dv.status }}">{% endif %}
+          {% if dv.consumable_type %}<input type="hidden" name="dr_cons" value="{{ dv.consumable_type }}">{% endif %}
+          {% if dv.priority %}<input type="hidden" name="dr_prio" value="{{ dv.priority }}">{% endif %}
+          {% if dv.tag %}<input type="hidden" name="dr_tag" value="{{ dv.tag }}">{% endif %}
+          {% if dv.operator %}<input type="hidden" name="dr_op" value="{{ dv.operator }}">{% endif %}
+          {% if dv.request_kind %}<input type="hidden" name="dr_kind" value="{{ dv.request_kind }}">{% endif %}
+          <input type="search" name="dr_acct_q" value="{{ dv.acct_q }}" placeholder="Поиск по ID кабинета, соцу, БМ, тэгу…" aria-label="Поиск по ID кабинета">
+          <button type="submit" class="btn">Найти</button>
+          {% if dv.acct_q %}<a class="btn" href="{{ dq_url(acct_q='') }}">Сбросить</a>{% endif %}
+        </form>
+
+        {% if av.rows %}
+        <div class="scroll">
+          <table class="req-table">
+            <thead>
+              <tr>
+                <th>ID кабинета</th>
+                <th>Статус</th>
+                <th class="num">Спенд баер</th>
+                <th class="num">Спенд фарм</th>
+                <th>Соц (Кинг)</th>
+                <th>БМ ID</th>
+                <th>Тэг / Автор</th>
+                <th>Фармер</th>
+                <th>Заявка #</th>
+                <th>Дата выдачи</th>
+                <th>NocoDB</th>
+              </tr>
+            </thead>
+            <tbody>
+            {% for a in av.rows %}
+              <tr>
+                <td class="req-nowrap"><b>{{ a.account_id }}</b></td>
+                <td class="req-nowrap">
+                  <span class="vstate {{ 'vstate-bad' if a.status == 'banned' else ('vstate-good' if a.status == 'active' else ('vstate-warn' if a.status == 'unban_requested' else '')) }}">{{ a.status_label }}</span>
+                  {% if a.nocodb_raw_status and a.nocodb_raw_status != a.status_label %}<div class="muted small">{{ a.nocodb_raw_status }}</div>{% endif %}
+                </td>
+                <td class="num req-nowrap">{{ a.spend_label }}</td>
+                <td class="num req-nowrap">{{ a.farm_spend_label }}</td>
+                <td class="req-text-cell">{{ a.social_name }}</td>
+                <td class="req-nowrap">{{ a.bm_id }}</td>
+                <td class="req-nowrap">{{ a.requester_tag }}<div class="muted small">{{ a.requester_name }}</div></td>
+                <td class="req-nowrap">{{ a.operator_name }}</td>
+                <td class="req-nowrap">{% if a.request_id %}#{{ a.request_id }}{% else %}—{% endif %}</td>
+                <td class="req-nowrap">{{ a.issued_label }}</td>
+                <td class="req-nowrap">
+                  {% if a.nocodb_sync_status == 'synced' %}
+                    <span class="vstate vstate-good">OK</span>
+                    {% if a.synced_label != '—' %}<div class="muted small">{{ a.synced_label }}</div>{% endif %}
+                  {% elif a.nocodb_sync_status == 'pending' %}
+                    <span class="vstate vstate-warn">Ожидает</span>
+                  {% elif a.nocodb_sync_status == 'failed' %}
+                    <span class="vstate vstate-bad" title="{{ a.nocodb_sync_error }}">Ошибка</span>
+                  {% else %}
+                    <span class="muted small">—</span>
+                  {% endif %}
+                </td>
+              </tr>
+            {% endfor %}
+            </tbody>
+          </table>
+        </div>
+        {% else %}<p class="muted small">Выданных рекламных кабинетов пока нет{% if dv.acct_q %} по запросу «{{ dv.acct_q }}»{% endif %}.</p>{% endif %}
+        {% if not av.nocodb_enabled %}<p class="muted small">Синхронизация NocoDB не настроена (укажите <code>NOCODB_API_TOKEN</code> в <code>.env</code>).</p>{% elif not av.nocodb_push_enabled %}<p class="muted small">Автоматическая запись в NocoDB выключена (<code>NOCODB_PUSH_ENABLED=false</code>) — работает только чтение спенда и статусов.</p>{% endif %}
+      </div>
     </details>
 
     {% set share_queue_key = dv.queue_key %}

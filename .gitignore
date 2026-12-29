@@ -10,3 +10,4 @@ data/
 legacy*.json
 
 spreadsheet_creds.json
+farmer_table_api_key.txt

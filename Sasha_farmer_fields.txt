@@ -1,0 +1,13 @@
+input fields
+
+1. choice - разбан / выдача
+разбан - the branch not ready yet
+выдача branch:
+2. choice - кабинет / сетап
+if кабинет: the script should pull which social accounts are associated with the requester.
+Then how many accounts they need
+if сетап: just the quantity
+
+when the operator (Sasha) has done the request:
+if accounts: must submit the ids of the accounts created.
+if setups: must submit the name of the social account and id of the business manager and ids of the accounts

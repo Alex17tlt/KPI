@@ -159,6 +159,26 @@ def bootstrap(db: Session) -> None:
         db.rollback()
 
     try:
+        farm_cols = {row[1] for row in db.execute(text("PRAGMA table_info(farm_egor_requests)"))}
+        if farm_cols and "request_kind" not in farm_cols:
+            db.execute(text("ALTER TABLE farm_egor_requests ADD COLUMN request_kind VARCHAR(30) NOT NULL DEFAULT ''"))
+            log.info("Добавлена колонка request_kind в farm_egor_requests")
+        db.commit()
+    except Exception as e:
+        log.warning("Миграция колонок farm_egor_requests: %s", e)
+        db.rollback()
+
+    try:
+        from app.services.farm_accounts import backfill_accounts_from_requests
+
+        stats = backfill_accounts_from_requests(db)
+        if stats.get("requests_processed"):
+            log.info("Заполнены реестры соцов/кабинетов из истории заявок: %s", stats)
+    except Exception as e:
+        log.warning("Бэкфилл реестров соцов/кабинетов: %s", e)
+        db.rollback()
+
+    try:
         changed = False
         for dept in db.scalars(select(Department)):
             updated = _without_accounting_inputs(dept.rules_json or {})

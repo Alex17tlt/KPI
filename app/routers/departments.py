@@ -41,6 +41,7 @@ def department_month(request: Request, slug: str, month: str | None = None, stat
                      req_from: str | None = None, req_to: str | None = None,
                      req_channel: str = "", req_handler: str = "",
                      dr_status: str = "", dr_cons: str = "", dr_prio: str = "", dr_tag: str = "",
+                     dr_op: str = "", dr_kind: str = "", dr_acct_q: str = "",
                      user: User = Depends(current_user), db: Session = Depends(get_db)):
     ensure(can_view_overview(user))
     remember_admin_view(request, user, "founder")
@@ -70,7 +71,9 @@ def department_month(request: Request, slug: str, month: str | None = None, stat
             period=req_period, ref_date=req_date,
             date_from=req_from, date_to=req_to,
             status=dr_status, consumable_type=dr_cons,
-            priority=dr_prio, tag=dr_tag, month_hint=month,
+            priority=dr_prio, tag=dr_tag,
+            operator=dr_op, request_kind=dr_kind, acct_q=dr_acct_q,
+            month_hint=month,
         )
         ctx["farm_egor_title"] = f"Заявки · {dept.name}"
         ctx["share_links"] = list_active_share_links(db, dept.request_queue_key) if user.is_founder else []

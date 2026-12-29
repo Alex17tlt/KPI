@@ -138,3 +138,64 @@ def test_format_lines_escape_html():
     assert "A &amp; B" in done_text
     assert "&lt;id1&gt;" in done_text
     assert "$42.5" in done_text
+
+
+def test_parse_ad_account_ids_dedup_and_normalize():
+    raw = " #111, 222;\n333   #111\t444, , 222 "
+    assert f.parse_ad_account_ids(raw) == ["111", "222", "333", "444"]
+    assert f.parse_ad_account_ids("  #  ") == []
+
+
+def test_validate_sasha_creation_and_completion():
+    c_setup = f.validate_sasha_creation_data({
+        "request_kind": "issue_setup",
+        "tag": "team-x",
+        "ad_accounts_count": "3",
+        "assigned_operator_tg_id": "888",
+        "assigned_operator_name": "Саша",
+    })
+    assert c_setup["request_kind"] == "issue_setup"
+    assert c_setup["ad_accounts_count"] == 3
+    assert c_setup["needs_new_soc"] is True
+    assert c_setup["priority"] == "normal"
+
+    d_setup = f.validate_sasha_completion_data(
+        {"soc_name": "King <1>", "bm_id": "BM-99", "ad_account_ids": "101, 102"},
+        request_kind="issue_setup",
+    )
+    assert d_setup == {
+        "soc_name": "King <1>",
+        "bm_id": "BM-99",
+        "ad_account_ids": "101, 102",
+        "ad_account_ids_list": ["101", "102"],
+    }
+    setup_lines = "\n".join(f.format_completion_lines(d_setup, request_kind="issue_setup"))
+    assert "King &lt;1&gt;" in setup_lines
+    assert "BM-99" in setup_lines
+    assert "Cost" not in setup_lines
+
+    c_acct = f.validate_sasha_creation_data({
+        "request_kind": "issue_account",
+        "tag": "team-x",
+        "target_soc": "King 1",
+        "bm_id": "BM-99",
+        "social_account_id": 7,
+        "ad_accounts_count": 2,
+    })
+    assert c_acct["target_soc"] == "King 1"
+    assert c_acct["social_account_id"] == 7
+    assert c_acct["bm_id"] == "BM-99"
+
+    d_acct = f.validate_sasha_completion_data(
+        {"ad_account_ids": "201\n202"},
+        request_kind="issue_account",
+        creation_data=c_acct,
+    )
+    assert d_acct["soc_name"] == "King 1"
+    assert d_acct["bm_id"] == "BM-99"
+    assert d_acct["ad_account_ids_list"] == ["201", "202"]
+
+    with pytest.raises(ValueError):
+        f.validate_sasha_creation_data({"request_kind": "issue_account", "tag": "t", "ad_accounts_count": 1})
+    with pytest.raises(ValueError):
+        f.validate_sasha_completion_data({"soc_name": "S", "ad_account_ids": "1"}, request_kind="issue_setup")

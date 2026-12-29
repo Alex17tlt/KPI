@@ -19,7 +19,9 @@ from sqlalchemy.orm import Session
 
 from app.config import settings
 from app.db import SessionLocal
-from app.models import Department, FarmEgorRequest, FarmEgorTgSession, FarmEgorTgUser
+from app.models import Department, FarmEgorRequest, FarmEgorTgSession, FarmEgorTgUser, FarmSocialAccount
+from app.services import nocodb_sync
+from app.services.farm_accounts import find_requester_socials, record_issued_assets
 from app.services.farm_egor_fields import (
     CONSUMABLE_TYPES,
     PRIORITIES,
@@ -27,12 +29,17 @@ from app.services.farm_egor_fields import (
     format_completion_lines,
     format_cost,
     format_creation_lines,
+    is_sasha_request_kind,
+    request_kind_label,
     status_label,
     validate_ad_account_ids,
     validate_ad_accounts_count,
+    validate_bm_id,
     validate_completion_data,
     validate_cost,
     validate_creation_data,
+    validate_sasha_completion_data,
+    validate_sasha_creation_data,
     validate_soc_name,
     validate_tag,
     validate_target_bm,
@@ -45,6 +52,7 @@ log = logging.getLogger("kpi.farm_egor_tg")
 _offset = 0
 _task: asyncio.Task | None = None
 _remind_task: asyncio.Task | None = None
+_nocodb_task: asyncio.Task | None = None
 
 _OPEN_STATUSES = ("new", "in_progress")
 _TERMINAL_STATUSES = ("done", "cancelled")
@@ -61,6 +69,7 @@ _CB_WIZ_CONFIRM = "dr:wiz:confirm"
 _CB_WIZ_CANCEL = "dr:wiz:cancel"
 _CB_WIZ_SKIP_CANCEL_REASON = "dr:wiz:skip_reason"
 _CB_WIZ_EDIT_BACK = "dr:wiz:edit_back"
+_CB_WIZ_SASHA_SOC_MANUAL = "dr:wiz:s_soc_manual"
 
 _CREATE_FORM_STEPS = (
     "target_soc",
@@ -79,6 +88,8 @@ _EDITABLE_STEPS = (
     "ad_accounts_count",
     "tz_currency",
     "priority",
+    "sasha_kind",
+    "sasha_soc",
 )
 
 
@@ -135,6 +146,23 @@ def _operator_name(tg_user_id: str | int | None) -> str:
 
 def _is_operator(tg_user_id: str | int) -> bool:
     return str(tg_user_id) in _operator_ids()
+
+
+def _is_sasha_operator(tg_user_id: str | int | None) -> bool:
+    sasha_id = (settings.FARM_OPERATOR_SASHA_TG_ID or "").strip()
+    if not sasha_id:
+        return False
+    return str(tg_user_id or "").strip() == sasha_id
+
+
+def _is_sasha_draft(draft: dict[str, Any]) -> bool:
+    if is_sasha_request_kind(draft.get("request_kind")):
+        return True
+    return _is_sasha_operator(draft.get("assigned_operator_tg_id"))
+
+
+def _first_form_step(draft: dict[str, Any]) -> str:
+    return "sasha_action" if _is_sasha_operator(draft.get("assigned_operator_tg_id")) else "target_soc"
 
 
 def _tg_user_name(user_obj: dict[str, Any] | None) -> str:
@@ -247,7 +275,10 @@ def create_request(
     department_id: int | None = None,
     now: float | None = None,
 ) -> FarmEgorRequest:
-    cleaned = validate_creation_data(creation_data)
+    raw_kind = str(creation_data.get("request_kind") or "").strip()
+    is_sasha = is_sasha_request_kind(raw_kind)
+    cleaned = validate_sasha_creation_data(creation_data) if is_sasha else validate_creation_data(creation_data)
+    request_kind = cleaned.get("request_kind") or "standard"
     ts = time.time() if now is None else float(now)
     dept_id = department_id if department_id is not None else _resolve_department_id(db, queue_key)
     assigned_id = str(cleaned.get("assigned_operator_tg_id") or "").strip() or None
@@ -259,6 +290,7 @@ def create_request(
         queue_key=queue_key,
         department_id=dept_id,
         status="new",
+        request_kind=request_kind,
         requester_tg_id=str(requester_tg_id),
         requester_tg_chat_id=str(requester_tg_chat_id),
         requester_name=(requester_name or str(requester_tg_id))[:200],
@@ -324,7 +356,15 @@ def complete_request(
     assigned = assigned_operator_id(req)
     if assigned and str(operator_tg_id) != assigned:
         raise ValueError("Эта заявка назначена другому оператору.")
-    cleaned = validate_completion_data(completion_data)
+    is_sasha = is_sasha_request_kind(req.request_kind)
+    if is_sasha:
+        cleaned = validate_sasha_completion_data(
+            completion_data,
+            request_kind=req.request_kind,
+            creation_data=req.creation_data_json or {},
+        )
+    else:
+        cleaned = validate_completion_data(completion_data)
     ts = time.time() if now is None else float(now)
     if req.taken_at is None:
         req.taken_at = ts
@@ -332,9 +372,14 @@ def complete_request(
     req.operator_tg_id = str(operator_tg_id)
     req.operator_name = (operator_name or req.operator_name or str(operator_tg_id))[:200]
     req.completion_data_json = cleaned
-    req.cost = cleaned["cost"]
+    req.cost = cleaned.get("cost") if not is_sasha else None
     req.resolved_at = ts
     req.updated_at = ts
+    record_issued_assets(
+        db,
+        req,
+        mark_nocodb_pending=bool(is_sasha and nocodb_sync.push_enabled()),
+    )
     db.commit()
     db.refresh(req)
     return req
@@ -465,7 +510,11 @@ def format_request_card(req: FarmEgorRequest, *, for_operator: bool = False) -> 
     if req.status == "done" and req.completion_data_json:
         lines.append("")
         lines.append("<b>Результат выполнения:</b>")
-        lines.extend(format_completion_lines(req.completion_data_json, currency=settings.FARM_EGOR_COST_CURRENCY))
+        lines.extend(format_completion_lines(
+            req.completion_data_json,
+            currency=settings.FARM_EGOR_COST_CURRENCY,
+            request_kind=req.request_kind or "",
+        ))
     if req.status == "cancelled" and req.cancel_reason:
         lines.append("")
         lines.append(f"<b>Причина отмены:</b> {esc(req.cancel_reason)}")
@@ -683,12 +732,20 @@ def _prompt_operator_choice(
 def _create_step_caption(step: str, draft: dict[str, Any]) -> str:
     if draft.get("editing"):
         return "<b>Изменить:</b>"
-    pending = []
+    pending: list[str] = []
     if not draft.get("tag"):
         pending.append("tag")
     if not draft.get("assigned_operator_tg_id") and len(_operator_ids()) > 1:
         pending.append("operator")
-    pending.extend(_CREATE_FORM_STEPS)
+    if _is_sasha_draft(draft):
+        pending.extend(["sasha_action", "sasha_kind"])
+        if draft.get("request_kind") == "issue_account":
+            pending.append("sasha_soc")
+        pending.append("ad_accounts_count")
+        if step == "sasha_soc_manual":
+            step = "sasha_soc"
+    else:
+        pending.extend(_CREATE_FORM_STEPS)
     try:
         idx = pending.index(step) + 1
     except ValueError:
@@ -708,7 +765,27 @@ def _edit_nav_rows(draft: dict[str, Any]) -> list[list[dict[str, str]]]:
     return rows
 
 
-def _confirm_markup() -> dict[str, Any]:
+def _confirm_markup(draft: dict[str, Any] | None = None) -> dict[str, Any]:
+    d = draft or {}
+    if _is_sasha_draft(d):
+        top_row = [{"text": "Тэг", "callback_data": "dr:wiz:edit:tag"}]
+        if len(_operator_ids()) >= 2:
+            top_row.append({"text": "Фармер", "callback_data": "dr:wiz:edit:operator"})
+        rows: list[list[dict[str, str]]] = [
+            top_row,
+            [
+                {"text": "Тип", "callback_data": "dr:wiz:edit:sasha_kind"},
+                {"text": "Кол-во", "callback_data": "dr:wiz:edit:ad_accounts_count"},
+            ],
+        ]
+        if d.get("request_kind") == "issue_account":
+            rows.append([{"text": "Соц", "callback_data": "dr:wiz:edit:sasha_soc"}])
+        rows.extend([
+            [{"text": "✅ Отправить заявку", "callback_data": _CB_WIZ_CONFIRM}],
+            [{"text": "✖ Отмена", "callback_data": _CB_WIZ_CANCEL}],
+        ])
+        return {"inline_keyboard": rows}
+
     rows = [
         [
             {"text": "Тэг", "callback_data": "dr:wiz:edit:tag"},
@@ -796,7 +873,55 @@ def _prompt_create_step(session: Session, chat_id: str, tg_user_id: str, step: s
             prompt_message_id=msg_id,
         )
         return
-    if step == "target_soc":
+    if step == "sasha_action":
+        msg_id = _send_message(
+            chat_id,
+            f"{caption} Выберите действие для заявки (Саша):",
+            reply_markup={"inline_keyboard": [
+                [{"text": "📤 Выдача", "callback_data": "dr:wiz:s_act:issue"}],
+                [{"text": "🔓 Разбан (в разработке)", "callback_data": "dr:wiz:s_act:unban"}],
+                *_edit_nav_rows(draft),
+            ]},
+        )
+    elif step == "sasha_kind":
+        msg_id = _send_message(
+            chat_id,
+            f"{caption} Что нужно выдать?",
+            reply_markup={"inline_keyboard": [
+                [{"text": "🧩 Кабинет (на существующий соц)", "callback_data": "dr:wiz:s_kind:issue_account"}],
+                [{"text": "🆕 Сетап (новый соц + БМ + кабы)", "callback_data": "dr:wiz:s_kind:issue_setup"}],
+                *_edit_nav_rows(draft),
+            ]},
+        )
+    elif step == "sasha_soc":
+        socials = find_requester_socials(
+            session,
+            tg_user_id=tg_user_id,
+            tag=str(draft.get("tag") or ""),
+            limit=20,
+        )
+        buttons: list[list[dict[str, str]]] = []
+        if socials:
+            for soc in socials:
+                label = soc.name if not soc.bm_id else f"{soc.name} (БМ: {soc.bm_id})"
+                buttons.append([{"text": label[:60], "callback_data": f"dr:wiz:s_soc:{soc.id}"}])
+            text = f"{caption} Выберите <b>соц</b> из выданных ранее (или введите вручную):"
+        else:
+            text = (
+                f"{caption} За вами пока не найдено выданных соцов.\n"
+                f"Введите название соца вручную или переключитесь на <b>Сетап</b>:"
+            )
+        buttons.append([{"text": "✏️ Ввести соц вручную", "callback_data": _CB_WIZ_SASHA_SOC_MANUAL}])
+        buttons.append([{"text": "🆕 Переключиться на сетап", "callback_data": "dr:wiz:s_kind:issue_setup"}])
+        buttons.extend(_edit_nav_rows(draft))
+        msg_id = _send_message(chat_id, text, reply_markup={"inline_keyboard": buttons})
+    elif step == "sasha_soc_manual":
+        msg_id = _send_message(
+            chat_id,
+            f"{caption} Введите название <b>соца</b>:\n<i>(/cancel — отменить)</i>",
+            reply_markup={"inline_keyboard": _edit_nav_rows(draft)},
+        )
+    elif step == "target_soc":
         msg_id = _send_message(
             chat_id,
             f"{caption} Укажите <b>соц</b>, если он есть. Если нет — нужен новый:",
@@ -827,9 +952,10 @@ def _prompt_create_step(session: Session, chat_id: str, tg_user_id: str, step: s
         )
     elif step == "ad_accounts_count":
         markup = {"inline_keyboard": _edit_nav_rows(draft)} if _is_editing(draft) else None
+        count_label = "кабинетов" if _is_sasha_draft(draft) else "рабочих аккаунтов"
         msg_id = _send_message(
             chat_id,
-            f"{caption} Введите <b>количество рабочих аккаунтов</b> (целое число):",
+            f"{caption} Введите <b>количество {count_label}</b> (целое число):",
             reply_markup=markup,
         )
     elif step == "tz_currency":
@@ -861,7 +987,7 @@ def _prompt_create_step(session: Session, chat_id: str, tg_user_id: str, step: s
         msg_id = _send_message(
             chat_id,
             summary,
-            reply_markup=_confirm_markup(),
+            reply_markup=_confirm_markup(draft),
         )
     else:
         return
@@ -897,7 +1023,7 @@ def _start_create_flow(session: Session, chat_id: str, tg_user_id: str) -> None:
             draft["assigned_operator_tg_id"] = only
             draft["assigned_operator_name"] = _operator_name(only)
             _save_profile_operator(session, tg_user_id, only)
-    _prompt_create_step(session, chat_id, tg_user_id, "target_soc", draft)
+    _prompt_create_step(session, chat_id, tg_user_id, _first_form_step(draft), draft)
 
 
 def _after_tag_saved(session: Session, chat_id: str, tg_user_id: str, flow: str, draft: dict[str, Any]) -> None:
@@ -918,7 +1044,7 @@ def _after_tag_saved(session: Session, chat_id: str, tg_user_id: str, flow: str,
     if preferred:
         draft["assigned_operator_tg_id"] = preferred
         draft["assigned_operator_name"] = _operator_name(preferred)
-        _prompt_create_step(session, chat_id, tg_user_id, "target_soc", draft)
+        _prompt_create_step(session, chat_id, tg_user_id, _first_form_step(draft), draft)
         return
     if len(_operator_ids()) > 1:
         _prompt_create_step(session, chat_id, tg_user_id, "operator", draft)
@@ -928,7 +1054,7 @@ def _after_tag_saved(session: Session, chat_id: str, tg_user_id: str, flow: str,
         draft["assigned_operator_tg_id"] = only
         draft["assigned_operator_name"] = _operator_name(only)
         _save_profile_operator(session, tg_user_id, only)
-    _prompt_create_step(session, chat_id, tg_user_id, "target_soc", draft)
+    _prompt_create_step(session, chat_id, tg_user_id, _first_form_step(draft), draft)
 
 
 def _after_operator_saved(
@@ -937,6 +1063,8 @@ def _after_operator_saved(
     tg_user_id: str,
     flow: str,
     draft: dict[str, Any],
+    *,
+    switched_flow: bool = False,
 ) -> None:
     if flow == "change_operator":
         _clear_session(session, tg_user_id)
@@ -944,7 +1072,11 @@ def _after_operator_saved(
         _send_message(chat_id, f"Оператор сохранён: <b>{html.escape(str(name))}</b>.")
         _send_main_menu(session, chat_id, tg_user_id)
         return
-    _advance_create_step(session, chat_id, tg_user_id, draft, "target_soc")
+    if switched_flow:
+        draft.pop("editing", None)
+        _prompt_create_step(session, chat_id, tg_user_id, _first_form_step(draft), draft)
+        return
+    _advance_create_step(session, chat_id, tg_user_id, draft, _first_form_step(draft))
 
 
 def _prompt_complete_step(
@@ -954,16 +1086,35 @@ def _prompt_complete_step(
     req_id: int,
     step: str,
     draft: dict[str, Any],
+    *,
+    request_kind: str = "",
 ) -> None:
-    if step == "soc_name":
-        text = f"<b>Завершение заявки #{req_id} (1/3).</b>\nВведите <b>название соца</b>:\n<i>(/cancel — прервать)</i>"
-    elif step == "ad_account_ids":
-        text = f"<b>Завершение заявки #{req_id} (2/3).</b>\nВведите <b>ID рабочих аккаунтов</b>:"
-    elif step == "cost":
-        cur = html.escape(settings.FARM_EGOR_COST_CURRENCY)
-        text = f"<b>Завершение заявки #{req_id} (3/3).</b>\nВведите <b>Cost</b> ({cur}, например 150 или 12,5):"
+    kind = str(request_kind or draft.get("_request_kind") or "").strip()
+    if kind:
+        draft["_request_kind"] = kind
+    if kind == "issue_account":
+        if step != "ad_account_ids":
+            return
+        text = f"<b>Завершение заявки #{req_id} (1/1).</b>\nВведите <b>ID созданных кабинетов</b> (через запятую или с новой строки):"
+    elif kind == "issue_setup":
+        if step == "soc_name":
+            text = f"<b>Завершение заявки #{req_id} (1/3).</b>\nВведите <b>название соца</b>:\n<i>(/cancel — прервать)</i>"
+        elif step == "bm_id":
+            text = f"<b>Завершение заявки #{req_id} (2/3).</b>\nВведите <b>ID бизнес-менеджера (БМ)</b>:"
+        elif step == "ad_account_ids":
+            text = f"<b>Завершение заявки #{req_id} (3/3).</b>\nВведите <b>ID созданных кабинетов</b> (через запятую или с новой строки):"
+        else:
+            return
     else:
-        return
+        if step == "soc_name":
+            text = f"<b>Завершение заявки #{req_id} (1/3).</b>\nВведите <b>название соца</b>:\n<i>(/cancel — прервать)</i>"
+        elif step == "ad_account_ids":
+            text = f"<b>Завершение заявки #{req_id} (2/3).</b>\nВведите <b>ID рабочих аккаунтов</b>:"
+        elif step == "cost":
+            cur = html.escape(settings.FARM_EGOR_COST_CURRENCY)
+            text = f"<b>Завершение заявки #{req_id} (3/3).</b>\nВведите <b>Cost</b> ({cur}, например 150 или 12,5):"
+        else:
+            return
     msg_id = _send_message(
         chat_id,
         text,
@@ -1012,9 +1163,14 @@ def _list_requests_message(session: Session, chat_id: str, *, tg_user_id: str, a
     for req in rows:
         prio = " 🔥" if req.priority == "urgent" else ""
         cost_part = f" · {html.escape(format_cost(req.cost, settings.FARM_EGOR_COST_CURRENCY))}" if req.cost is not None else ""
+        kind_part = (
+            request_kind_label(req.request_kind)
+            if is_sasha_request_kind(req.request_kind)
+            else consumable_label(req.consumable_type)
+        )
         lines.append(
             f"{_status_emoji(req.status)} <b>#{req.id}</b>{prio} · {html.escape(req.tag)} · "
-            f"{html.escape(consumable_label(req.consumable_type))} ({req.ad_accounts_count} акк.){cost_part} — "
+            f"{html.escape(kind_part)} ({req.ad_accounts_count} акк.){cost_part} — "
             f"{html.escape(status_label(req.status))}"
         )
     _send_message(chat_id, "\n".join(lines), reply_markup=_main_menu_markup(session, tg_user_id))
@@ -1108,6 +1264,47 @@ def _finish_cancellation(session: Session, req_id: int, actor_tg_id: str, reason
             _send_message(op_chat_id, f"❌ Заявка <b>#{req.id}</b> отменена автором.{reason_line}")
 
 
+def _finish_completion_in_chat(
+    session: Session,
+    *,
+    req_id: int,
+    tg_user_id: str,
+    chat_id: str,
+    user_obj: dict[str, Any],
+    draft: dict[str, Any],
+) -> None:
+    try:
+        req = complete_request(
+            session,
+            req_id,
+            operator_tg_id=tg_user_id,
+            operator_name=_tg_user_name(user_obj),
+            completion_data=draft,
+        )
+    except ValueError as exc:
+        _clear_session(session, tg_user_id)
+        _send_message(chat_id, html.escape(str(exc)))
+        return
+    _clear_session(session, tg_user_id)
+    if is_sasha_request_kind(req.request_kind) and nocodb_sync.push_enabled():
+        try:
+            nocodb_sync.push_request_accounts(req.id, db=session)
+        except Exception:
+            log.exception("NocoDB push failed for request #%s", req.id)
+    _sync_cards(req)
+    if req.requester_tg_chat_id:
+        summary = "\n".join(
+            [f"✅ Заявка <b>#{req.id}</b> выполнена!", ""]
+            + format_completion_lines(
+                req.completion_data_json,
+                currency=settings.FARM_EGOR_COST_CURRENCY,
+                request_kind=req.request_kind or "",
+            )
+        )
+        _send_message(req.requester_tg_chat_id, summary)
+    _send_message(chat_id, f"✅ Заявка <b>#{req.id}</b> завершена.")
+
+
 def _handle_text_message(session: Session, message: dict[str, Any]) -> None:
     chat_id = str((message.get("chat") or {}).get("id") or "")
     user_obj = message.get("from") or {}
@@ -1162,7 +1359,18 @@ def _handle_text_message(session: Session, message: dict[str, Any]) -> None:
         return
 
     if wiz.flow == "create":
-        if wiz.step == "target_soc":
+        if wiz.step in ("sasha_soc", "sasha_soc_manual"):
+            try:
+                target_soc = validate_soc_name(text)
+            except ValueError as exc:
+                _send_message(chat_id, html.escape(str(exc)))
+                return
+            draft["target_soc"] = target_soc
+            draft["needs_new_soc"] = False
+            draft.pop("social_account_id", None)
+            draft.pop("bm_id", None)
+            _advance_create_step(session, chat_id, tg_user_id, draft, "ad_accounts_count")
+        elif wiz.step == "target_soc":
             try:
                 target_soc, needs_new = validate_target_soc(text, needs_new_soc=False)
             except ValueError as exc:
@@ -1186,7 +1394,8 @@ def _handle_text_message(session: Session, message: dict[str, Any]) -> None:
             except ValueError as exc:
                 _send_message(chat_id, html.escape(str(exc)))
                 return
-            _advance_create_step(session, chat_id, tg_user_id, draft, "tz_currency")
+            next_step = "confirm" if _is_sasha_draft(draft) else "tz_currency"
+            _advance_create_step(session, chat_id, tg_user_id, draft, next_step)
         elif wiz.step == "tz_currency":
             try:
                 draft["tz_currency"] = validate_tz_currency(text)
@@ -1209,47 +1418,67 @@ def _handle_text_message(session: Session, message: dict[str, Any]) -> None:
             _clear_session(session, tg_user_id)
             _send_message(chat_id, "Эта заявка назначена другому оператору.")
             return
+        kind = str(req.request_kind or draft.get("_request_kind") or "").strip()
+        if kind == "issue_account":
+            if wiz.step == "ad_account_ids":
+                try:
+                    draft["ad_account_ids"] = validate_ad_account_ids(text)
+                except ValueError as exc:
+                    _send_message(chat_id, html.escape(str(exc)))
+                    return
+                _finish_completion_in_chat(
+                    session, req_id=req_id, tg_user_id=tg_user_id, chat_id=chat_id, user_obj=user_obj, draft=draft,
+                )
+            return
+        if kind == "issue_setup":
+            if wiz.step == "soc_name":
+                try:
+                    draft["soc_name"] = validate_soc_name(text)
+                except ValueError as exc:
+                    _send_message(chat_id, html.escape(str(exc)))
+                    return
+                _prompt_complete_step(session, chat_id, tg_user_id, req_id, "bm_id", draft, request_kind=kind)
+            elif wiz.step == "bm_id":
+                try:
+                    draft["bm_id"] = validate_bm_id(text)
+                except ValueError as exc:
+                    _send_message(chat_id, html.escape(str(exc)))
+                    return
+                _prompt_complete_step(session, chat_id, tg_user_id, req_id, "ad_account_ids", draft, request_kind=kind)
+            elif wiz.step == "ad_account_ids":
+                try:
+                    draft["ad_account_ids"] = validate_ad_account_ids(text)
+                except ValueError as exc:
+                    _send_message(chat_id, html.escape(str(exc)))
+                    return
+                _finish_completion_in_chat(
+                    session, req_id=req_id, tg_user_id=tg_user_id, chat_id=chat_id, user_obj=user_obj, draft=draft,
+                )
+            return
+
         if wiz.step == "soc_name":
             try:
                 draft["soc_name"] = validate_soc_name(text)
             except ValueError as exc:
                 _send_message(chat_id, html.escape(str(exc)))
                 return
-            _prompt_complete_step(session, chat_id, tg_user_id, req_id, "ad_account_ids", draft)
+            _prompt_complete_step(session, chat_id, tg_user_id, req_id, "ad_account_ids", draft, request_kind=kind)
         elif wiz.step == "ad_account_ids":
             try:
                 draft["ad_account_ids"] = validate_ad_account_ids(text)
             except ValueError as exc:
                 _send_message(chat_id, html.escape(str(exc)))
                 return
-            _prompt_complete_step(session, chat_id, tg_user_id, req_id, "cost", draft)
+            _prompt_complete_step(session, chat_id, tg_user_id, req_id, "cost", draft, request_kind=kind)
         elif wiz.step == "cost":
             try:
                 draft["cost"] = validate_cost(text)
             except ValueError as exc:
                 _send_message(chat_id, html.escape(str(exc)))
                 return
-            try:
-                req = complete_request(
-                    session,
-                    req_id,
-                    operator_tg_id=tg_user_id,
-                    operator_name=_tg_user_name(user_obj),
-                    completion_data=draft,
-                )
-            except ValueError as exc:
-                _clear_session(session, tg_user_id)
-                _send_message(chat_id, html.escape(str(exc)))
-                return
-            _clear_session(session, tg_user_id)
-            _sync_cards(req)
-            if req.requester_tg_chat_id:
-                summary = "\n".join(
-                    [f"✅ Заявка <b>#{req.id}</b> выполнена!", ""]
-                    + format_completion_lines(req.completion_data_json, currency=settings.FARM_EGOR_COST_CURRENCY)
-                )
-                _send_message(req.requester_tg_chat_id, summary)
-            _send_message(chat_id, f"✅ Заявка <b>#{req.id}</b> завершена.")
+            _finish_completion_in_chat(
+                session, req_id=req_id, tg_user_id=tg_user_id, chat_id=chat_id, user_obj=user_obj, draft=draft,
+            )
         return
 
     if wiz.flow == "cancel" and wiz.target_request_id is not None:
@@ -1335,11 +1564,81 @@ def _handle_callback(session: Session, cb: dict[str, Any]) -> None:
             if op_id not in _operator_ids():
                 _answer_callback(cb_id, "Неизвестный оператор.", show_alert=True)
                 return
+            old_op = str(draft.get("assigned_operator_tg_id") or "")
+            switched_flow = (
+                wiz.flow == "create"
+                and _is_editing(draft)
+                and _is_sasha_operator(old_op) != _is_sasha_operator(op_id)
+            )
+            if switched_flow:
+                draft = {"tag": draft.get("tag") or ""}
             draft["assigned_operator_tg_id"] = op_id
             draft["assigned_operator_name"] = _operator_name(op_id)
             _save_profile_operator(session, tg_user_id, op_id)
             _answer_callback(cb_id)
-            _after_operator_saved(session, chat_id, tg_user_id, wiz.flow, draft)
+            _after_operator_saved(session, chat_id, tg_user_id, wiz.flow, draft, switched_flow=switched_flow)
+            return
+        if data == "dr:wiz:s_act:unban" and wiz.flow == "create" and wiz.step == "sasha_action":
+            _answer_callback(cb_id, "Раздел «Разбан» пока в разработке.", show_alert=True)
+            _send_message(
+                chat_id,
+                "🔓 Ветка <b>Разбан</b> сейчас в разработке и скоро будет доступна.\n"
+                "Пока можно оформить заявку на <b>Выдачу</b>.",
+                reply_markup={"inline_keyboard": [
+                    [{"text": "📤 Выдача", "callback_data": "dr:wiz:s_act:issue"}],
+                    [{"text": "✖ Отмена", "callback_data": _CB_WIZ_CANCEL}],
+                ]},
+            )
+            return
+        if data == "dr:wiz:s_act:issue" and wiz.flow == "create" and wiz.step == "sasha_action":
+            _answer_callback(cb_id)
+            _prompt_create_step(session, chat_id, tg_user_id, "sasha_kind", draft)
+            return
+        if data.startswith("dr:wiz:s_kind:") and wiz.flow == "create" and wiz.step in ("sasha_kind", "sasha_soc", "sasha_soc_manual"):
+            kind = data.split(":", 3)[3]
+            if kind not in ("issue_account", "issue_setup"):
+                _answer_callback(cb_id, "Неизвестный тип выдачи.", show_alert=True)
+                return
+            draft["request_kind"] = kind
+            draft["needs_new_soc"] = kind == "issue_setup"
+            draft["needs_new_bm"] = kind == "issue_setup"
+            _answer_callback(cb_id)
+            if kind == "issue_account":
+                if not _is_editing(draft) or not draft.get("target_soc"):
+                    draft.pop("editing", None)
+                    _prompt_create_step(session, chat_id, tg_user_id, "sasha_soc", draft)
+                else:
+                    _advance_create_step(session, chat_id, tg_user_id, draft, "sasha_soc")
+            else:
+                draft["target_soc"] = ""
+                draft["target_bm"] = ""
+                draft.pop("bm_id", None)
+                draft.pop("social_account_id", None)
+                _advance_create_step(session, chat_id, tg_user_id, draft, "ad_accounts_count")
+            return
+        if data == _CB_WIZ_SASHA_SOC_MANUAL and wiz.flow == "create" and wiz.step == "sasha_soc":
+            _answer_callback(cb_id)
+            _prompt_create_step(session, chat_id, tg_user_id, "sasha_soc_manual", draft)
+            return
+        if data.startswith("dr:wiz:s_soc:") and wiz.flow == "create" and wiz.step == "sasha_soc":
+            raw_soc_id = data.split(":", 3)[3]
+            soc = session.get(FarmSocialAccount, int(raw_soc_id)) if raw_soc_id.isdigit() else None
+            allowed_ids = {
+                s.id for s in find_requester_socials(session, tg_user_id=tg_user_id, tag=str(draft.get("tag") or ""), limit=50)
+            }
+            if soc is None or soc.id not in allowed_ids:
+                _answer_callback(cb_id, "Соц не найден.", show_alert=True)
+                return
+            draft["social_account_id"] = soc.id
+            draft["target_soc"] = soc.name
+            draft["needs_new_soc"] = False
+            if soc.bm_id:
+                draft["bm_id"] = soc.bm_id
+                draft["target_bm"] = soc.bm_id
+            else:
+                draft.pop("bm_id", None)
+            _answer_callback(cb_id)
+            _advance_create_step(session, chat_id, tg_user_id, draft, "ad_accounts_count")
             return
         if data == _CB_WIZ_NEW_SOC and wiz.flow == "create" and wiz.step == "target_soc":
             draft["target_soc"] = ""
@@ -1429,7 +1728,16 @@ def _handle_callback(session: Session, cb: dict[str, Any]) -> None:
                 _answer_callback(cb_id, f"Нельзя завершить (статус: {status_label(req.status)}).", show_alert=True)
                 return
             _answer_callback(cb_id)
-            _prompt_complete_step(session, chat_id, tg_user_id, req_id, "soc_name", {})
+            first_complete_step = "ad_account_ids" if req.request_kind == "issue_account" else "soc_name"
+            _prompt_complete_step(
+                session,
+                chat_id,
+                tg_user_id,
+                req_id,
+                first_complete_step,
+                {},
+                request_kind=req.request_kind or "",
+            )
             return
 
         if action == "cancel":
@@ -1624,18 +1932,36 @@ async def _remind_loop() -> None:
             log.exception("farm_egor_tg reminder check failed")
 
 
+async def _nocodb_loop() -> None:
+    while True:
+        interval = max(30, int(settings.NOCODB_SYNC_INTERVAL_SECONDS))
+        await asyncio.sleep(interval)
+        try:
+            def _sync() -> None:
+                with SessionLocal() as session:
+                    if nocodb_sync.push_enabled():
+                        nocodb_sync.push_pending_accounts(session)
+                    if nocodb_sync.enabled():
+                        nocodb_sync.pull_spend_and_status(session)
+            await asyncio.to_thread(_sync)
+        except Exception:
+            log.exception("NocoDB background sync failed")
+
+
 def start_polling() -> None:
-    global _task, _remind_task
+    global _task, _remind_task, _nocodb_task
     if not enabled() or _task is not None:
         return
     _task = asyncio.create_task(_poll())
     _remind_task = asyncio.create_task(_remind_loop())
+    if nocodb_sync.enabled() and int(settings.NOCODB_SYNC_INTERVAL_SECONDS) > 0:
+        _nocodb_task = asyncio.create_task(_nocodb_loop())
     log.info("farm_egor_tg polling started")
 
 
 async def stop_polling() -> None:
-    global _task, _remind_task
-    for task in (_task, _remind_task):
+    global _task, _remind_task, _nocodb_task
+    for task in (_task, _remind_task, _nocodb_task):
         if task is None:
             continue
         task.cancel()
@@ -1645,3 +1971,4 @@ async def stop_polling() -> None:
             pass
     _task = None
     _remind_task = None
+    _nocodb_task = None

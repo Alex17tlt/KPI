@@ -153,6 +153,9 @@ def shared_requests_page(
     dr_cons: str = "",
     dr_prio: str = "",
     dr_tag: str = "",
+    dr_op: str = "",
+    dr_kind: str = "",
+    dr_acct_q: str = "",
     db: Session = Depends(get_db),
 ):
     link = _valid_share_link(request, db, token)
@@ -192,6 +195,9 @@ def shared_requests_page(
             consumable_type=dr_cons,
             priority=dr_prio,
             tag=dr_tag,
+            operator=dr_op,
+            request_kind=dr_kind,
+            acct_q=dr_acct_q,
         )
     return templates.TemplateResponse(
         request,
@@ -215,6 +221,9 @@ def shared_requests_panel(
     dr_cons: str = "",
     dr_prio: str = "",
     dr_tag: str = "",
+    dr_op: str = "",
+    dr_kind: str = "",
+    dr_acct_q: str = "",
     db: Session = Depends(get_db),
 ):
     link = _valid_share_link(request, db, token)
@@ -252,6 +261,9 @@ def shared_requests_panel(
         consumable_type=dr_cons,
         priority=dr_prio,
         tag=dr_tag,
+        operator=dr_op,
+        request_kind=dr_kind,
+        acct_q=dr_acct_q,
     )
     return templates.TemplateResponse(
         request,

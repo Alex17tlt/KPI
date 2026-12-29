@@ -53,6 +53,16 @@ class Settings:
     FARM_EGOR_REMIND_REPEAT_MINUTES: int = int(os.getenv("FARM_EGOR_REMIND_REPEAT_MINUTES", "60"))
     FARM_EGOR_REMIND_CHECK_SECONDS: int = int(os.getenv("FARM_EGOR_REMIND_CHECK_SECONDS", "60"))
 
+    # NocoDB Cloud sync for Sasha's ad account registry (push stays off until confirmed).
+    NOCODB_BASE_URL: str = os.getenv("NOCODB_BASE_URL", "https://app.nocodb.com").strip().rstrip("/")
+    NOCODB_BASE_ID: str = os.getenv("NOCODB_BASE_ID", "p0jg0tl3pwsecd7").strip()
+    NOCODB_API_TOKEN: str = os.getenv("NOCODB_API_TOKEN", "").strip()
+    NOCODB_AUTH_SCHEME: str = os.getenv("NOCODB_AUTH_SCHEME", "xc-token").strip().lower() or "xc-token"
+    NOCODB_TABLE_ID: str = os.getenv("NOCODB_TABLE_ID", "mmzzyjtcr57w56k").strip()
+    NOCODB_FIELD_MAP_JSON: str = os.getenv("NOCODB_FIELD_MAP_JSON", "").strip()
+    NOCODB_PUSH_ENABLED: bool = _bool("NOCODB_PUSH_ENABLED", False)
+    NOCODB_SYNC_INTERVAL_SECONDS: int = int(os.getenv("NOCODB_SYNC_INTERVAL_SECONDS", "300"))
+
     SLACK_BOT_TOKEN: str = os.getenv("SLACK_BOT_TOKEN", "").strip()
     SLACK_APP_TOKEN: str = os.getenv("SLACK_APP_TOKEN", "").strip()
     # Invite secret for viewing /requests without a KPI account. Empty disables guest access.

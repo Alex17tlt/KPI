@@ -5,20 +5,24 @@ from collections import defaultdict
 from datetime import datetime, timedelta
 from typing import Any
 
-from sqlalchemy import select
+from sqlalchemy import func, or_, select
 from sqlalchemy.orm import Session
 
 from app.config import settings
 from app.engine.calendar import last_date, local_date, tz, utcnow
-from app.models import FarmEgorRequest
+from app.models import FarmAdAccount, FarmEgorRequest
+from app.services import nocodb_sync
 from app.services.farm_egor_fields import (
     CONSUMABLE_TYPES,
     PRIORITIES,
+    REQUEST_KIND_OPTIONS,
     STATUS_ORDER,
+    ad_account_status_label,
     bm_display,
     consumable_label,
     format_cost,
     priority_label,
+    request_kind_label,
     soc_display,
     status_label,
 )
@@ -46,25 +50,97 @@ def _take_seconds(req: FarmEgorRequest) -> float | None:
     return max(0.0, req.taken_at - req.created_at)
 
 
-def _row_view(req: FarmEgorRequest, zone: Any, *, now_ts: float, currency: str) -> dict[str, Any]:
-    created_dt = datetime.fromtimestamp(req.created_at, tz=zone)
+def _work_seconds(req: FarmEgorRequest) -> float | None:
+    if req.status != "done" or req.resolved_at is None or req.taken_at is None:
+        return None
+    return max(0.0, req.resolved_at - req.taken_at)
+
+
+def _fmt_ts(ts: float | None, zone: Any, *, with_year: bool = False) -> str:
+    if not ts:
+        return "—"
+    fmt = "%d.%m.%Y %H:%M" if with_year else "%d.%m %H:%M"
+    return datetime.fromtimestamp(float(ts), tz=zone).strftime(fmt)
+
+
+def _configured_operator_names() -> dict[str, str]:
+    out: dict[str, str] = {}
+    if (settings.FARM_OPERATOR_EGOR_TG_ID or "").strip():
+        out[settings.FARM_OPERATOR_EGOR_TG_ID.strip()] = (settings.FARM_OPERATOR_EGOR_NAME or "Егор").strip()
+    if (settings.FARM_OPERATOR_SASHA_TG_ID or "").strip():
+        out[settings.FARM_OPERATOR_SASHA_TG_ID.strip()] = (settings.FARM_OPERATOR_SASHA_NAME or "Саша").strip()
+    return out
+
+
+def _operator_options(db: Session, queue_key: str) -> list[tuple[str, str]]:
+    names = _configured_operator_names()
+    rows = db.execute(
+        select(FarmEgorRequest.operator_tg_id, FarmEgorRequest.operator_name)
+        .where(FarmEgorRequest.queue_key == queue_key, FarmEgorRequest.operator_tg_id.is_not(None))
+        .distinct()
+    ).all()
+    for op_id, op_name in rows:
+        uid = str(op_id or "").strip()
+        if not uid:
+            continue
+        if uid not in names:
+            names[uid] = (op_name or uid).strip()
+        elif not names[uid] and op_name:
+            names[uid] = op_name.strip()
+    return sorted(names.items(), key=lambda x: x[1].lower())
+
+
+def _acct_chip(acct: FarmAdAccount) -> dict[str, Any]:
+    cur = acct.spend_currency or settings.FARM_EGOR_COST_CURRENCY
+    return {
+        "account_id": acct.account_id,
+        "status": acct.status,
+        "status_label": ad_account_status_label(acct.status),
+        "nocodb_raw_status": acct.nocodb_raw_status or "",
+        "spend": acct.spend,
+        "spend_label": format_cost(acct.spend, cur) if acct.spend is not None else "",
+        "farm_spend": acct.farm_spend,
+        "farm_spend_label": format_cost(acct.farm_spend, cur) if acct.farm_spend is not None else "",
+        "social_name": acct.social_name or "",
+        "bm_id": acct.bm_id or "",
+        "nocodb_sync_status": acct.nocodb_sync_status or "skipped",
+    }
+
+
+def _row_view(
+    req: FarmEgorRequest,
+    zone: Any,
+    *,
+    now_ts: float,
+    currency: str,
+    accounts_by_req: dict[int, list[FarmAdAccount]] | None = None,
+) -> dict[str, Any]:
     c_data = req.creation_data_json or {}
     d_data = req.completion_data_json or {}
+    kind = (req.request_kind or c_data.get("request_kind") or "").strip() or "standard"
+    linked = (accounts_by_req or {}).get(req.id, [])
     return {
         "id": req.id,
         "status": req.status,
         "status_label": status_label(req.status),
+        "request_kind": kind,
+        "request_kind_label": request_kind_label(kind),
         "priority": req.priority,
         "priority_label": priority_label(req.priority),
         "is_urgent": req.priority == "urgent",
-        "created_label": created_dt.strftime("%d.%m %H:%M"),
+        "created_label": _fmt_ts(req.created_at, zone),
+        "created_full_label": _fmt_ts(req.created_at, zone, with_year=True),
+        "taken_label": _fmt_ts(req.taken_at, zone),
+        "resolved_label": _fmt_ts(req.resolved_at, zone),
         "age_seconds": max(0.0, now_ts - req.created_at),
         "requester_name": req.requester_name or req.requester_tg_id,
-        "operator_name": req.operator_name or "—",
+        "operator_tg_id": req.operator_tg_id or "",
+        "operator_name": req.operator_name or (c_data.get("assigned_operator_name") or "—"),
         "tag": req.tag or str(c_data.get("tag") or "—"),
         "soc_display": soc_display(c_data),
         "needs_new_soc": bool(req.needs_new_soc or c_data.get("needs_new_soc")),
         "bm_display": bm_display(c_data),
+        "bm_id": str(d_data.get("bm_id") or c_data.get("bm_id") or "").strip(),
         "needs_new_bm": bool(c_data.get("needs_new_bm")),
         "assigned_operator_name": (c_data.get("assigned_operator_name") or req.operator_name or "").strip(),
         "consumable_type": req.consumable_type,
@@ -73,15 +149,26 @@ def _row_view(req: FarmEgorRequest, zone: Any, *, now_ts: float, currency: str) 
         "tz_currency": (c_data.get("tz_currency") or "").strip(),
         "soc_name": (d_data.get("soc_name") or "").strip(),
         "ad_account_ids": (d_data.get("ad_account_ids") or "").strip(),
+        "ad_accounts": [_acct_chip(a) for a in linked],
         "cost": req.cost,
         "cost_label": format_cost(req.cost, currency),
         "cancel_reason": (req.cancel_reason or "").strip(),
         "take_seconds": _take_seconds(req),
+        "work_seconds": _work_seconds(req),
         "resolution_seconds": _resolution_seconds(req),
     }
 
 
-def _apply_filters(stmt, *, status: str, consumable_type: str, priority: str, tag: str):
+def _apply_filters(
+    stmt,
+    *,
+    status: str,
+    consumable_type: str,
+    priority: str,
+    tag: str,
+    operator: str,
+    request_kind: str,
+):
     if status:
         stmt = stmt.where(FarmEgorRequest.status == status)
     if consumable_type:
@@ -90,6 +177,13 @@ def _apply_filters(stmt, *, status: str, consumable_type: str, priority: str, ta
         stmt = stmt.where(FarmEgorRequest.priority == priority)
     if tag:
         stmt = stmt.where(FarmEgorRequest.tag == tag)
+    if operator:
+        stmt = stmt.where(FarmEgorRequest.operator_tg_id == operator)
+    if request_kind:
+        if request_kind == "standard":
+            stmt = stmt.where(or_(FarmEgorRequest.request_kind == "", FarmEgorRequest.request_kind == "standard"))
+        else:
+            stmt = stmt.where(FarmEgorRequest.request_kind == request_kind)
     return stmt
 
 
@@ -139,6 +233,87 @@ def month_farm_egor_summary(db: Session, queue_key: str, month: str) -> dict[str
     }
 
 
+def _build_ad_accounts_view(
+    db: Session,
+    *,
+    zone: Any,
+    currency: str,
+    operator: str,
+    tag: str,
+    acct_q: str,
+) -> dict[str, Any]:
+    stmt = select(FarmAdAccount)
+    if operator:
+        stmt = stmt.where(FarmAdAccount.operator_tg_id == operator)
+    if tag:
+        stmt = stmt.where(FarmAdAccount.requester_tag == tag)
+    clean_q = (acct_q or "").strip()
+    if clean_q:
+        like = f"%{clean_q.lower()}%"
+        stmt = stmt.where(
+            or_(
+                func.lower(FarmAdAccount.account_id).like(like),
+                func.lower(FarmAdAccount.social_name).like(like),
+                func.lower(FarmAdAccount.bm_id).like(like),
+                func.lower(FarmAdAccount.requester_tag).like(like),
+                func.lower(FarmAdAccount.requester_name).like(like),
+                func.lower(FarmAdAccount.operator_name).like(like),
+            )
+        )
+    rows = list(db.scalars(stmt.order_by(FarmAdAccount.issued_at.desc(), FarmAdAccount.id.desc()).limit(200)))
+
+    total_spend_vals = [float(r.spend) for r in rows if r.spend is not None]
+    farm_spend_vals = [float(r.farm_spend) for r in rows if r.farm_spend is not None]
+    active_count = sum(1 for r in rows if r.status == "active")
+    banned_count = sum(1 for r in rows if r.status == "banned")
+    unban_count = sum(1 for r in rows if r.status == "unban_requested")
+    pending_sync_count = sum(1 for r in rows if r.nocodb_sync_status == "pending")
+    failed_sync_count = sum(1 for r in rows if r.nocodb_sync_status == "failed")
+
+    items = []
+    for a in rows[:100]:
+        cur = a.spend_currency or currency
+        items.append({
+            "id": a.id,
+            "account_id": a.account_id,
+            "request_id": a.request_id,
+            "social_name": a.social_name or "—",
+            "bm_id": a.bm_id or "—",
+            "requester_name": a.requester_name or a.requester_tg_id or "—",
+            "requester_tag": a.requester_tag or "—",
+            "operator_name": a.operator_name or "—",
+            "status": a.status,
+            "status_label": ad_account_status_label(a.status),
+            "nocodb_raw_status": a.nocodb_raw_status or "",
+            "spend": a.spend,
+            "spend_label": format_cost(a.spend, cur) if a.spend is not None else "—",
+            "farm_spend": a.farm_spend,
+            "farm_spend_label": format_cost(a.farm_spend, cur) if a.farm_spend is not None else "—",
+            "issued_label": _fmt_ts(a.issued_at, zone, with_year=True),
+            "synced_label": _fmt_ts(a.spend_synced_at, zone),
+            "nocodb_sync_status": a.nocodb_sync_status or "skipped",
+            "nocodb_sync_error": a.nocodb_sync_error or "",
+        })
+
+    total_spend = round(sum(total_spend_vals), 2) if total_spend_vals else None
+    total_farm_spend = round(sum(farm_spend_vals), 2) if farm_spend_vals else None
+    return {
+        "total": len(rows),
+        "active_count": active_count,
+        "banned_count": banned_count,
+        "unban_count": unban_count,
+        "pending_sync_count": pending_sync_count,
+        "failed_sync_count": failed_sync_count,
+        "total_spend": total_spend,
+        "total_spend_label": format_cost(total_spend, currency) if total_spend is not None else "—",
+        "total_farm_spend": total_farm_spend,
+        "total_farm_spend_label": format_cost(total_farm_spend, currency) if total_farm_spend is not None else "—",
+        "nocodb_enabled": nocodb_sync.enabled(),
+        "nocodb_push_enabled": nocodb_sync.push_enabled(),
+        "rows": items,
+    }
+
+
 def build_farm_egor_view(
     db: Session,
     *,
@@ -151,6 +326,9 @@ def build_farm_egor_view(
     consumable_type: str = "",
     priority: str = "",
     tag: str = "",
+    operator: str = "",
+    request_kind: str = "",
+    acct_q: str = "",
     month_hint: str | None = None,
     now: datetime | None = None,
 ) -> dict[str, Any]:
@@ -177,10 +355,23 @@ def build_farm_egor_view(
     sel_cons = (consumable_type or "").strip()
     sel_prio = (priority or "").strip()
     sel_tag = (tag or "").strip()
+    sel_op = (operator or "").strip()
+    sel_kind = (request_kind or "").strip()
+    sel_acct_q = (acct_q or "").strip()
 
     all_tags = sorted(
         {t for t in db.scalars(select(FarmEgorRequest.tag).where(FarmEgorRequest.queue_key == queue_key).distinct()) if t},
         key=str.lower,
+    )
+    operator_options = _operator_options(db, queue_key)
+
+    filter_kwargs = dict(
+        status=sel_status,
+        consumable_type=sel_cons,
+        priority=sel_prio,
+        tag=sel_tag,
+        operator=sel_op,
+        request_kind=sel_kind,
     )
 
     created_stmt = _apply_filters(
@@ -189,7 +380,7 @@ def build_farm_egor_view(
             FarmEgorRequest.created_at >= start_ts,
             FarmEgorRequest.created_at < end_ts,
         ),
-        status=sel_status, consumable_type=sel_cons, priority=sel_prio, tag=sel_tag,
+        **filter_kwargs,
     )
     done_stmt = _apply_filters(
         select(FarmEgorRequest).where(
@@ -199,14 +390,14 @@ def build_farm_egor_view(
             FarmEgorRequest.resolved_at >= start_ts,
             FarmEgorRequest.resolved_at < end_ts,
         ),
-        status=sel_status, consumable_type=sel_cons, priority=sel_prio, tag=sel_tag,
+        **filter_kwargs,
     )
     open_stmt = _apply_filters(
         select(FarmEgorRequest).where(
             FarmEgorRequest.queue_key == queue_key,
             FarmEgorRequest.status.in_(_OPEN_STATUSES),
         ),
-        status=sel_status, consumable_type=sel_cons, priority=sel_prio, tag=sel_tag,
+        **filter_kwargs,
     ).order_by(
         # Urgent requests first, then oldest first
         (FarmEgorRequest.priority != "urgent").asc(),
@@ -224,7 +415,7 @@ def build_farm_egor_view(
                 )
             ),
         ),
-        status=sel_status, consumable_type=sel_cons, priority=sel_prio, tag=sel_tag,
+        **filter_kwargs,
     ).order_by(FarmEgorRequest.created_at.desc()).limit(50)
 
     created_rows = list(db.scalars(created_stmt))
@@ -246,7 +437,7 @@ def build_farm_egor_view(
         "urgent_open_count": urgent_open_count,
         "total_accounts": total_accounts,
         "total_cost": total_cost,
-        "total_cost_label": format_cost(total_cost, currency) if done_rows else "—",
+        "total_cost_label": format_cost(total_cost, currency) if done_rows and total_cost else "—",
         "avg_cost_per_account": avg_cost_per_account,
         "avg_cost_per_account_label": format_cost(avg_cost_per_account, currency),
         "avg_resolution_seconds": _avg(resolution_durs),
@@ -289,6 +480,29 @@ def build_farm_egor_view(
     prio_data: dict[str, dict[str, Any]] = defaultdict(lambda: {"count": 0, "accounts": 0, "cost": 0.0})
     tag_data: dict[str, dict[str, Any]] = defaultdict(lambda: {"count": 0, "accounts": 0, "cost": 0.0})
     status_counts: dict[str, int] = defaultdict(int)
+    op_names_map = dict(operator_options)
+    op_stats: dict[str, dict[str, Any]] = defaultdict(lambda: {
+        "name": "",
+        "created_count": 0,
+        "done_count": 0,
+        "open_count": 0,
+        "accounts": 0,
+        "cost": 0.0,
+        "take_durs": [],
+        "work_durs": [],
+        "res_durs": [],
+    })
+
+    def _op_bucket(req: FarmEgorRequest) -> dict[str, Any]:
+        c_data = req.creation_data_json or {}
+        op_id = str(req.operator_tg_id or c_data.get("assigned_operator_tg_id") or "").strip() or "_unassigned"
+        slot = op_stats[op_id]
+        if not slot["name"]:
+            if op_id == "_unassigned":
+                slot["name"] = "Не назначен"
+            else:
+                slot["name"] = op_names_map.get(op_id) or (req.operator_name or c_data.get("assigned_operator_name") or op_id)
+        return slot
 
     for r in created_rows:
         status_counts[r.status] += 1
@@ -296,6 +510,10 @@ def build_farm_egor_view(
         cons_data[c_key]["count"] += 1
         prio_data[r.priority or "normal"]["count"] += 1
         tag_data[r.tag or "—"]["count"] += 1
+        slot = _op_bucket(r)
+        slot["created_count"] += 1
+        if (td := _take_seconds(r)) is not None:
+            slot["take_durs"].append(td)
     for r in done_rows:
         c_key = r.consumable_type or "unknown"
         cons_data[c_key]["accounts"] += int(r.ad_accounts_count or 0)
@@ -304,6 +522,36 @@ def build_farm_egor_view(
         prio_data[r.priority or "normal"]["cost"] += float(r.cost or 0.0)
         tag_data[r.tag or "—"]["accounts"] += int(r.ad_accounts_count or 0)
         tag_data[r.tag or "—"]["cost"] += float(r.cost or 0.0)
+        slot = _op_bucket(r)
+        slot["done_count"] += 1
+        slot["accounts"] += int(r.ad_accounts_count or 0)
+        slot["cost"] += float(r.cost or 0.0)
+        if (wd := _work_seconds(r)) is not None:
+            slot["work_durs"].append(wd)
+        if (rd := _resolution_seconds(r)) is not None:
+            slot["res_durs"].append(rd)
+    for r in open_rows:
+        _op_bucket(r)["open_count"] += 1
+
+    max_op_cnt = max((v["created_count"] + v["open_count"] for v in op_stats.values()), default=0)
+    by_operator = [
+        {
+            "key": k,
+            "name": v["name"],
+            "created_count": v["created_count"],
+            "done_count": v["done_count"],
+            "open_count": v["open_count"],
+            "accounts": v["accounts"],
+            "cost": round(v["cost"], 2),
+            "cost_label": format_cost(v["cost"], currency) if v["cost"] else "",
+            "median_take_seconds": _median(v["take_durs"]),
+            "median_work_seconds": _median(v["work_durs"]),
+            "median_resolution_seconds": _median(v["res_durs"]),
+            "bar_pct": round(100.0 * (v["created_count"] + v["open_count"]) / max_op_cnt, 1) if max_op_cnt else 0.0,
+        }
+        for k, v in op_stats.items()
+    ]
+    by_operator.sort(key=lambda x: (-x["done_count"], -x["created_count"], x["name"].lower()))
 
     def _meter_list(raw: dict[str, dict[str, Any]], label_fn, *, limit: int = 10) -> list[dict[str, Any]]:
         max_cnt = max((v["count"] for v in raw.values()), default=0)
@@ -339,9 +587,32 @@ def build_farm_egor_view(
         if status_counts.get(key, 0) > 0
     ]
 
+    # Attach linked normalized ad accounts to recent rows
+    recent_ids = [r.id for r in recent_rows]
+    accounts_by_req: dict[int, list[FarmAdAccount]] = defaultdict(list)
+    if recent_ids:
+        for acct in db.scalars(
+            select(FarmAdAccount)
+            .where(FarmAdAccount.request_id.in_(recent_ids))
+            .order_by(FarmAdAccount.id.asc())
+        ):
+            if acct.request_id is not None:
+                accounts_by_req[acct.request_id].append(acct)
+
     now_ts = current.timestamp()
     open_requests = [_row_view(r, zone, now_ts=now_ts, currency=currency) for r in open_rows[:50]]
-    recent = [_row_view(r, zone, now_ts=now_ts, currency=currency) for r in recent_rows]
+    recent = [
+        _row_view(r, zone, now_ts=now_ts, currency=currency, accounts_by_req=accounts_by_req)
+        for r in recent_rows
+    ]
+    ad_accounts_view = _build_ad_accounts_view(
+        db,
+        zone=zone,
+        currency=currency,
+        operator=sel_op,
+        tag=sel_tag,
+        acct_q=sel_acct_q,
+    )
 
     return {
         "queue_key": queue_key,
@@ -363,19 +634,26 @@ def build_farm_egor_view(
         "consumable_type": sel_cons,
         "priority": sel_prio,
         "tag": sel_tag,
+        "operator": sel_op,
+        "request_kind": sel_kind,
+        "acct_q": sel_acct_q,
         "status_options": STATUS_ORDER,
         "consumable_options": CONSUMABLE_TYPES,
         "priority_options": PRIORITIES,
         "tag_options": all_tags,
+        "operator_options": operator_options,
+        "request_kind_options": REQUEST_KIND_OPTIONS,
         "currency": currency,
         "stats": stats,
         "buckets": buckets,
         "volume_chart": volume_chart,
         "speed_chart": speed_chart,
+        "by_operator": by_operator,
         "by_consumable": by_consumable,
         "by_priority": by_priority,
         "by_tag": by_tag,
         "by_status": by_status,
         "open_requests": open_requests,
         "recent": recent,
+        "ad_accounts_view": ad_accounts_view,
     }

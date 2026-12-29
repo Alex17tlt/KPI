@@ -340,6 +340,7 @@ class FarmEgorRequest(Base):
     operator_name: Mapped[str] = mapped_column(String(200), default="")
 
     # Denormalized typed fields for fast SQL filtering & analytics
+    request_kind: Mapped[str] = mapped_column(String(30), index=True, default="")  # "" / standard | issue_account | issue_setup | unban
     tag: Mapped[str] = mapped_column(String(120), index=True, default="")
     consumable_type: Mapped[str] = mapped_column(String(20), index=True, default="")  # avtik | log | bm3 (legacy: logs | autoregs)
     priority: Mapped[str] = mapped_column(String(20), index=True, default="normal")   # normal | urgent
@@ -359,6 +360,68 @@ class FarmEgorRequest(Base):
     taken_at: Mapped[float | None] = mapped_column(Float, nullable=True)
     resolved_at: Mapped[float | None] = mapped_column(Float, nullable=True, index=True)
     updated_at: Mapped[float | None] = mapped_column(Float, nullable=True)
+
+
+class FarmSocialAccount(Base):
+    """Social account ("кинг" / соц) issued to a requester for reuse in account requests."""
+    __tablename__ = "farm_social_accounts"
+    __table_args__ = (
+        Index("idx_farm_social_owner_active", "owner_tg_id", "active"),
+        Index("idx_farm_social_tag_active", "owner_tag", "active"),
+    )
+    id: Mapped[int] = mapped_column(primary_key=True)
+    name: Mapped[str] = mapped_column(String(300), index=True)
+    bm_id: Mapped[str] = mapped_column(String(120), default="")
+    owner_tg_id: Mapped[str] = mapped_column(String(32), index=True, default="")
+    owner_tag: Mapped[str] = mapped_column(String(120), index=True, default="")
+    operator_tg_id: Mapped[str | None] = mapped_column(String(32), nullable=True, index=True)
+    operator_name: Mapped[str] = mapped_column(String(200), default="")
+    source_request_id: Mapped[int | None] = mapped_column(
+        ForeignKey("farm_egor_requests.id", ondelete="SET NULL"), nullable=True, index=True
+    )
+    active: Mapped[bool] = mapped_column(Boolean, default=True)
+    created_at: Mapped[float] = mapped_column(Float, index=True, default=0.0)
+    updated_at: Mapped[float] = mapped_column(Float, default=0.0)
+
+
+class FarmAdAccount(Base):
+    """Normalized ad account produced by a completed request (tracks owner, status, spend, NocoDB sync)."""
+    __tablename__ = "farm_ad_accounts"
+    __table_args__ = (
+        Index("idx_farm_ad_accounts_requester", "requester_tg_id", "issued_at"),
+        Index("idx_farm_ad_accounts_tag", "requester_tag", "issued_at"),
+        Index("idx_farm_ad_accounts_operator", "operator_tg_id", "issued_at"),
+    )
+    id: Mapped[int] = mapped_column(primary_key=True)
+    account_id: Mapped[str] = mapped_column(String(120), unique=True, index=True)
+    request_id: Mapped[int | None] = mapped_column(
+        ForeignKey("farm_egor_requests.id", ondelete="SET NULL"), nullable=True, index=True
+    )
+    social_account_id: Mapped[int | None] = mapped_column(
+        ForeignKey("farm_social_accounts.id", ondelete="SET NULL"), nullable=True, index=True
+    )
+    social_name: Mapped[str] = mapped_column(String(300), default="")
+    bm_id: Mapped[str] = mapped_column(String(120), default="")
+
+    requester_tg_id: Mapped[str] = mapped_column(String(32), index=True, default="")
+    requester_name: Mapped[str] = mapped_column(String(200), default="")
+    requester_tag: Mapped[str] = mapped_column(String(120), index=True, default="")
+    operator_tg_id: Mapped[str | None] = mapped_column(String(32), nullable=True, index=True)
+    operator_name: Mapped[str] = mapped_column(String(200), default="")
+
+    status: Mapped[str] = mapped_column(String(30), index=True, default="active")  # active | banned | unban_requested | unknown
+    nocodb_raw_status: Mapped[str] = mapped_column(String(80), default="")
+    spend: Mapped[float | None] = mapped_column(Float, nullable=True)       # Спенд баер
+    farm_spend: Mapped[float | None] = mapped_column(Float, nullable=True)  # Спенд фарм
+    spend_currency: Mapped[str] = mapped_column(String(16), default="$")
+    spend_synced_at: Mapped[float | None] = mapped_column(Float, nullable=True)
+
+    nocodb_record_id: Mapped[str | None] = mapped_column(String(64), nullable=True, index=True)
+    nocodb_sync_status: Mapped[str] = mapped_column(String(20), index=True, default="skipped")  # pending | synced | failed | skipped
+    nocodb_sync_error: Mapped[str] = mapped_column(Text, default="")
+
+    issued_at: Mapped[float] = mapped_column(Float, index=True, default=0.0)
+    updated_at: Mapped[float] = mapped_column(Float, default=0.0)
 
 
 class FarmEgorTgUser(Base):
