@@ -193,6 +193,61 @@ def test_full_wizard_create_take_complete_with_new_soc(bot_env):
     assert len(edited) >= 4
 
 
+def _reach_confirm(db) -> None:
+    bot.handle_update(_cb(111, "dr:menu:create"), db=db)
+    bot.handle_update(_cb(111, "dr:wiz:new_soc"), db=db)
+    bot.handle_update(_cb(111, "dr:wiz:new_bm"), db=db)
+    bot.handle_update(_cb(111, "dr:wiz:cons:log"), db=db)
+    bot.handle_update(_msg(111, "4"), db=db)
+    bot.handle_update(_cb(111, "dr:wiz:skip_tz"), db=db)
+    bot.handle_update(_cb(111, "dr:wiz:prio:urgent"), db=db)
+
+
+def test_edit_draft_fields_before_confirm(bot_env):
+    db, calls, _dept = bot_env
+    _seed_profile(db, "111")
+    _reach_confirm(db)
+
+    wiz = db.get(FarmEgorTgSession, "111")
+    assert wiz is not None and wiz.step == "confirm"
+    confirm_msg = [p for m, p in calls if m == "sendMessage" and "Проверьте заявку" in (p.get("text") or "")][-1]
+    buttons = [b["callback_data"] for row in confirm_msg["reply_markup"]["inline_keyboard"] for b in row]
+    assert "dr:wiz:edit:ad_accounts_count" in buttons
+    assert "dr:wiz:edit:target_soc" in buttons
+    assert "dr:wiz:confirm" in buttons
+
+    bot.handle_update(_cb(111, "dr:wiz:edit:ad_accounts_count"), db=db)
+    wiz = db.get(FarmEgorTgSession, "111")
+    assert wiz is not None and wiz.step == "ad_accounts_count" and wiz.draft_json.get("editing") is True
+    bot.handle_update(_msg(111, "7"), db=db)
+    wiz = db.get(FarmEgorTgSession, "111")
+    assert wiz is not None and wiz.step == "confirm"
+    assert wiz.draft_json["ad_accounts_count"] == 7
+    assert wiz.draft_json["consumable_type"] == "log"
+    assert not wiz.draft_json.get("editing")
+
+    bot.handle_update(_cb(111, "dr:wiz:edit:target_soc"), db=db)
+    bot.handle_update(_msg(111, "Edited Soc"), db=db)
+    wiz = db.get(FarmEgorTgSession, "111")
+    assert wiz is not None and wiz.step == "confirm"
+    assert wiz.draft_json["target_soc"] == "Edited Soc"
+    assert wiz.draft_json["needs_new_soc"] is False
+    assert wiz.draft_json["needs_new_bm"] is True
+
+    bot.handle_update(_cb(111, "dr:wiz:edit:priority"), db=db)
+    bot.handle_update(_cb(111, "dr:wiz:edit_back"), db=db)
+    wiz = db.get(FarmEgorTgSession, "111")
+    assert wiz is not None and wiz.step == "confirm"
+    assert wiz.draft_json["priority"] == "urgent"
+
+    bot.handle_update(_cb(111, "dr:wiz:confirm"), db=db)
+    req = db.query(FarmEgorRequest).one()
+    assert req.ad_accounts_count == 7
+    assert req.creation_data_json["target_soc"] == "Edited Soc"
+    assert req.needs_new_soc is False
+    assert req.priority == "urgent"
+
+
 def test_second_request_reuses_tag_and_skips_operator_when_only_one(bot_env):
     db, _calls, _dept = bot_env
     _seed_profile(db, "111", tag="keep-me")

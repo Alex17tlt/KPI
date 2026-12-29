@@ -60,8 +60,19 @@ _CB_WIZ_SKIP_TZ = "dr:wiz:skip_tz"
 _CB_WIZ_CONFIRM = "dr:wiz:confirm"
 _CB_WIZ_CANCEL = "dr:wiz:cancel"
 _CB_WIZ_SKIP_CANCEL_REASON = "dr:wiz:skip_reason"
+_CB_WIZ_EDIT_BACK = "dr:wiz:edit_back"
 
 _CREATE_FORM_STEPS = (
+    "target_soc",
+    "target_bm",
+    "consumable_type",
+    "ad_accounts_count",
+    "tz_currency",
+    "priority",
+)
+_EDITABLE_STEPS = (
+    "tag",
+    "operator",
     "target_soc",
     "target_bm",
     "consumable_type",
@@ -655,7 +666,7 @@ def _prompt_operator_choice(
         hint = f"\nСейчас выбран: <b>{html.escape(_operator_name(preferred))}</b>."
     msg_id = _send_message(
         chat_id,
-        f"<b>Кому создать заявку?</b>{hint}\nВыбор сохранится для следующих заявок.",
+        f"<b>Какому фармеру создать заявку?</b>{hint}\nВыбор сохранится для следующих заявок.",
         reply_markup=_operator_choice_markup(),
     )
     _set_session(
@@ -670,6 +681,8 @@ def _prompt_operator_choice(
 
 
 def _create_step_caption(step: str, draft: dict[str, Any]) -> str:
+    if draft.get("editing"):
+        return "<b>Изменить:</b>"
     pending = []
     if not draft.get("tag"):
         pending.append("tag")
@@ -683,13 +696,105 @@ def _create_step_caption(step: str, draft: dict[str, Any]) -> str:
     return f"<b>Шаг {idx}/{len(pending)}.</b>"
 
 
+def _is_editing(draft: dict[str, Any]) -> bool:
+    return bool(draft.get("editing"))
+
+
+def _edit_nav_rows(draft: dict[str, Any]) -> list[list[dict[str, str]]]:
+    rows: list[list[dict[str, str]]] = []
+    if _is_editing(draft):
+        rows.append([{"text": "← К проверке", "callback_data": _CB_WIZ_EDIT_BACK}])
+    rows.append([{"text": "✖ Отмена", "callback_data": _CB_WIZ_CANCEL}])
+    return rows
+
+
+def _confirm_markup() -> dict[str, Any]:
+    rows = [
+        [
+            {"text": "Тэг", "callback_data": "dr:wiz:edit:tag"},
+            {"text": "Оператор", "callback_data": "dr:wiz:edit:operator"},
+        ],
+        [
+            {"text": "Соц", "callback_data": "dr:wiz:edit:target_soc"},
+            {"text": "БМ", "callback_data": "dr:wiz:edit:target_bm"},
+        ],
+        [
+            {"text": "Вид аккаунта", "callback_data": "dr:wiz:edit:consumable_type"},
+            {"text": "Кол-во", "callback_data": "dr:wiz:edit:ad_accounts_count"},
+        ],
+        [
+            {"text": "TZ / валюта", "callback_data": "dr:wiz:edit:tz_currency"},
+            {"text": "Приоритет", "callback_data": "dr:wiz:edit:priority"},
+        ],
+        [{"text": "✅ Отправить заявку", "callback_data": _CB_WIZ_CONFIRM}],
+        [{"text": "✖ Отмена", "callback_data": _CB_WIZ_CANCEL}],
+    ]
+    if len(_operator_ids()) < 2:
+        rows[0] = [{"text": "Тэг", "callback_data": "dr:wiz:edit:tag"}]
+    return {"inline_keyboard": rows}
+
+
+def _advance_create_step(
+    session: Session,
+    chat_id: str,
+    tg_user_id: str,
+    draft: dict[str, Any],
+    next_step: str,
+) -> None:
+    if _is_editing(draft):
+        draft.pop("editing", None)
+        _prompt_create_step(session, chat_id, tg_user_id, "confirm", draft)
+        return
+    _prompt_create_step(session, chat_id, tg_user_id, next_step, draft)
+
+
 def _prompt_create_step(session: Session, chat_id: str, tg_user_id: str, step: str, draft: dict[str, Any]) -> None:
     caption = _create_step_caption(step, draft)
     if step == "tag":
-        _prompt_tag(session, chat_id, tg_user_id, flow="create", draft=draft)
+        extra = ""
+        markup = None
+        if _is_editing(draft):
+            extra = "\nМожно вернуться к проверке без изменений."
+            markup = {"inline_keyboard": _edit_nav_rows(draft)}
+        msg_id = _send_message(
+            chat_id,
+            f"{caption} Укажите <b>тэг</b>.{extra}\n<i>(/cancel — отменить)</i>",
+            reply_markup=markup,
+        )
+        _set_session(
+            session,
+            tg_user_id=tg_user_id,
+            chat_id=chat_id,
+            flow="create",
+            step="tag",
+            draft=draft,
+            prompt_message_id=msg_id,
+        )
         return
     if step == "operator":
-        _prompt_operator_choice(session, chat_id, tg_user_id, flow="create", draft=draft)
+        preferred = draft.get("assigned_operator_tg_id") or _preferred_operator_id(session, tg_user_id)
+        hint = ""
+        if preferred:
+            hint = f"\nСейчас выбран: <b>{html.escape(_operator_name(preferred))}</b>."
+        buttons = [
+            [{"text": op["name"], "callback_data": f"dr:wiz:op:{op['id']}"}]
+            for op in _operators()
+        ]
+        buttons.extend(_edit_nav_rows(draft) if _is_editing(draft) else [[{"text": "✖ Отмена", "callback_data": _CB_WIZ_CANCEL}]])
+        msg_id = _send_message(
+            chat_id,
+            f"{caption} <b>Какому фармеру создать заявку?</b>{hint}",
+            reply_markup={"inline_keyboard": buttons},
+        )
+        _set_session(
+            session,
+            tg_user_id=tg_user_id,
+            chat_id=chat_id,
+            flow="create",
+            step="operator",
+            draft=draft,
+            prompt_message_id=msg_id,
+        )
         return
     if step == "target_soc":
         msg_id = _send_message(
@@ -697,7 +802,7 @@ def _prompt_create_step(session: Session, chat_id: str, tg_user_id: str, step: s
             f"{caption} Укажите <b>соц</b>, если он есть. Если нет — нужен новый:",
             reply_markup={"inline_keyboard": [
                 [{"text": "🆕 Нет соца — нужен новый", "callback_data": _CB_WIZ_NEW_SOC}],
-                [{"text": "✖ Отмена", "callback_data": _CB_WIZ_CANCEL}],
+                *_edit_nav_rows(draft),
             ]},
         )
     elif step == "target_bm":
@@ -706,7 +811,7 @@ def _prompt_create_step(session: Session, chat_id: str, tg_user_id: str, step: s
             f"{caption} Укажите <b>БМ</b>, если он есть. Если нет — нужен новый:",
             reply_markup={"inline_keyboard": [
                 [{"text": "🆕 Нет БМ — нужен новый", "callback_data": _CB_WIZ_NEW_BM}],
-                [{"text": "✖ Отмена", "callback_data": _CB_WIZ_CANCEL}],
+                *_edit_nav_rows(draft),
             ]},
         )
     elif step == "consumable_type":
@@ -714,16 +819,18 @@ def _prompt_create_step(session: Session, chat_id: str, tg_user_id: str, step: s
             [{"text": label, "callback_data": f"dr:wiz:cons:{key}"}]
             for key, label in CONSUMABLE_TYPES
         ]
-        buttons.append([{"text": "✖ Отмена", "callback_data": _CB_WIZ_CANCEL}])
+        buttons.extend(_edit_nav_rows(draft))
         msg_id = _send_message(
             chat_id,
             f"{caption} Укажите <b>вид рабочего аккаунта</b>:",
             reply_markup={"inline_keyboard": buttons},
         )
     elif step == "ad_accounts_count":
+        markup = {"inline_keyboard": _edit_nav_rows(draft)} if _is_editing(draft) else None
         msg_id = _send_message(
             chat_id,
             f"{caption} Введите <b>количество рабочих аккаунтов</b> (целое число):",
+            reply_markup=markup,
         )
     elif step == "tz_currency":
         msg_id = _send_message(
@@ -731,7 +838,7 @@ def _prompt_create_step(session: Session, chat_id: str, tg_user_id: str, step: s
             f"{caption} Укажите <b>тайм зону / валюту</b> (необязательно):",
             reply_markup={"inline_keyboard": [
                 [{"text": "Пропустить →", "callback_data": _CB_WIZ_SKIP_TZ}],
-                [{"text": "✖ Отмена", "callback_data": _CB_WIZ_CANCEL}],
+                *_edit_nav_rows(draft),
             ]},
         )
     elif step == "priority":
@@ -739,21 +846,22 @@ def _prompt_create_step(session: Session, chat_id: str, tg_user_id: str, step: s
             [{"text": ("🔥 " if key == "urgent" else "") + label, "callback_data": f"dr:wiz:prio:{key}"}]
             for key, label in PRIORITIES
         ]
-        buttons.append([{"text": "✖ Отмена", "callback_data": _CB_WIZ_CANCEL}])
+        buttons.extend(_edit_nav_rows(draft))
         msg_id = _send_message(
             chat_id,
             f"{caption} Выберите <b>приоритет</b>:",
             reply_markup={"inline_keyboard": buttons},
         )
     elif step == "confirm":
-        summary = "\n".join(["<b>Проверьте заявку перед отправкой:</b>", ""] + format_creation_lines(draft))
+        draft.pop("editing", None)
+        summary = "\n".join(
+            ["<b>Проверьте заявку перед отправкой:</b>", "<i>Можно изменить любое поле кнопками ниже.</i>", ""]
+            + format_creation_lines(draft)
+        )
         msg_id = _send_message(
             chat_id,
             summary,
-            reply_markup={"inline_keyboard": [
-                [{"text": "✅ Отправить заявку", "callback_data": _CB_WIZ_CONFIRM}],
-                [{"text": "✖ Отмена", "callback_data": _CB_WIZ_CANCEL}],
-            ]},
+            reply_markup=_confirm_markup(),
         )
     else:
         return
@@ -803,6 +911,9 @@ def _after_tag_saved(session: Session, chat_id: str, tg_user_id: str, flow: str,
         _send_message(chat_id, f"Тэг обновлён: <b>{html.escape(draft.get('tag') or '')}</b>.")
         _send_main_menu(session, chat_id, tg_user_id)
         return
+    if _is_editing(draft):
+        _advance_create_step(session, chat_id, tg_user_id, draft, "confirm")
+        return
     preferred = draft.get("assigned_operator_tg_id") or _preferred_operator_id(session, tg_user_id)
     if preferred:
         draft["assigned_operator_tg_id"] = preferred
@@ -833,7 +944,7 @@ def _after_operator_saved(
         _send_message(chat_id, f"Оператор сохранён: <b>{html.escape(str(name))}</b>.")
         _send_main_menu(session, chat_id, tg_user_id)
         return
-    _prompt_create_step(session, chat_id, tg_user_id, "target_soc", draft)
+    _advance_create_step(session, chat_id, tg_user_id, draft, "target_soc")
 
 
 def _prompt_complete_step(
@@ -1059,7 +1170,7 @@ def _handle_text_message(session: Session, message: dict[str, Any]) -> None:
                 return
             draft["target_soc"] = target_soc
             draft["needs_new_soc"] = needs_new
-            _prompt_create_step(session, chat_id, tg_user_id, "target_bm", draft)
+            _advance_create_step(session, chat_id, tg_user_id, draft, "target_bm")
         elif wiz.step == "target_bm":
             try:
                 target_bm, needs_new = validate_target_bm(text, needs_new_bm=False)
@@ -1068,21 +1179,21 @@ def _handle_text_message(session: Session, message: dict[str, Any]) -> None:
                 return
             draft["target_bm"] = target_bm
             draft["needs_new_bm"] = needs_new
-            _prompt_create_step(session, chat_id, tg_user_id, "consumable_type", draft)
+            _advance_create_step(session, chat_id, tg_user_id, draft, "consumable_type")
         elif wiz.step == "ad_accounts_count":
             try:
                 draft["ad_accounts_count"] = validate_ad_accounts_count(text)
             except ValueError as exc:
                 _send_message(chat_id, html.escape(str(exc)))
                 return
-            _prompt_create_step(session, chat_id, tg_user_id, "tz_currency", draft)
+            _advance_create_step(session, chat_id, tg_user_id, draft, "tz_currency")
         elif wiz.step == "tz_currency":
             try:
                 draft["tz_currency"] = validate_tz_currency(text)
             except ValueError as exc:
                 _send_message(chat_id, html.escape(str(exc)))
                 return
-            _prompt_create_step(session, chat_id, tg_user_id, "priority", draft)
+            _advance_create_step(session, chat_id, tg_user_id, draft, "priority")
         else:
             _send_message(chat_id, "Пожалуйста, используйте кнопки выше или /cancel для отмены.")
         return
@@ -1202,6 +1313,23 @@ def _handle_callback(session: Session, cb: dict[str, Any]) -> None:
             return
         draft = dict(wiz.draft_json or {})
 
+        if data == _CB_WIZ_EDIT_BACK and wiz.flow == "create" and _is_editing(draft):
+            draft.pop("editing", None)
+            _answer_callback(cb_id)
+            _prompt_create_step(session, chat_id, tg_user_id, "confirm", draft)
+            return
+        if data.startswith("dr:wiz:edit:") and wiz.flow == "create" and wiz.step == "confirm":
+            field = data.split(":", 3)[3]
+            if field not in _EDITABLE_STEPS:
+                _answer_callback(cb_id, "Это поле нельзя изменить.", show_alert=True)
+                return
+            if field == "operator" and len(_operator_ids()) < 2:
+                _answer_callback(cb_id, "Сейчас доступен только один оператор.", show_alert=True)
+                return
+            draft["editing"] = True
+            _answer_callback(cb_id)
+            _prompt_create_step(session, chat_id, tg_user_id, field, draft)
+            return
         if data.startswith("dr:wiz:op:") and wiz.step == "operator" and wiz.flow in ("create", "change_operator"):
             op_id = data.split(":", 3)[3]
             if op_id not in _operator_ids():
@@ -1217,30 +1345,30 @@ def _handle_callback(session: Session, cb: dict[str, Any]) -> None:
             draft["target_soc"] = ""
             draft["needs_new_soc"] = True
             _answer_callback(cb_id)
-            _prompt_create_step(session, chat_id, tg_user_id, "target_bm", draft)
+            _advance_create_step(session, chat_id, tg_user_id, draft, "target_bm")
             return
         if data == _CB_WIZ_NEW_BM and wiz.flow == "create" and wiz.step == "target_bm":
             draft["target_bm"] = ""
             draft["needs_new_bm"] = True
             _answer_callback(cb_id)
-            _prompt_create_step(session, chat_id, tg_user_id, "consumable_type", draft)
+            _advance_create_step(session, chat_id, tg_user_id, draft, "consumable_type")
             return
         if data.startswith("dr:wiz:cons:") and wiz.flow == "create" and wiz.step == "consumable_type":
             key = data.split(":", 3)[3]
             draft["consumable_type"] = key
             _answer_callback(cb_id)
-            _prompt_create_step(session, chat_id, tg_user_id, "ad_accounts_count", draft)
+            _advance_create_step(session, chat_id, tg_user_id, draft, "ad_accounts_count")
             return
         if data == _CB_WIZ_SKIP_TZ and wiz.flow == "create" and wiz.step == "tz_currency":
             draft["tz_currency"] = ""
             _answer_callback(cb_id)
-            _prompt_create_step(session, chat_id, tg_user_id, "priority", draft)
+            _advance_create_step(session, chat_id, tg_user_id, draft, "priority")
             return
         if data.startswith("dr:wiz:prio:") and wiz.flow == "create" and wiz.step == "priority":
             key = data.split(":", 3)[3]
             draft["priority"] = key
             _answer_callback(cb_id)
-            _prompt_create_step(session, chat_id, tg_user_id, "confirm", draft)
+            _advance_create_step(session, chat_id, tg_user_id, draft, "confirm")
             return
         if data == _CB_WIZ_CONFIRM and wiz.flow == "create" and wiz.step == "confirm":
             _answer_callback(cb_id, "Отправляем…")
