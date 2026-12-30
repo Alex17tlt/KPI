@@ -1,5 +1,6 @@
 """Unified requests overview with tabs (buying, dept, finance), guest invite, AI analysis, and partial endpoint."""
 import re
+import time
 from urllib.parse import urlencode
 
 from fastapi import APIRouter, Depends, Form, Request
@@ -9,7 +10,7 @@ from sqlalchemy.orm import Session
 
 from app.config import settings
 from app.db import get_db
-from app.models import Department, User
+from app.models import Department, FarmAdAccount, FarmRequest, User
 from app.routers.requests_share import list_active_share_links
 from app.security import (
     REQUESTS_INVITE_PARAM,
@@ -24,6 +25,7 @@ from app.security import (
     set_requests_guest_cookie,
 )
 from app.services import ecards_sync
+from app.services.farm_requests_fields import normalize_account_id, parse_ad_account_cards, validate_card_number
 from app.services.farm_requests_stats import build_farm_requests_view
 from app.services.requests_analysis import AnalysisError, find_analysis, run_analysis
 from app.services.slack_requests import build_requests_view
@@ -303,6 +305,87 @@ def requests_ecards_sync(
     if res.get("excluded_ops"):
         parts.append(f"исключено не-рекламных операций: {res['excluded_ops']} (${res['excluded_spend']:g})")
     request.session["ecards_sync_msg"] = "eCards: " + ", ".join(parts) + "."
+    return RedirectResponse(safe_next, status_code=303)
+
+
+@router.post("/requests/ad-accounts/{acct_id}/card")
+def requests_update_ad_account_card(
+    acct_id: int,
+    request: Request,
+    card_number: str = Form(""),
+    next_url: str = Form("/requests?tab=farm"),
+    user: User | None = Depends(optional_user),
+    db: Session = Depends(get_db),
+):
+    denied = _ensure_requests_access(request, user, as_page=False)
+    if denied is not None:
+        return denied
+    if not _has_full_requests_access(user):
+        raise Forbidden()
+    safe_next = next_url if (next_url or "").startswith("/requests") else "/requests?tab=farm"
+    acct = db.get(FarmAdAccount, acct_id)
+    if acct is None:
+        request.session["ecards_sync_msg"] = "Рекламный кабинет не найден."
+        return RedirectResponse(safe_next, status_code=303)
+
+    raw = (card_number or "").strip()
+    if raw:
+        try:
+            new_card = validate_card_number(raw)
+        except ValueError as exc:
+            request.session["ecards_sync_msg"] = f"{acct.account_id}: {exc}"
+            return RedirectResponse(safe_next, status_code=303)
+    else:
+        new_card = ""
+
+    old_card = (acct.card_number or "").strip()
+    acct.card_number = new_card
+    acct.updated_at = time.time()
+    if new_card != old_card:
+        acct.ecards_card_id = None
+        acct.card_spend = None
+        acct.card_spend_synced_at = None
+
+    if acct.request_id is not None:
+        req = db.get(FarmRequest, acct.request_id)
+        if req is not None:
+            comp = dict(req.completion_data_json or {})
+            pairs = parse_ad_account_cards(comp.get("ad_account_cards"))
+            target_key = normalize_account_id(acct.account_id).lower()
+            updated_pair = False
+            for pair in pairs:
+                if pair["account_id"].lower() == target_key:
+                    pair["card_number"] = new_card
+                    updated_pair = True
+                    break
+            if not updated_pair and new_card:
+                pairs.append({"account_id": acct.account_id, "card_number": new_card})
+            if pairs:
+                comp["ad_account_cards"] = pairs
+                req.completion_data_json = comp
+                req.updated_at = time.time()
+    db.commit()
+
+    if new_card and new_card != old_card and ecards_sync.enabled():
+        sync_res = ecards_sync.pull_card_spend(db, card_numbers={new_card})
+        if sync_res["cards_updated"]:
+            db.refresh(acct)
+            spend_note = f"${acct.card_spend:g}" if acct.card_spend is not None else "—"
+            request.session["ecards_sync_msg"] = (
+                f"Карта для {acct.account_id} сохранена: {new_card} (спенд eCards: {spend_note})."
+            )
+        elif sync_res["cards_missing"]:
+            request.session["ecards_sync_msg"] = (
+                f"Карта для {acct.account_id} сохранена: {new_card} (в eCards пока не найдена)."
+            )
+        else:
+            request.session["ecards_sync_msg"] = (
+                f"Карта для {acct.account_id} сохранена: {new_card} (ошибка синхронизации eCards)."
+            )
+    elif new_card:
+        request.session["ecards_sync_msg"] = f"Карта для {acct.account_id} сохранена: {new_card}."
+    else:
+        request.session["ecards_sync_msg"] = f"Карта для {acct.account_id} очищена."
     return RedirectResponse(safe_next, status_code=303)
 
 

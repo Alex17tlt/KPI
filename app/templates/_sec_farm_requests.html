@@ -406,7 +406,7 @@
     </details>
 
     {% set av = dv.ad_accounts_view %}
-    <details class="req-recent-fold" id="farm-ad-accounts-ledger"{{ ' open' if dv.acct_q or personal }}>
+    <details class="req-recent-fold" id="farm-ad-accounts-ledger"{{ ' open' if dv.acct_q or personal or ecards_sync_msg }}>
       <summary>Реестр рекламных кабинетов <span class="muted">({{ av.total }})</span></summary>
       <div class="req-panel-body">
         <div class="stats req-stats">
@@ -471,7 +471,15 @@
             {% for a in av.rows %}
               <tr>
                 <td class="req-nowrap"><b>{{ a.account_id }}</b></td>
-                <td class="req-nowrap">{{ a.card_number or '—' }}</td>
+                <td class="req-nowrap">
+                  {% if not shared and not personal %}
+                  <form method="post" action="/requests/ad-accounts/{{ a.id }}/card" class="row" style="gap: 4px; flex-wrap: nowrap;">
+                    <input type="hidden" name="next_url" value="{{ dq_url() }}">
+                    <input type="text" name="card_number" value="{{ a.card_number }}" placeholder="13–19 цифр" inputmode="numeric" aria-label="Номер карты для {{ a.account_id }}" style="width: 17ch; min-width: 14ch;">
+                    <button type="submit" class="btn" title="Сохранить номер карты">Сохранить</button>
+                  </form>
+                  {% else %}{{ a.card_number or '—' }}{% endif %}
+                </td>
                 <td class="num req-nowrap">
                   {{ a.card_spend_label }}
                   {% if not personal and a.card_spend_synced_label != '—' %}<div class="muted small">{{ a.card_spend_synced_label }}</div>{% endif %}

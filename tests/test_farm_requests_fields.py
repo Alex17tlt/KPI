@@ -156,26 +156,41 @@ def test_validate_target_soc_and_bm_required_unless_new():
 def test_validate_completion_data_and_cost_parsing():
     data = f.validate_completion_data({
         "soc_name": "  King Soc 9  ",
-        "ad_account_ids": "111, 222\n333",
+        "ad_account_cards": [
+            {"account_id": "#111", "card_number": "4242 4242 4242 4242"},
+            {"account_id": "222", "card_number": "5555-6666-7777-8888"},
+        ],
         "cost": "$ 1 250,50",
-        "result": "  Кабинеты 111, 222, 333  ",
+        "result": "  Кабинеты 111, 222  ",
     })
     assert data == {
         "soc_name": "King Soc 9",
-        "ad_account_ids": "111, 222\n333",
+        "ad_account_ids": "111, 222",
+        "ad_account_ids_list": ["111", "222"],
+        "ad_account_cards": [
+            {"account_id": "111", "card_number": "4242424242424242"},
+            {"account_id": "222", "card_number": "5555666677778888"},
+        ],
         "cost": 1250.5,
-        "result": "Кабинеты 111, 222, 333",
+        "result": "Кабинеты 111, 222",
     }
     no_result = f.validate_completion_data({
         "soc_name": "King Soc 9",
-        "ad_account_ids": "111",
+        "ad_account_cards": [{"account_id": "111", "card_number": "4242424242424242"}],
         "cost": 10,
     })
     assert no_result == {
         "soc_name": "King Soc 9",
         "ad_account_ids": "111",
+        "ad_account_ids_list": ["111"],
+        "ad_account_cards": [{"account_id": "111", "card_number": "4242424242424242"}],
         "cost": 10.0,
     }
+    with pytest.raises(ValueError):
+        f.validate_completion_data({"soc_name": "King Soc 9", "ad_account_ids": "111", "cost": 10})
+    lines = "\n".join(f.format_completion_lines(no_result))
+    assert "Кабинеты и карты" in lines
+    assert "4242424242424242" in lines
 
 
 @pytest.mark.parametrize("bad_cost", ["", "-1", "abc", "NaN", True])

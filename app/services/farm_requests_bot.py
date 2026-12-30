@@ -1234,7 +1234,7 @@ def _prompt_complete_step(
         draft["_request_kind"] = kind
     if total_accounts is not None:
         draft["_total_accounts"] = max(1, int(total_accounts))
-    if kind in ("issue_account", "issue_setup") and step in ("ad_account_id", "ad_account_card"):
+    if step in ("ad_account_id", "ad_account_card") and kind not in ("issue_soc", "issue_bm", "issue_fan_page"):
         total = max(1, int(draft.get("_total_accounts") or 1))
         pairs = draft.get("ad_account_cards") if isinstance(draft.get("ad_account_cards"), list) else []
         idx = len(pairs) + 1
@@ -1284,12 +1284,10 @@ def _prompt_complete_step(
             return
     else:
         if step == "soc_name":
-            text = f"<b>Завершение заявки #{req_id} (1/3).</b>\nВведите <b>название соца</b>:\n<i>(/cancel — прервать)</i>"
-        elif step == "ad_account_ids":
-            text = f"<b>Завершение заявки #{req_id} (2/3).</b>\nВведите <b>ID рабочих аккаунтов</b>:"
+            text = f"<b>Завершение заявки #{req_id} (1/3 — соц).</b>\nВведите <b>название соца</b>:\n<i>(/cancel — прервать)</i>"
         elif step == "cost":
             cur = html.escape(settings.FARM_REQUESTS_COST_CURRENCY)
-            text = f"<b>Завершение заявки #{req_id} (3/3).</b>\nВведите <b>Cost</b> ({cur}, например 150 или 12,5):"
+            text = f"<b>Завершение заявки #{req_id} (3/3 — Cost).</b>\nВведите <b>Cost</b> ({cur}, например 150 или 12,5):"
         else:
             return
     msg_id = _send_message(
@@ -1705,7 +1703,7 @@ def _handle_text_message(session: Session, message: dict[str, Any]) -> None:
                     request_kind=kind, total_accounts=total,
                 )
             return
-        if kind in ("issue_account", "issue_setup"):
+        if wiz.step in ("ad_account_id", "ad_account_card") and kind not in ("issue_soc", "issue_bm", "issue_fan_page"):
             total = max(1, int(req.ad_accounts_count or draft.get("_total_accounts") or 1))
             draft["_total_accounts"] = total
             if wiz.step == "ad_account_id":
@@ -1728,7 +1726,7 @@ def _handle_text_message(session: Session, message: dict[str, Any]) -> None:
                     session, chat_id, tg_user_id, req_id, "ad_account_card", draft,
                     request_kind=kind, total_accounts=total,
                 )
-            elif wiz.step == "ad_account_card":
+            else:
                 current_id = str(draft.get("current_account_id") or "").strip()
                 if not current_id:
                     _prompt_complete_step(
@@ -1754,9 +1752,12 @@ def _handle_text_message(session: Session, message: dict[str, Any]) -> None:
                 ids_list = [str(p["account_id"]) for p in pairs]
                 draft["ad_account_ids"] = ", ".join(ids_list)
                 draft["ad_account_ids_list"] = ids_list
-                _finish_completion_in_chat(
-                    session, req_id=req_id, tg_user_id=tg_user_id, chat_id=chat_id, user_obj=user_obj, draft=draft,
-                )
+                if kind in ("issue_account", "issue_setup"):
+                    _finish_completion_in_chat(
+                        session, req_id=req_id, tg_user_id=tg_user_id, chat_id=chat_id, user_obj=user_obj, draft=draft,
+                    )
+                else:
+                    _prompt_complete_step(session, chat_id, tg_user_id, req_id, "cost", draft, request_kind=kind)
             return
 
         if wiz.step == "soc_name":
@@ -1765,14 +1766,11 @@ def _handle_text_message(session: Session, message: dict[str, Any]) -> None:
             except ValueError as exc:
                 _send_message(chat_id, html.escape(str(exc)))
                 return
-            _prompt_complete_step(session, chat_id, tg_user_id, req_id, "ad_account_ids", draft, request_kind=kind)
-        elif wiz.step == "ad_account_ids":
-            try:
-                draft["ad_account_ids"] = validate_ad_account_ids(text)
-            except ValueError as exc:
-                _send_message(chat_id, html.escape(str(exc)))
-                return
-            _prompt_complete_step(session, chat_id, tg_user_id, req_id, "cost", draft, request_kind=kind)
+            total = max(1, int(req.ad_accounts_count or draft.get("_total_accounts") or 1))
+            _prompt_complete_step(
+                session, chat_id, tg_user_id, req_id, "ad_account_id", draft,
+                request_kind=kind, total_accounts=total,
+            )
         elif wiz.step == "cost":
             try:
                 draft["cost"] = validate_cost(text)

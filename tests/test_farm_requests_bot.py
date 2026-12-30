@@ -176,7 +176,24 @@ def test_full_wizard_create_take_complete_with_new_soc(bot_env):
 
     bot.handle_update(_cb(999, f"dr:done:{req.id}", username="operator"), db=db)
     bot.handle_update(_msg(999, "New King Soc", username="operator"), db=db)
-    bot.handle_update(_msg(999, "1001, 1002, 1003, 1004", username="operator"), db=db)
+    # Standard flow also requires iterative (account ID + card number) pairs for all 4 requested accounts.
+    for idx, (aid, card) in enumerate([
+        ("1001", "4111111111111111"),
+        ("1002", "4222222222222222"),
+        ("1003", "4333333333333333"),
+        ("1004", "4444444444444444"),
+    ], start=1):
+        wiz = db.get(FarmRequestTgSession, "999")
+        assert wiz is not None and wiz.step == "ad_account_id"
+        bot.handle_update(_msg(999, aid, username="operator"), db=db)
+        wiz = db.get(FarmRequestTgSession, "999")
+        assert wiz is not None and wiz.step == "ad_account_card"
+        if idx == 1:
+            bot.handle_update(_msg(999, "123", username="operator"), db=db)
+            assert db.get(FarmRequestTgSession, "999").step == "ad_account_card"
+        bot.handle_update(_msg(999, card, username="operator"), db=db)
+    wiz = db.get(FarmRequestTgSession, "999")
+    assert wiz is not None and wiz.step == "cost"
     bot.handle_update(_msg(999, "invalid", username="operator"), db=db)
     db.refresh(req)
     assert req.status == "in_progress"
@@ -188,10 +205,16 @@ def test_full_wizard_create_take_complete_with_new_soc(bot_env):
     assert req.cost == pytest.approx(240.5)
     assert req.completion_data_json["soc_name"] == "New King Soc"
     assert req.completion_data_json["ad_account_ids"] == "1001, 1002, 1003, 1004"
+    assert req.completion_data_json["ad_account_cards"] == [
+        {"account_id": "1001", "card_number": "4111111111111111"},
+        {"account_id": "1002", "card_number": "4222222222222222"},
+        {"account_id": "1003", "card_number": "4333333333333333"},
+        {"account_id": "1004", "card_number": "4444444444444444"},
+    ]
     assert "result" not in req.completion_data_json
     assert req.resolved_at is not None
     requester_texts = [p.get("text") or "" for m, p in calls if m == "sendMessage" and p.get("chat_id") == "111"]
-    assert any("выполнена!" in text and "New King Soc" in text and "1001, 1002, 1003, 1004" in text for text in requester_texts)
+    assert any("выполнена!" in text and "New King Soc" in text and "1001" in text and "4111111111111111" in text for text in requester_texts)
     assert not any("Результат по заявке" in text for text in requester_texts)
 
     edited = [p for m, p in calls if m == "editMessageText"]

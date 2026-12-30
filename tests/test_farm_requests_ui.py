@@ -577,3 +577,109 @@ def test_farmer_created_off_bot_badge_rendered_in_ui(dept_ui_env):
     assert "Вне бота" in r.text
     assert "Создано фармером Саша (вне бота)" in r.text
 
+
+def test_manual_ad_account_card_edit_and_readonly_shares(dept_ui_env, monkeypatch):
+    from app.models import FarmAdAccount
+    from app.services import ecards_sync
+
+    client, s, dept = dept_ui_env
+    monkeypatch.setattr(settings, "ECARDS_API_KEY", "test-key")
+    t_now = datetime(2026, 12, 19, 10, 0, tzinfo=timezone.utc).timestamp()
+    req = FarmRequest(
+        queue_key="farm_requests", department_id=dept.id, status="done",
+        request_kind="issue_setup",
+        requester_tg_id="101", requester_tg_chat_id="101", requester_name="Alice",
+        operator_tg_id="88", operator_name="Саша",
+        tag="alice-tag", consumable_type="setup", priority="normal",
+        needs_new_soc=True, ad_accounts_count=1,
+        creation_data_json={"request_kind": "issue_setup", "tag": "alice-tag", "ad_accounts_count": 1},
+        completion_data_json={"soc_name": "Soc Edit", "bm_id": "BM-1", "ad_account_ids": "EDIT-1"},
+        created_at=t_now, taken_at=t_now, resolved_at=t_now, updated_at=t_now,
+    )
+    s.add(req)
+    s.flush()
+    acct = FarmAdAccount(
+        account_id="EDIT-1", request_id=req.id, social_name="Soc Edit", bm_id="BM-1",
+        card_number="", requester_tg_id="101", requester_tag="alice-tag",
+        operator_tg_id="88", operator_name="Саша", issued_at=t_now, updated_at=t_now,
+    )
+    s.add(acct)
+    s.commit()
+
+    synced_cards: list[set[str]] = []
+
+    def fake_pull(db_session, *, card_numbers=None):
+        synced_cards.append(set(card_numbers or ()))
+        for row in db_session.query(FarmAdAccount).filter(FarmAdAccount.card_number.in_(card_numbers or ())):
+            row.card_spend = 42.5
+            row.card_spend_currency = "$"
+        db_session.commit()
+        return {"cards_checked": 1, "cards_updated": 1, "cards_missing": 0, "cards_failed": 0, "accounts_updated": 1}
+
+    monkeypatch.setattr(ecards_sync, "pull_card_spend", fake_pull)
+    _login(client)
+
+    # Farm tab shows inline edit form for authenticated user.
+    r_page = client.get("/requests?tab=farm&req_from=2026-12-01&req_to=2026-12-31")
+    assert r_page.status_code == 200
+    assert f'/requests/ad-accounts/{acct.id}/card' in r_page.text
+
+    # Invalid card rejected without saving.
+    r_bad = client.post(
+        f"/requests/ad-accounts/{acct.id}/card",
+        data={"card_number": "1234", "next_url": "/requests?tab=farm&req_from=2026-12-01&req_to=2026-12-31"},
+        follow_redirects=True,
+    )
+    assert r_bad.status_code == 200
+    assert "от 13 до 19 цифр" in r_bad.text
+    s.expire_all()
+    assert s.get(FarmAdAccount, acct.id).card_number == ""
+
+    # Valid card saves, updates FarmRequest JSON, and triggers eCards pull for that card.
+    r_ok = client.post(
+        f"/requests/ad-accounts/{acct.id}/card",
+        data={"card_number": "5177 4674-6858 0904", "next_url": "/requests?tab=farm&req_from=2026-12-01&req_to=2026-12-31"},
+        follow_redirects=True,
+    )
+    assert r_ok.status_code == 200
+    assert "5177467468580904" in r_ok.text
+    assert "$42.5" in r_ok.text
+    assert synced_cards == [{"5177467468580904"}]
+    s.expire_all()
+    updated_acct = s.get(FarmAdAccount, acct.id)
+    assert updated_acct.card_number == "5177467468580904"
+    assert updated_acct.card_spend == pytest.approx(42.5)
+    updated_req = s.get(FarmRequest, req.id)
+    assert updated_req.completion_data_json["ad_account_cards"] == [
+        {"account_id": "EDIT-1", "card_number": "5177467468580904"}
+    ]
+
+    # Public share link renders read-only card number without edit form.
+    r_create = client.post(
+        "/requests/share",
+        data={"queue_key": "farm_requests", "label": "RO", "expires_days": "30", "next_url": "/requests?tab=farm"},
+        follow_redirects=True,
+    )
+    marker = 'value="http://localhost:8000/s/requests/'
+    token = r_create.text.split(marker, 1)[1].split('"', 1)[0]
+    client.post("/logout")
+    r_pub = client.get(f"/s/requests/{token}?req_from=2026-12-01&req_to=2026-12-31")
+    assert r_pub.status_code == 200
+    assert "5177467468580904" in r_pub.text
+    assert "/requests/ad-accounts/" not in r_pub.text
+
+    # Clearing card resets spend and cached eCards ID.
+    _login(client)
+    r_clear = client.post(
+        f"/requests/ad-accounts/{acct.id}/card",
+        data={"card_number": "", "next_url": "/requests?tab=farm&req_from=2026-12-01&req_to=2026-12-31"},
+        follow_redirects=True,
+    )
+    assert r_clear.status_code == 200
+    assert "очищена" in r_clear.text
+    s.expire_all()
+    cleared = s.get(FarmAdAccount, acct.id)
+    assert cleared.card_number == ""
+    assert cleared.card_spend is None
+    assert cleared.ecards_card_id is None
+

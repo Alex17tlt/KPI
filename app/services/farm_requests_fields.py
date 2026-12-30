@@ -426,14 +426,36 @@ def validate_creation_data(data: dict[str, Any]) -> dict[str, Any]:
     return _preserve_operator_creation_meta(data, cleaned)
 
 
+def _validate_ad_account_cards_pairs(raw_cards: Any) -> tuple[list[dict[str, str]], list[str], str]:
+    """Validate non-empty list of unique `{account_id, card_number}` pairs."""
+    if not isinstance(raw_cards, list) or not raw_cards:
+        raise ValueError("Укажите пары «ID кабинета — номер карты» для каждого созданного кабинета.")
+    pairs: list[dict[str, str]] = []
+    seen_ids: set[str] = set()
+    for item in raw_cards:
+        if not isinstance(item, dict):
+            raise ValueError("Некорректный формат пары «ID кабинета — номер карты».")
+        acct_id = validate_single_ad_account_id(item.get("account_id"))
+        key = acct_id.lower()
+        if key in seen_ids:
+            raise ValueError(f"ID кабинета {acct_id} указан дважды.")
+        seen_ids.add(key)
+        card_num = validate_card_number(item.get("card_number"))
+        pairs.append({"account_id": acct_id, "card_number": card_num})
+    ids_list = [p["account_id"] for p in pairs]
+    return pairs, ids_list, ", ".join(ids_list)
+
+
 def validate_completion_data(data: dict[str, Any]) -> dict[str, Any]:
     """Normalize and validate all mandatory operator fields on completion (standard farmer)."""
     soc_name = validate_soc_name(data.get("soc_name"))
-    ad_account_ids = validate_ad_account_ids(data.get("ad_account_ids"))
+    pairs, ids_list, ids_text = _validate_ad_account_cards_pairs(data.get("ad_account_cards"))
     cost = validate_cost(data.get("cost"))
     cleaned: dict[str, Any] = {
         "soc_name": soc_name,
-        "ad_account_ids": ad_account_ids,
+        "ad_account_ids": ids_text,
+        "ad_account_ids_list": ids_list,
+        "ad_account_cards": pairs,
         "cost": cost,
     }
     raw_result = str(data.get("result") or "").strip()
@@ -526,35 +548,20 @@ def validate_sasha_completion_data(
         if bm_id:
             cleaned["bm_id"] = bm_id[:120]
     elif request_kind in ("issue_setup", "issue_account"):
-        raw_cards = data.get("ad_account_cards")
-        if not isinstance(raw_cards, list) or not raw_cards:
-            raise ValueError("Укажите пары «ID кабинета — номер карты» для каждого созданного кабинета.")
-        pairs: list[dict[str, str]] = []
-        seen_ids: set[str] = set()
-        for item in raw_cards:
-            if not isinstance(item, dict):
-                raise ValueError("Некорректный формат пары «ID кабинета — номер карты».")
-            acct_id = validate_single_ad_account_id(item.get("account_id"))
-            key = acct_id.lower()
-            if key in seen_ids:
-                raise ValueError(f"ID кабинета {acct_id} указан дважды.")
-            seen_ids.add(key)
-            card_num = validate_card_number(item.get("card_number"))
-            pairs.append({"account_id": acct_id, "card_number": card_num})
-        ids_list = [p["account_id"] for p in pairs]
+        pairs, ids_list, ids_text = _validate_ad_account_cards_pairs(data.get("ad_account_cards"))
         if request_kind == "issue_setup":
             soc_name = validate_soc_name(data.get("soc_name"))
             bm_id = validate_bm_id(data.get("bm_id"))
             cleaned = {
                 "soc_name": soc_name,
                 "bm_id": bm_id,
-                "ad_account_ids": ", ".join(ids_list),
+                "ad_account_ids": ids_text,
                 "ad_account_ids_list": ids_list,
                 "ad_account_cards": pairs,
             }
         else:
             cleaned = {
-                "ad_account_ids": ", ".join(ids_list),
+                "ad_account_ids": ids_text,
                 "ad_account_ids_list": ids_list,
                 "ad_account_cards": pairs,
             }
@@ -696,11 +703,16 @@ def format_completion_lines(
         else:
             lines.append(f"<b>ID кабинетов:</b> {esc(str(data.get('ad_account_ids') or '—'))}")
     else:
-        lines = [
-            f"<b>Название соца:</b> {esc(str(data.get('soc_name') or '—'))}",
-            f"<b>ID рабочих аккаунтов:</b> {esc(str(data.get('ad_account_ids') or '—'))}",
-            f"<b>Cost:</b> {esc(format_cost(data.get('cost'), currency))}",
-        ]
+        lines = [f"<b>Название соца:</b> {esc(str(data.get('soc_name') or '—'))}"]
+        pairs = parse_ad_account_cards(data.get("ad_account_cards"))
+        if pairs:
+            lines.append("<b>Кабинеты и карты:</b>")
+            for pair in pairs:
+                card_part = f" — карта <code>{esc(pair['card_number'])}</code>" if pair["card_number"] else ""
+                lines.append(f"• <code>{esc(pair['account_id'])}</code>{card_part}")
+        else:
+            lines.append(f"<b>ID рабочих аккаунтов:</b> {esc(str(data.get('ad_account_ids') or '—'))}")
+        lines.append(f"<b>Cost:</b> {esc(format_cost(data.get('cost'), currency))}")
     result = str(data.get("result") or "").strip()
     if include_result and result:
         lines.append(f"<b>Результат:</b> {esc(result)}")
