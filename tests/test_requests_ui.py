@@ -103,19 +103,29 @@ def test_dur_filter():
     assert _dur(90000) == "1 д 1 ч"
 
 
-def test_requests_page_requires_login_and_works_for_other_dept_employee(ui_env):
+def test_requests_page_access_control(ui_env):
     client, _s = ui_env
     unauth = client.get("/requests", follow_redirects=False)
     assert unauth.status_code == 403
     assert "Нужна ссылка-приглашение" in unauth.text
     assert "/login?next=/requests" in unauth.text
 
-    # Employee from Finance can view /requests without seeing accounting salary/bonus
+    # Regular employee without magic link is denied and does not see the nav link
     _login(client, "fin@x.io")
+    denied = client.get("/requests?req_period=month&req_date=2026-12", follow_redirects=False)
+    assert denied.status_code == 403
+    assert "Нужна ссылка-приглашение" in denied.text
+    assert 'href="/requests"' not in denied.text
+    assert "/login?next=/requests" not in denied.text
+
+    # Viewer sees nav link and has full access without seeing accounting salary/bonus
+    client.cookies.clear()
+    _login(client, "viewer@x.io")
     resp = client.get("/requests?req_period=month&req_date=2026-12")
     assert resp.status_code == 200
     body = resp.text
-    assert "Заявки баинга" in body
+    assert 'href="/requests"' in body
+    assert "Заявки по аккаунтам (Олеся)" in body
     assert "Подробная статистика по заявкам" in body
     assert '<details class="card req-panel" id="buying-requests" open' in body
     assert "Среднее время решения" in body
@@ -136,10 +146,24 @@ def test_requests_page_requires_login_and_works_for_other_dept_employee(ui_env):
     assert "Выполнение заявок баинга" not in body
     assert "Запрошено" not in body  # no fake % fulfilled
 
-    # Viewer also has access
+    # Regular employee WITH magic link can view only the buying tab
     client.cookies.clear()
-    _login(client, "viewer@x.io")
-    assert client.get("/requests").status_code == 200
+    _login(client, "fin@x.io")
+    invited = client.get(
+        "/requests?invite=test-requests-invite-secret&req_period=month&req_date=2026-12",
+        follow_redirects=False,
+    )
+    assert invited.status_code == 303
+    assert "kpi_requests_guest" in invited.cookies
+    emp_page = client.get("/requests?req_period=month&req_date=2026-12")
+    assert emp_page.status_code == 200
+    assert "Заявки баинга" in emp_page.text
+    assert 'href="/requests"' not in emp_page.text
+    assert client.get("/requests?tab=farm", follow_redirects=False).status_code == 403
+    assert client.get("/requests?tab=dept", follow_redirects=False).status_code == 403
+    assert client.get("/requests?tab=finance", follow_redirects=False).status_code == 403
+    assert client.get("/requests/panel?req_tab=farm", follow_redirects=False).status_code == 403
+    assert client.get("/requests/panel?req_tab=dept", follow_redirects=False).status_code == 403
 
 
 def test_requests_page_filters_by_period_channel_and_handler(ui_env):
@@ -219,6 +243,12 @@ def test_user_name_lookup_handles_missing_scope_gracefully(monkeypatch):
 def test_requests_panel_endpoint_and_unresolved_block(ui_env):
     client, _s = ui_env
     _login(client, "fin@x.io")
+    assert client.get(
+        "/requests/panel?req_period=month&req_date=2026-12"
+    ).status_code == 403
+
+    client.cookies.clear()
+    _login(client, "viewer@x.io")
 
     resp = client.get(
         "/requests/panel?req_period=month&req_date=2026-12&req_base=https://evil.example&req_month=2026-12"
@@ -457,9 +487,10 @@ def test_requests_analysis_visible_to_founder_and_invite_guest_only(ui_env):
 
     client.cookies.clear()
     _login(client, "fin@x.io")
-    employee_page = client.get("/requests?req_from=2026-12-01&req_to=2026-12-16").text
-    assert "Проанализировать заявки с помощью ИИ" not in employee_page
-    assert 'id="requests-analysis"' not in employee_page
+    employee_page = client.get("/requests?req_from=2026-12-01&req_to=2026-12-16", follow_redirects=False)
+    assert employee_page.status_code == 403
+    assert "Проанализировать заявки с помощью ИИ" not in employee_page.text
+    assert 'id="requests-analysis"' not in employee_page.text
     denied = client.post("/requests/analyze", data={"req_from": "2026-12-01", "req_to": "2026-12-16"},
                          follow_redirects=False)
     assert denied.status_code == 403

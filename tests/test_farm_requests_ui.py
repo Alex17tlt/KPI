@@ -162,7 +162,7 @@ def test_unified_requests_tabs_and_dept_pages(dept_ui_env):
     assert "Операционный отдел" in r_buy.text
     assert "Финансовые заявки" in r_buy.text
 
-    r_dept = client.get("/requests?tab=dept&req_from=2026-12-01&req_to=2026-12-31")
+    r_dept = client.get("/requests?tab=farm&req_from=2026-12-01&req_to=2026-12-31")
     assert r_dept.status_code == 200
     assert "Soc Alpha" in r_dept.text
     assert "$250" in r_dept.text
@@ -176,11 +176,18 @@ def test_unified_requests_tabs_and_dept_pages(dept_ui_env):
     assert "лог" in r_dept.text
     assert "БМ+3" in r_dept.text
 
+    # Legacy tab=dept redirects to tab=farm preserving query params
+    r_redir = client.get("/requests?tab=dept&req_from=2026-12-01&req_to=2026-12-31", follow_redirects=False)
+    assert r_redir.status_code == 303
+    assert r_redir.headers["location"].startswith("/requests?")
+    assert "tab=farm" in r_redir.headers["location"]
+    assert "req_from=2026-12-01" in r_redir.headers["location"]
+
     r_fin = client.get("/requests?tab=finance")
     assert r_fin.status_code == 200
     assert "Финансовые заявки" in r_fin.text
 
-    r_panel = client.get("/requests/panel?req_tab=dept&req_from=2026-12-01&req_to=2026-12-31")
+    r_panel = client.get("/requests/panel?req_tab=farm&req_from=2026-12-01&req_to=2026-12-31")
     assert r_panel.status_code == 200
     assert 'id="farm-requests-requests"' in r_panel.text
     assert "Soc Alpha" in r_panel.text
@@ -204,7 +211,7 @@ def test_magic_link_create_read_filter_and_revoke(dept_ui_env):
 
     r_create = client.post(
         "/requests/share",
-        data={"queue_key": "farm_requests", "label": "Stakeholders", "expires_days": "30", "next_url": "/requests?tab=dept"},
+        data={"queue_key": "farm_requests", "label": "Stakeholders", "expires_days": "30", "next_url": "/requests?tab=farm"},
         follow_redirects=True,
     )
     assert r_create.status_code == 200
@@ -234,7 +241,7 @@ def test_magic_link_create_read_filter_and_revoke(dept_ui_env):
     _login(client)
     link_row = s.query(RequestShareLink).first()
     assert link_row is not None
-    client.post(f"/requests/share/{link_row.id}/revoke", data={"next_url": "/requests?tab=dept"})
+    client.post(f"/requests/share/{link_row.id}/revoke", data={"next_url": "/requests?tab=farm"})
 
     client.post("/logout")
     r_dead = client.get(f"/s/requests/{token}")
@@ -245,7 +252,7 @@ def test_magic_link_available_on_all_tabs_and_buying_share_works(dept_ui_env):
     client, _s, _dept = dept_ui_env
     _login(client)
 
-    for url in ("/requests", "/requests?tab=dept", "/requests?tab=finance"):
+    for url in ("/requests", "/requests?tab=farm", "/requests?tab=finance"):
         resp = client.get(url)
         assert resp.status_code == 200
         assert "Публичная ссылка для просмотра (magic link)" in resp.text
@@ -324,7 +331,7 @@ def test_farmer_filter_lifecycle_and_ad_accounts_ledger(dept_ui_env, monkeypatch
     s.commit()
 
     _login(client)
-    r = client.get("/requests?tab=dept&req_from=2026-12-01&req_to=2026-12-31")
+    r = client.get("/requests?tab=farm&req_from=2026-12-01&req_to=2026-12-31")
     assert r.status_code == 200
     assert "По фармерам" in r.text
     assert "Саша" in r.text
@@ -336,7 +343,7 @@ def test_farmer_filter_lifecycle_and_ad_accounts_ledger(dept_ui_env, monkeypatch
     assert "$45" in r.text
 
     # Filter by farmer (Sasha) + account search
-    r_op = client.get("/requests?tab=dept&req_from=2026-12-01&req_to=2026-12-31&dr_op=88&dr_kind=issue_setup&dr_acct_q=777")
+    r_op = client.get("/requests?tab=farm&req_from=2026-12-01&req_to=2026-12-31&dr_op=88&dr_kind=issue_setup&dr_acct_q=777")
     assert r_op.status_code == 200
     assert "SASHA-777" in r_op.text
     assert "Soc Alpha" not in r_op.text
@@ -344,7 +351,7 @@ def test_farmer_filter_lifecycle_and_ad_accounts_ledger(dept_ui_env, monkeypatch
     # Magic link view also renders the ledger and filters
     r_create = client.post(
         "/requests/share",
-        data={"queue_key": "farm_requests", "label": "Full", "expires_days": "30", "next_url": "/requests?tab=dept"},
+        data={"queue_key": "farm_requests", "label": "Full", "expires_days": "30", "next_url": "/requests?tab=farm"},
         follow_redirects=True,
     )
     marker = 'value="http://localhost:8000/s/requests/'
@@ -358,3 +365,119 @@ def test_farmer_filter_lifecycle_and_ad_accounts_ledger(dept_ui_env, monkeypatch
     assert "SASHA-777" in r_pub.text
     assert "Реестр рекламных кабинетов" in r_pub.text
     assert "По фармерам" in r_pub.text
+
+
+def test_personal_share_link_scopes_data_and_hides_internal_fields(dept_ui_env):
+    from app.models import FarmAdAccount
+    from app.routers.requests_share import list_active_share_links
+    from app.security import new_token
+
+    client, s, dept = dept_ui_env
+    t_a = datetime(2026, 12, 18, 10, 0, tzinfo=timezone.utc).timestamp()
+    t_b = datetime(2026, 12, 18, 11, 0, tzinfo=timezone.utc).timestamp()
+
+    req_a = FarmRequest(
+        queue_key="farm_requests", department_id=dept.id, status="done", request_kind="issue_account",
+        requester_tg_id="101", requester_tg_chat_id="101", requester_name="Alice",
+        operator_tg_id="99", operator_name="Егор",
+        tag="alice-tag", consumable_type="avtik", priority="normal",
+        ad_accounts_count=1, cost=42.5,
+        creation_data_json={"request_kind": "issue_account", "tag": "alice-tag", "ad_accounts_count": 1},
+        completion_data_json={"soc_name": "Alice King", "bm_id": "BM-ALICE", "ad_account_ids": "ACT-ALICE-1"},
+        created_at=t_a, taken_at=t_a + 60, resolved_at=t_a + 600, updated_at=t_a + 600,
+    )
+    req_b = FarmRequest(
+        queue_key="farm_requests", department_id=dept.id, status="done", request_kind="issue_account",
+        requester_tg_id="202", requester_tg_chat_id="202", requester_name="Bob",
+        operator_tg_id="88", operator_name="Саша",
+        tag="bob-secret-tag", consumable_type="log", priority="normal",
+        ad_accounts_count=1, cost=999.0,
+        creation_data_json={"request_kind": "issue_account", "tag": "bob-secret-tag", "ad_accounts_count": 1},
+        completion_data_json={"soc_name": "Bob King", "bm_id": "BM-BOB", "ad_account_ids": "ACT-BOB-9"},
+        created_at=t_b, taken_at=t_b + 60, resolved_at=t_b + 600, updated_at=t_b + 600,
+    )
+    s.add_all([req_a, req_b])
+    s.flush()
+    s.add_all([
+        FarmAdAccount(
+            account_id="ACT-ALICE-1", request_id=req_a.id,
+            social_name="Alice King", bm_id="BM-ALICE",
+            requester_tg_id="101", requester_name="Alice", requester_tag="alice-tag",
+            operator_tg_id="99", operator_name="Егор",
+            status="active", spend=500.25, farm_spend=77.77, spend_currency="$",
+            nocodb_sync_status="failed", nocodb_sync_error="SECRET_SYNC_ERR",
+            issued_at=t_a + 600, updated_at=t_a + 600,
+        ),
+        FarmAdAccount(
+            account_id="ACT-BOB-9", request_id=req_b.id,
+            social_name="Bob King", bm_id="BM-BOB",
+            requester_tg_id="202", requester_name="Bob", requester_tag="bob-secret-tag",
+            operator_tg_id="88", operator_name="Саша",
+            status="banned", spend=8888.0, farm_spend=1234.0, spend_currency="$",
+            nocodb_sync_status="synced",
+            issued_at=t_b + 600, updated_at=t_b + 600,
+        ),
+    ])
+    raw_token, token_hash = new_token()
+    s.add(RequestShareLink(
+        queue_key="farm_requests",
+        requester_tg_id="101",
+        label="Личная статистика: Alice",
+        token_hash=token_hash,
+        token_raw=raw_token,
+        expires_at=None,
+    ))
+    s.commit()
+
+    # Personal links must not show up in founder stakeholder list
+    assert all(ln.requester_tg_id is None for ln in list_active_share_links(s, "farm_requests"))
+
+    # Even if Alice passes Bob's tag/operator/account ID in query params, she sees only her own data
+    r_page = client.get(
+        f"/s/requests/{raw_token}?req_from=2026-12-01&req_to=2026-12-31"
+        "&dr_tag=bob-secret-tag&dr_op=88&dr_acct_q=ACT-BOB-9"
+    )
+    assert r_page.status_code == 200
+    body = r_page.text
+    assert "Мои фарм-заявки" in body
+    assert "Последние 3 месяца" in body
+    assert "Bob" not in body
+    assert "bob-secret-tag" not in body
+    assert "8888" not in body
+    assert "999" not in body
+    # ACT-BOB-9 may be echoed in the search input/hint, but must never appear as a table row
+    ledger_html = body.split('id="farm-ad-accounts-ledger"', 1)[1]
+    assert "<td>" not in ledger_html or "ACT-BOB-9" not in ledger_html.split("<table", 1)[1]
+    assert "Выданных рекламных кабинетов пока нет" in ledger_html
+    # Internal fields must be hidden
+    assert "Спенд фарм" not in body
+    assert "77.77" not in body
+    assert "По фармерам" not in body
+    assert "По тэгам" not in body
+    assert "Медиана времени решения" not in body
+    assert "NocoDB" not in body
+    assert "SECRET_SYNC_ERR" not in body
+    assert "Публичная ссылка" not in body
+
+    # Without the bogus account filter, Alice sees her own request, cost, ad account, and buyer spend
+    r_own = client.get(f"/s/requests/{raw_token}?req_from=2026-12-01&req_to=2026-12-31")
+    assert r_own.status_code == 200
+    own_body = r_own.text
+    assert "ACT-ALICE-1" in own_body
+    assert "Alice King" in own_body
+    assert "BM-ALICE" in own_body
+    assert "$42.5" in own_body
+    assert "$500.25" in own_body
+    assert "ACT-BOB-9" not in own_body
+    assert "77.77" not in own_body
+
+    # Same scoping applies on /panel endpoint
+    r_panel = client.get(
+        f"/s/requests/{raw_token}/panel?req_from=2026-12-01&req_to=2026-12-31&dr_tag=bob-secret-tag"
+    )
+    assert r_panel.status_code == 200
+    assert "ACT-ALICE-1" in r_panel.text
+    assert "ACT-BOB-9" not in r_panel.text
+    assert "Спенд фарм" not in r_panel.text
+    assert "По фармерам" not in r_panel.text
+

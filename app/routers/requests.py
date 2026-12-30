@@ -1,5 +1,6 @@
 """Unified requests overview with tabs (buying, dept, finance), guest invite, AI analysis, and partial endpoint."""
 import re
+from urllib.parse import urlencode
 
 from fastapi import APIRouter, Depends, Form, Request
 from fastapi.responses import RedirectResponse
@@ -30,7 +31,7 @@ from app.web import render, templates
 router = APIRouter()
 _SAFE_BASE_RE = re.compile(r"^(?:/requests|/(?:d|w)/[a-z0-9-]+)$")
 _SAFE_MONTH_RE = re.compile(r"^\d{4}-(0[1-9]|1[0-2])$")
-_VALID_TABS = ("buying", "dept", "finance")
+_VALID_TABS = ("buying", "farm", "finance")
 
 
 def _dept_tab_label(db: Session) -> str:
@@ -43,7 +44,7 @@ def _dept_tab_label(db: Session) -> str:
 def _source_tabs(db: Session) -> list[dict[str, str]]:
     return [
         {"key": "buying", "label": "Заявки по аккаунтам (Олеся)"},
-        {"key": "dept", "label": _dept_tab_label(db)},
+        {"key": "farm", "label": _dept_tab_label(db)},
         {"key": "finance", "label": "Финансовые заявки"},
     ]
 
@@ -56,22 +57,26 @@ def _invite_limited(request: Request) -> bool:
     return limiter.blocked(f"requests-invite:{_client_ip(request)}", limit=20, window=900)
 
 
-def _deny_guest(request: Request, *, as_page: bool):
+def _has_full_requests_access(user: User | None) -> bool:
+    return user is not None and (user.is_founder or user.role == "viewer")
+
+
+def _deny_guest(request: Request, user: User | None, *, as_page: bool):
     if as_page and requests_invite_enabled():
         return render(request, "requests_invite.html", status_code=403)
-    if not requests_invite_enabled():
+    if user is None and not requests_invite_enabled():
         raise LoginRequired()
     raise Forbidden()
 
 
 def _ensure_requests_access(request: Request, user: User | None, *, as_page: bool):
-    """Allow logged-in users, or guests who arrived via the invite link."""
-    if user is not None:
+    """Allow founders/viewers directly; employees and guests need the magic link."""
+    if _has_full_requests_access(user):
         return None
     invite = request.query_params.get(REQUESTS_INVITE_PARAM)
     if invite:
         if _invite_limited(request):
-            return _deny_guest(request, as_page=as_page)
+            return _deny_guest(request, user, as_page=as_page)
         if requests_invite_matches(invite):
             limiter.reset(f"requests-invite:{_client_ip(request)}")
             if as_page:
@@ -80,14 +85,14 @@ def _ensure_requests_access(request: Request, user: User | None, *, as_page: boo
                 return redirect
             return None
         limiter.hit(f"requests-invite:{_client_ip(request)}")
-        return _deny_guest(request, as_page=as_page)
+        return _deny_guest(request, user, as_page=as_page)
     if has_requests_guest_access(request):
         return None
-    return _deny_guest(request, as_page=as_page)
+    return _deny_guest(request, user, as_page=as_page)
 
 
 def can_analyze_requests(request: Request, user: User | None) -> bool:
-    if user is not None:
+    if _has_full_requests_access(user):
         return user.is_founder
     return has_requests_guest_access(request)
 
@@ -145,20 +150,27 @@ def requests_overview(
     if denied is not None:
         return denied
 
+    full_access = _has_full_requests_access(user)
+    if tab == "dept":
+        if not full_access:
+            raise Forbidden() if user is not None else LoginRequired()
+        params = [(k, "farm" if k == "tab" else v) for k, v in request.query_params.multi_items()]
+        return RedirectResponse(f"/requests?{urlencode(params)}", status_code=303)
+
     active_tab = tab if tab in _VALID_TABS else "buying"
-    # Buying-requests invite guests only have access to the buying tab.
-    if user is None and active_tab != "buying":
-        raise LoginRequired()
+    # Buying-requests invite guests (including employees using the magic link) only have access to the buying tab.
+    if not full_access and active_tab != "buying":
+        raise Forbidden() if user is not None else LoginRequired()
 
     ctx: dict = {
         "active_tab": active_tab,
-        "source_tabs": _source_tabs(db) if user is not None else [{"key": "buying", "label": "Заявки баинга"}],
+        "source_tabs": _source_tabs(db) if full_access else [{"key": "buying", "label": "Заявки баинга"}],
         "requests_view": None,
         "farm_requests_view": None,
         "farm_requests_title": _dept_tab_label(db),
         "share_links": [],
         "share_base_url": settings.BASE_URL,
-        "created_share_url": request.session.pop("created_share_url", None) if user is not None else None,
+        "created_share_url": request.session.pop("created_share_url", None) if full_access else None,
     }
     if active_tab == "buying":
         requests_view = _requests_view(
@@ -172,7 +184,7 @@ def requests_overview(
             )
         if user is not None and user.is_founder:
             ctx["share_links"] = list_active_share_links(db, "buying")
-    elif active_tab == "dept":
+    elif active_tab == "farm":
         qk = settings.FARM_REQUESTS_QUEUE_KEY
         ctx["farm_requests_view"] = build_farm_requests_view(
             db,
@@ -291,8 +303,8 @@ def requests_panel(
         return denied
     safe_base = req_base if _SAFE_BASE_RE.match(req_base or "") else "/requests"
     safe_month = req_month if _SAFE_MONTH_RE.match(req_month or "") else ""
-    if req_tab == "dept":
-        if user is None:
+    if req_tab in ("farm", "dept"):
+        if not _has_full_requests_access(user):
             raise Forbidden()
         qk = settings.FARM_REQUESTS_QUEUE_KEY
         view = build_farm_requests_view(
@@ -319,7 +331,7 @@ def requests_panel(
                 "farm_requests_title": _dept_tab_label(db),
                 "req_base": safe_base,
                 "req_month": safe_month,
-                "req_tab": "dept" if safe_base == "/requests" else "",
+                "req_tab": "farm" if safe_base == "/requests" else "",
                 "req_panel_url": "/requests/panel",
                 "user": user,
                 "share_links": list_active_share_links(db, qk) if user.is_founder else [],

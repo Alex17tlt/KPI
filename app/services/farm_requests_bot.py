@@ -19,7 +19,16 @@ from sqlalchemy.orm import Session
 
 from app.config import settings
 from app.db import SessionLocal
-from app.models import Department, FarmRequest, FarmRequestTgSession, FarmRequestTgUser, FarmSocialAccount
+from app.engine.calendar import parse_ts, utcnow
+from app.models import (
+    Department,
+    FarmRequest,
+    FarmRequestTgSession,
+    FarmRequestTgUser,
+    FarmSocialAccount,
+    RequestShareLink,
+)
+from app.security import new_token
 from app.services import nocodb_sync
 from app.services.farm_accounts import find_requester_socials, record_issued_assets
 from app.services.farm_requests_fields import (
@@ -64,6 +73,7 @@ _TERMINAL_STATUSES = ("done", "cancelled")
 
 _CB_MENU_CREATE = "dr:menu:create"
 _CB_MENU_MINE = "dr:menu:mine"
+_CB_MENU_MY_STATS = "dr:menu:my_stats"
 _CB_MENU_ACTIVE = "dr:menu:active"
 _CB_MENU_CHANGE_TAG = "dr:menu:tag"
 _CB_MENU_CHANGE_OP = "dr:menu:op"
@@ -589,6 +599,7 @@ def _main_menu_markup(session: Session, tg_user_id: str) -> dict[str, Any]:
     rows = [
         [{"text": "➕ Создать заявку", "callback_data": _CB_MENU_CREATE}],
         [{"text": "📋 Мои заявки", "callback_data": _CB_MENU_MINE}],
+        [{"text": "📊 Моя статистика", "callback_data": _CB_MENU_MY_STATS}],
     ]
     if _is_operator(tg_user_id):
         rows.append([{"text": "🗂 Активные заявки", "callback_data": _CB_MENU_ACTIVE}])
@@ -1558,6 +1569,43 @@ def _handle_text_message(session: Session, message: dict[str, Any]) -> None:
         _finish_cancellation(session, req_id, tg_user_id, text, chat_id)
 
 
+def _get_or_create_personal_share_link(
+    session: Session,
+    tg_user_id: str,
+    requester_name: str,
+) -> RequestShareLink:
+    now = utcnow()
+    existing = list(
+        session.scalars(
+            select(RequestShareLink)
+            .where(
+                RequestShareLink.queue_key == settings.FARM_REQUESTS_QUEUE_KEY,
+                RequestShareLink.requester_tg_id == tg_user_id,
+                RequestShareLink.revoked_at.is_(None),
+            )
+            .order_by(RequestShareLink.id.desc())
+        )
+    )
+    for row in existing:
+        if row.token_raw and (not row.expires_at or parse_ts(row.expires_at) > now):
+            return row
+
+    raw_token, token_hash = new_token()
+    clean_name = (requester_name or "").strip()[:150] or tg_user_id
+    link = RequestShareLink(
+        queue_key=settings.FARM_REQUESTS_QUEUE_KEY,
+        requester_tg_id=tg_user_id,
+        label=f"Личная статистика: {clean_name}"[:200],
+        token_hash=token_hash,
+        token_raw=raw_token,
+        expires_at=None,
+    )
+    session.add(link)
+    session.commit()
+    session.refresh(link)
+    return link
+
+
 def _handle_callback(session: Session, cb: dict[str, Any]) -> None:
     cb_id = str(cb.get("id") or "")
     data = str(cb.get("data") or "")
@@ -1576,6 +1624,24 @@ def _handle_callback(session: Session, cb: dict[str, Any]) -> None:
     if data == _CB_MENU_MINE:
         _answer_callback(cb_id)
         _list_requests_message(session, chat_id, tg_user_id=tg_user_id, active_only=False)
+        return
+
+    if data == _CB_MENU_MY_STATS:
+        base_url = (settings.BASE_URL or "").strip().rstrip("/")
+        if not base_url:
+            _answer_callback(cb_id, "Веб-ссылка пока не настроена (BASE_URL).", show_alert=True)
+            return
+        _answer_callback(cb_id)
+        link = _get_or_create_personal_share_link(session, tg_user_id, user_name)
+        url = f"{base_url}/s/requests/{link.token_raw}"
+        _send_message(
+            chat_id,
+            "<b>Ваша личная статистика фарм-заявок</b>\n"
+            "По этой ссылке видны только ваши заявки, их стоимость, выданные кабинеты и спенд баера:\n"
+            f'<a href="{html.escape(url, quote=True)}">{html.escape(url)}</a>\n\n'
+            "<i>Не пересылайте ссылку другим — она открывает доступ только к вашим данным.</i>",
+            reply_markup=_main_menu_markup(session, tg_user_id),
+        )
         return
 
     if data == _CB_MENU_ACTIVE:

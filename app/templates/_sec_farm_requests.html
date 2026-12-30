@@ -3,8 +3,9 @@
 {% set panel_url = req_panel_url | default('/requests/panel') %}
 {% set st = dv.stats %}
 {% set shared = is_shared | default(false) %}
+{% set personal = dv.personal_view | default(false) %}
 {% macro dq_url(date_from=dv.date_from, date_to=dv.date_to, status=dv.status, cons=dv.consumable_type, prio=dv.priority, tag=dv.tag, op=dv.operator, kind=dv.request_kind, acct_q=dv.acct_q) -%}
-  {{- base -}}?{%- if req_tab %}tab={{ req_tab | urlencode }}&amp;{% endif %}{%- if req_month %}month={{ req_month | urlencode }}&amp;{% endif -%}req_from={{ date_from | urlencode }}&amp;req_to={{ date_to | urlencode }}{% if status %}&amp;dr_status={{ status | urlencode }}{% endif %}{% if cons %}&amp;dr_cons={{ cons | urlencode }}{% endif %}{% if prio %}&amp;dr_prio={{ prio | urlencode }}{% endif %}{% if tag %}&amp;dr_tag={{ tag | urlencode }}{% endif %}{% if op %}&amp;dr_op={{ op | urlencode }}{% endif %}{% if kind %}&amp;dr_kind={{ kind | urlencode }}{% endif %}{% if acct_q %}&amp;dr_acct_q={{ acct_q | urlencode }}{% endif %}
+  {{- base -}}?{%- if req_tab %}tab={{ req_tab | urlencode }}&amp;{% endif %}{%- if req_month %}month={{ req_month | urlencode }}&amp;{% endif -%}req_from={{ date_from | urlencode }}&amp;req_to={{ date_to | urlencode }}{% if status %}&amp;dr_status={{ status | urlencode }}{% endif %}{% if cons %}&amp;dr_cons={{ cons | urlencode }}{% endif %}{% if prio %}&amp;dr_prio={{ prio | urlencode }}{% endif %}{% if not personal and tag %}&amp;dr_tag={{ tag | urlencode }}{% endif %}{% if not personal and op %}&amp;dr_op={{ op | urlencode }}{% endif %}{% if kind %}&amp;dr_kind={{ kind | urlencode }}{% endif %}{% if acct_q %}&amp;dr_acct_q={{ acct_q | urlencode }}{% endif %}
 {%- endmacro %}
 
 <details class="card req-panel" id="farm-requests-requests" aria-labelledby="farm-requests-panel-title"
@@ -44,6 +45,7 @@
         <a class="req-tab" href="{{ dq_url(date_from=dv.today, date_to=dv.today) }}">Сегодня</a>
         <a class="req-tab" href="{{ dq_url(date_from=dv.week_from, date_to=dv.week_to) }}">Эта неделя</a>
         <a class="req-tab" href="{{ dq_url(date_from=dv.month_from, date_to=dv.month_to) }}">Этот месяц</a>
+        {% if personal %}<a class="req-tab" href="{{ dq_url(date_from=dv.days90_from, date_to=dv.days90_to) }}">Последние 3 месяца</a>{% endif %}
       </div>
 
       <select name="dr_status" aria-label="Статус" onchange="this.form.submit()">
@@ -67,12 +69,14 @@
         {% endfor %}
       </select>
 
+      {% if not personal %}
       <select name="dr_op" aria-label="Фармер" onchange="this.form.submit()">
         <option value="">Все фармеры</option>
         {% for op_id, op_label in dv.operator_options %}
         <option value="{{ op_id }}"{{ ' selected' if op_id == dv.operator }}>{{ op_label }}</option>
         {% endfor %}
       </select>
+      {% endif %}
 
       <select name="dr_kind" aria-label="Тип заявки" onchange="this.form.submit()">
         <option value="">Все типы заявок</option>
@@ -81,12 +85,14 @@
         {% endfor %}
       </select>
 
+      {% if not personal %}
       <select name="dr_tag" aria-label="Тэг" onchange="this.form.submit()">
         <option value="">Все тэги</option>
         {% for t in dv.tag_options %}
         <option value="{{ t }}"{{ ' selected' if t == dv.tag }}>{{ t }}</option>
         {% endfor %}
       </select>
+      {% endif %}
       {% if dv.acct_q %}<input type="hidden" name="dr_acct_q" value="{{ dv.acct_q }}">{% endif %}
     </form>
 
@@ -95,8 +101,10 @@
       <div class="stat-main"><b>{{ st.done_count }}</b><span>Завершено за период</span></div>
       <div><b>{{ st.total_accounts }}</b><span>Выдано аккаунтов</span></div>
       <div><b>{{ st.total_cost_label }}</b><span>Общий cost{% if st.avg_cost_per_account is not none %} · {{ st.avg_cost_per_account_label }}/акк.{% endif %}</span></div>
+      {% if not personal %}
       <div><b>{{ st.median_take_seconds | dur }}</b><span>Как быстро заявка берется в работу (в среднем)</span></div>
       <div><b>{{ st.median_resolution_seconds | dur }}</b><span>Как быстро заявка решается (в среднем)</span></div>
+      {% endif %}
       <a class="req-stat-link" href="#farm-requests-unresolved-requests">
         <b>{{ st.open_count }}</b>
         <span>Открыто сейчас{% if st.urgent_open_count %} ({{ st.urgent_open_count }} срочн.){% endif %}</span>
@@ -133,6 +141,7 @@
         </div>
       </figure>
 
+      {% if not personal and dv.speed_chart %}
       {% set sc = dv.speed_chart %}
       <figure class="req-chart-card">
         <div class="req-chart-head">
@@ -161,9 +170,11 @@
           {% if not sc.has_data %}<p class="req-empty-note muted small">Нет завершённых заявок за выбранный период.</p>{% endif %}
         </div>
       </figure>
+      {% endif %}
     </div>
 
     <div class="req-breakdowns">
+      {% if not personal %}
       <div class="req-breakdown-card">
         <h3>По фармерам</h3>
         {% if dv.by_operator %}
@@ -180,6 +191,7 @@
         </ul>
         {% else %}<p class="muted small">Нет данных за этот период.</p>{% endif %}
       </div>
+      {% endif %}
 
       <div class="req-breakdown-card">
         <h3>По виду рабочего аккаунта</h3>
@@ -215,6 +227,7 @@
         {% else %}<p class="muted small">Нет данных за этот период.</p>{% endif %}
       </div>
 
+      {% if not personal %}
       <div class="req-breakdown-card">
         <h3>По тэгам</h3>
         {% if dv.by_tag %}
@@ -231,6 +244,7 @@
         </ul>
         {% else %}<p class="muted small">Нет данных за этот период.</p>{% endif %}
       </div>
+      {% endif %}
 
       <div class="req-breakdown-card">
         <h3>По статусу</h3>
@@ -270,17 +284,17 @@
                 <th>#</th>
                 <th>Создана</th>
                 <th class="num">Возраст</th>
-                <th>Фармер</th>
+                {% if not personal %}<th>Фармер</th>{% endif %}
                 <th>Тип</th>
                 <th>Приоритет</th>
                 <th>Статус</th>
-                <th>Тэг</th>
+                {% if not personal %}<th>Тэг</th>{% endif %}
                 <th>Соц</th>
                 <th>БМ</th>
                 <th>Аккаунт</th>
                 <th class="num">Кол-во</th>
                 <th>TZ &amp; валюта</th>
-                <th>Автор</th>
+                {% if not personal %}<th>Автор</th>{% endif %}
               </tr>
             </thead>
             <tbody>
@@ -289,19 +303,19 @@
                 <td class="req-nowrap">#{{ r.id }}</td>
                 <td class="req-nowrap">{{ r.created_full_label }}</td>
                 <td class="num req-nowrap">{{ r.age_seconds | dur }}</td>
-                <td class="req-nowrap">{{ r.operator_name }}</td>
+                {% if not personal %}<td class="req-nowrap">{{ r.operator_name }}</td>{% endif %}
                 <td class="req-nowrap">{{ r.request_kind_label }}</td>
                 <td class="req-nowrap">
                   <span class="vstate {{ 'vstate-bad' if r.is_urgent else '' }}">{{ 'Срочный' if r.is_urgent else 'Обычный' }}</span>
                 </td>
                 <td class="req-nowrap"><span class="vstate {{ 'vstate-warn' if r.status == 'in_progress' else '' }}">{{ r.status_label }}</span></td>
-                <td class="req-nowrap">{{ r.tag }}</td>
+                {% if not personal %}<td class="req-nowrap">{{ r.tag }}</td>{% endif %}
                 <td class="req-text-cell">{% if r.needs_new_soc %}<span class="vstate vstate-warn">Новый соц</span>{% else %}{{ r.soc_display }}{% endif %}</td>
                 <td class="req-text-cell">{% if r.needs_new_bm %}<span class="vstate vstate-warn">Новый БМ</span>{% else %}{{ r.bm_display }}{% endif %}</td>
                 <td class="req-nowrap">{{ r.consumable_label }}</td>
                 <td class="num req-nowrap">{{ r.ad_accounts_count }}</td>
                 <td class="req-nowrap">{{ r.tz_currency or '—' }}</td>
-                <td class="req-nowrap">{{ r.requester_name }}</td>
+                {% if not personal %}<td class="req-nowrap">{{ r.requester_name }}</td>{% endif %}
               </tr>
             {% endfor %}
             </tbody>
@@ -311,7 +325,7 @@
       </div>
     </details>
 
-    <details class="req-recent-fold" id="farm-requests-recent-requests">
+    <details class="req-recent-fold" id="farm-requests-recent-requests"{{ ' open' if personal }}>
       <summary>Последние заявки <span class="muted">({{ dv.recent | length }})</span></summary>
       {% if dv.recent %}
       <div class="scroll">
@@ -322,10 +336,10 @@
               <th>Создана</th>
               <th>Взята</th>
               <th>Завершена</th>
-              <th>Фармер</th>
+              {% if not personal %}<th>Фармер</th>{% endif %}
               <th>Тип</th>
               <th>Приоритет</th>
-              <th>Тэг / Автор</th>
+              {% if not personal %}<th>Тэг / Автор</th>{% endif %}
               <th>Соц (запрос)</th>
               <th>БМ</th>
               <th>Аккаунт</th>
@@ -349,12 +363,12 @@
               <td class="req-nowrap">{{ r.created_full_label }}</td>
               <td class="req-nowrap">{{ r.taken_label }}</td>
               <td class="req-nowrap">{{ r.resolved_label }}</td>
-              <td class="req-nowrap">{{ r.operator_name }}</td>
+              {% if not personal %}<td class="req-nowrap">{{ r.operator_name }}</td>{% endif %}
               <td class="req-nowrap">{{ r.request_kind_label }}</td>
               <td class="req-nowrap">
                 <span class="vstate {{ 'vstate-bad' if r.is_urgent else '' }}">{{ r.priority_label }}</span>
               </td>
-              <td class="req-nowrap">{{ r.tag }}<div class="muted small">{{ r.requester_name }}</div></td>
+              {% if not personal %}<td class="req-nowrap">{{ r.tag }}<div class="muted small">{{ r.requester_name }}</div></td>{% endif %}
               <td class="req-text-cell">{% if r.needs_new_soc %}Нужен новый соц{% else %}{{ r.soc_display }}{% endif %}</td>
               <td class="req-text-cell">{% if r.needs_new_bm %}Нужен новый БМ{% else %}{{ r.bm_display }}{% endif %}</td>
               <td class="req-nowrap">{{ r.consumable_label }}</td>
@@ -386,7 +400,7 @@
     </details>
 
     {% set av = dv.ad_accounts_view %}
-    <details class="req-recent-fold" id="farm-ad-accounts-ledger"{{ ' open' if dv.acct_q }}>
+    <details class="req-recent-fold" id="farm-ad-accounts-ledger"{{ ' open' if dv.acct_q or personal }}>
       <summary>Реестр рекламных кабинетов <span class="muted">({{ av.total }})</span></summary>
       <div class="req-panel-body">
         <div class="stats req-stats">
@@ -394,8 +408,10 @@
           <div><b>{{ av.active_count }}</b><span>Активны</span></div>
           <div><b>{{ av.banned_count }}</b><span>В бане</span></div>
           <div><b>{{ av.total_spend_label }}</b><span>Спенд баер</span></div>
+          {% if not personal %}
           <div><b>{{ av.total_farm_spend_label }}</b><span>Спенд фарм</span></div>
           <div><b>{{ av.pending_sync_count }}{% if av.failed_sync_count %} ({{ av.failed_sync_count }} ош.){% endif %}</b><span>Ожидают NocoDB</span></div>
+          {% endif %}
         </div>
 
         <form method="get" action="{{ base }}" class="req-filters" aria-label="Поиск рекламного кабинета">
@@ -406,10 +422,10 @@
           {% if dv.status %}<input type="hidden" name="dr_status" value="{{ dv.status }}">{% endif %}
           {% if dv.consumable_type %}<input type="hidden" name="dr_cons" value="{{ dv.consumable_type }}">{% endif %}
           {% if dv.priority %}<input type="hidden" name="dr_prio" value="{{ dv.priority }}">{% endif %}
-          {% if dv.tag %}<input type="hidden" name="dr_tag" value="{{ dv.tag }}">{% endif %}
-          {% if dv.operator %}<input type="hidden" name="dr_op" value="{{ dv.operator }}">{% endif %}
+          {% if not personal and dv.tag %}<input type="hidden" name="dr_tag" value="{{ dv.tag }}">{% endif %}
+          {% if not personal and dv.operator %}<input type="hidden" name="dr_op" value="{{ dv.operator }}">{% endif %}
           {% if dv.request_kind %}<input type="hidden" name="dr_kind" value="{{ dv.request_kind }}">{% endif %}
-          <input type="search" name="dr_acct_q" value="{{ dv.acct_q }}" placeholder="Поиск по ID кабинета, соцу, БМ, тэгу…" aria-label="Поиск по ID кабинета">
+          <input type="search" name="dr_acct_q" value="{{ dv.acct_q }}" placeholder="{{ 'Поиск по ID кабинета, соцу, БМ…' if personal else 'Поиск по ID кабинета, соцу, БМ, тэгу…' }}" aria-label="Поиск по ID кабинета">
           <button type="submit" class="btn">Найти</button>
           {% if dv.acct_q %}<a class="btn" href="{{ dq_url(acct_q='') }}">Сбросить</a>{% endif %}
         </form>
@@ -422,14 +438,16 @@
                 <th>ID кабинета</th>
                 <th>Статус</th>
                 <th class="num">Спенд баер</th>
-                <th class="num">Спенд фарм</th>
+                {% if not personal %}<th class="num">Спенд фарм</th>{% endif %}
                 <th>Соц (Кинг)</th>
                 <th>БМ ID</th>
+                {% if not personal %}
                 <th>Тэг / Автор</th>
                 <th>Фармер</th>
+                {% endif %}
                 <th>Заявка #</th>
                 <th>Дата выдачи</th>
-                <th>NocoDB</th>
+                {% if not personal %}<th>NocoDB</th>{% endif %}
               </tr>
             </thead>
             <tbody>
@@ -438,16 +456,19 @@
                 <td class="req-nowrap"><b>{{ a.account_id }}</b></td>
                 <td class="req-nowrap">
                   <span class="vstate {{ 'vstate-bad' if a.status == 'banned' else ('vstate-good' if a.status == 'active' else ('vstate-warn' if a.status == 'unban_requested' else '')) }}">{{ a.status_label }}</span>
-                  {% if a.nocodb_raw_status and a.nocodb_raw_status != a.status_label %}<div class="muted small">{{ a.nocodb_raw_status }}</div>{% endif %}
+                  {% if not personal and a.nocodb_raw_status and a.nocodb_raw_status != a.status_label %}<div class="muted small">{{ a.nocodb_raw_status }}</div>{% endif %}
                 </td>
                 <td class="num req-nowrap">{{ a.spend_label }}</td>
-                <td class="num req-nowrap">{{ a.farm_spend_label }}</td>
+                {% if not personal %}<td class="num req-nowrap">{{ a.farm_spend_label }}</td>{% endif %}
                 <td class="req-text-cell">{{ a.social_name }}</td>
                 <td class="req-nowrap">{{ a.bm_id }}</td>
+                {% if not personal %}
                 <td class="req-nowrap">{{ a.requester_tag }}<div class="muted small">{{ a.requester_name }}</div></td>
                 <td class="req-nowrap">{{ a.operator_name }}</td>
+                {% endif %}
                 <td class="req-nowrap">{% if a.request_id %}#{{ a.request_id }}{% else %}—{% endif %}</td>
                 <td class="req-nowrap">{{ a.issued_label }}</td>
+                {% if not personal %}
                 <td class="req-nowrap">
                   {% if a.nocodb_sync_status == 'synced' %}
                     <span class="vstate vstate-good">OK</span>
@@ -460,18 +481,23 @@
                     <span class="muted small">—</span>
                   {% endif %}
                 </td>
+                {% endif %}
               </tr>
             {% endfor %}
             </tbody>
           </table>
         </div>
         {% else %}<p class="muted small">Выданных рекламных кабинетов пока нет{% if dv.acct_q %} по запросу «{{ dv.acct_q }}»{% endif %}.</p>{% endif %}
+        {% if not personal %}
         {% if not av.nocodb_enabled %}<p class="muted small">Синхронизация NocoDB не настроена (укажите <code>NOCODB_API_TOKEN</code> в <code>.env</code>).</p>{% elif not av.nocodb_push_enabled %}<p class="muted small">Автоматическая запись в NocoDB выключена (<code>NOCODB_PUSH_ENABLED=false</code>) — работает только чтение спенда и статусов.</p>{% endif %}
+        {% endif %}
       </div>
     </details>
 
+    {% if not personal %}
     {% set share_queue_key = dv.queue_key %}
     {% set share_next_url = base ~ ('?tab=' ~ req_tab if req_tab else '') %}
     {% include "_sec_requests_share.html" %}
+    {% endif %}
   </div>
 </details>

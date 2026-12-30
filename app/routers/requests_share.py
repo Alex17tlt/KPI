@@ -33,7 +33,11 @@ def list_active_share_links(db: Session, queue_key: str) -> list[RequestShareLin
     rows = list(
         db.scalars(
             select(RequestShareLink)
-            .where(RequestShareLink.queue_key == queue_key, RequestShareLink.revoked_at.is_(None))
+            .where(
+                RequestShareLink.queue_key == queue_key,
+                RequestShareLink.requester_tg_id.is_(None),
+                RequestShareLink.revoked_at.is_(None),
+            )
             .order_by(RequestShareLink.id.desc())
         )
     )
@@ -83,11 +87,11 @@ def create_share_link(
     queue_key: str = Form(""),
     label: str = Form(""),
     expires_days: str = Form("30"),
-    next_url: str = Form("/requests?tab=dept"),
+    next_url: str = Form("/requests?tab=farm"),
     user: User = Depends(require_founder),
     db: Session = Depends(get_db),
 ):
-    safe_next = next_url if _SAFE_NEXT_RE.match(next_url or "") else "/requests?tab=dept"
+    safe_next = next_url if _SAFE_NEXT_RE.match(next_url or "") else "/requests?tab=farm"
     qk = (queue_key or settings.FARM_REQUESTS_QUEUE_KEY).strip()[:40]
     clean_label = (label or "").strip()[:200] or "Ссылка для стейкхолдеров"
     expires_at: str | None = None
@@ -123,11 +127,11 @@ def create_share_link(
 def revoke_share_link(
     request: Request,
     link_id: int,
-    next_url: str = Form("/requests?tab=dept"),
+    next_url: str = Form("/requests?tab=farm"),
     user: User = Depends(require_founder),
     db: Session = Depends(get_db),
 ):
-    safe_next = next_url if _SAFE_NEXT_RE.match(next_url or "") else "/requests?tab=dept"
+    safe_next = next_url if _SAFE_NEXT_RE.match(next_url or "") else "/requests?tab=farm"
     link = db.get(RequestShareLink, link_id)
     if link is None:
         flash(request, "Ссылка не найдена.", "error")
@@ -159,14 +163,16 @@ def shared_requests_page(
     db: Session = Depends(get_db),
 ):
     link = _valid_share_link(request, db, token)
+    is_personal = bool(link.requester_tg_id)
     ctx: dict = {
-        "queue_title": _queue_title(db, link.queue_key),
+        "queue_title": "Мои фарм-заявки" if is_personal else _queue_title(db, link.queue_key),
         "share_label": link.label,
         "share_token": token,
         "req_base": f"/s/requests/{token}",
         "req_panel_url": f"/s/requests/{token}/panel",
         "is_shared": True,
-        "share_kind": "dept",
+        "personal_view": is_personal,
+        "share_kind": "farm",
         "requests_view": None,
         "farm_requests_view": None,
     }
@@ -194,10 +200,12 @@ def shared_requests_page(
             status=dr_status,
             consumable_type=dr_cons,
             priority=dr_prio,
-            tag=dr_tag,
-            operator=dr_op,
+            tag="" if is_personal else dr_tag,
+            operator="" if is_personal else dr_op,
             request_kind=dr_kind,
             acct_q=dr_acct_q,
+            requester_tg_id=link.requester_tg_id,
+            personal_view=is_personal,
         )
     return templates.TemplateResponse(
         request,
@@ -250,6 +258,7 @@ def shared_requests_panel(
         )
     if link.queue_key == "finance":
         raise HTTPException(404, "Фильтры для этого раздела пока недоступны.")
+    is_personal = bool(link.requester_tg_id)
     view = build_farm_requests_view(
         db,
         queue_key=link.queue_key,
@@ -260,10 +269,12 @@ def shared_requests_panel(
         status=dr_status,
         consumable_type=dr_cons,
         priority=dr_prio,
-        tag=dr_tag,
-        operator=dr_op,
+        tag="" if is_personal else dr_tag,
+        operator="" if is_personal else dr_op,
         request_kind=dr_kind,
         acct_q=dr_acct_q,
+        requester_tg_id=link.requester_tg_id,
+        personal_view=is_personal,
     )
     return templates.TemplateResponse(
         request,
@@ -274,6 +285,7 @@ def shared_requests_panel(
             "req_panel_url": f"/s/requests/{token}/panel",
             "req_month": "",
             "is_shared": True,
+            "personal_view": is_personal,
         },
         headers=_SECURITY_HEADERS,
     )

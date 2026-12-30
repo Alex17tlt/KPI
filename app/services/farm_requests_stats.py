@@ -90,21 +90,23 @@ def _operator_options(db: Session, queue_key: str) -> list[tuple[str, str]]:
     return sorted(names.items(), key=lambda x: x[1].lower())
 
 
-def _acct_chip(acct: FarmAdAccount) -> dict[str, Any]:
+def _acct_chip(acct: FarmAdAccount, *, personal_view: bool = False) -> dict[str, Any]:
     cur = acct.spend_currency or settings.FARM_REQUESTS_COST_CURRENCY
-    return {
+    chip: dict[str, Any] = {
         "account_id": acct.account_id,
         "status": acct.status,
         "status_label": ad_account_status_label(acct.status),
-        "nocodb_raw_status": acct.nocodb_raw_status or "",
+        "nocodb_raw_status": "" if personal_view else (acct.nocodb_raw_status or ""),
         "spend": acct.spend,
         "spend_label": format_cost(acct.spend, cur) if acct.spend is not None else "",
-        "farm_spend": acct.farm_spend,
-        "farm_spend_label": format_cost(acct.farm_spend, cur) if acct.farm_spend is not None else "",
         "social_name": acct.social_name or "",
         "bm_id": acct.bm_id or "",
-        "nocodb_sync_status": acct.nocodb_sync_status or "skipped",
     }
+    if not personal_view:
+        chip["farm_spend"] = acct.farm_spend
+        chip["farm_spend_label"] = format_cost(acct.farm_spend, cur) if acct.farm_spend is not None else ""
+        chip["nocodb_sync_status"] = acct.nocodb_sync_status or "skipped"
+    return chip
 
 
 def _row_view(
@@ -114,6 +116,7 @@ def _row_view(
     now_ts: float,
     currency: str,
     accounts_by_req: dict[int, list[FarmAdAccount]] | None = None,
+    personal_view: bool = False,
 ) -> dict[str, Any]:
     c_data = req.creation_data_json or {}
     d_data = req.completion_data_json or {}
@@ -134,15 +137,15 @@ def _row_view(
         "resolved_label": _fmt_ts(req.resolved_at, zone),
         "age_seconds": max(0.0, now_ts - req.created_at),
         "requester_name": req.requester_name or req.requester_tg_id,
-        "operator_tg_id": req.operator_tg_id or "",
-        "operator_name": req.operator_name or (c_data.get("assigned_operator_name") or "—"),
+        "operator_tg_id": "" if personal_view else (req.operator_tg_id or ""),
+        "operator_name": "" if personal_view else (req.operator_name or (c_data.get("assigned_operator_name") or "—")),
         "tag": req.tag or str(c_data.get("tag") or "—"),
         "soc_display": soc_display(c_data),
         "needs_new_soc": bool(req.needs_new_soc or c_data.get("needs_new_soc")),
         "bm_display": bm_display(c_data),
         "bm_id": str(d_data.get("bm_id") or c_data.get("bm_id") or "").strip(),
         "needs_new_bm": bool(c_data.get("needs_new_bm")),
-        "assigned_operator_name": (c_data.get("assigned_operator_name") or req.operator_name or "").strip(),
+        "assigned_operator_name": "" if personal_view else (c_data.get("assigned_operator_name") or req.operator_name or "").strip(),
         "consumable_type": req.consumable_type,
         "consumable_label": consumable_label(req.consumable_type),
         "ad_accounts_count": req.ad_accounts_count or 0,
@@ -154,7 +157,7 @@ def _row_view(
             or ", ".join(str(x) for x in (d_data.get("fan_page_ids") or []) if str(x).strip())
         ),
         "bm_ids": (d_data.get("bm_ids_text") or d_data.get("bm_id") or c_data.get("bm_id") or "").strip(),
-        "ad_accounts": [_acct_chip(a) for a in linked],
+        "ad_accounts": [_acct_chip(a, personal_view=personal_view) for a in linked],
         "cost": req.cost,
         "cost_label": format_cost(req.cost, currency),
         "cancel_reason": (req.cancel_reason or "").strip(),
@@ -246,77 +249,91 @@ def _build_ad_accounts_view(
     operator: str,
     tag: str,
     acct_q: str,
+    requester_tg_id: str | None = None,
+    personal_view: bool = False,
 ) -> dict[str, Any]:
     stmt = select(FarmAdAccount)
-    if operator:
+    if requester_tg_id:
+        stmt = stmt.where(FarmAdAccount.requester_tg_id == requester_tg_id)
+    if operator and not requester_tg_id:
         stmt = stmt.where(FarmAdAccount.operator_tg_id == operator)
-    if tag:
+    if tag and not requester_tg_id:
         stmt = stmt.where(FarmAdAccount.requester_tag == tag)
     clean_q = (acct_q or "").strip()
     if clean_q:
         like = f"%{clean_q.lower()}%"
-        stmt = stmt.where(
-            or_(
-                func.lower(FarmAdAccount.account_id).like(like),
-                func.lower(FarmAdAccount.social_name).like(like),
-                func.lower(FarmAdAccount.bm_id).like(like),
+        search_cols = [
+            func.lower(FarmAdAccount.account_id).like(like),
+            func.lower(FarmAdAccount.social_name).like(like),
+            func.lower(FarmAdAccount.bm_id).like(like),
+        ]
+        if not requester_tg_id:
+            search_cols.extend([
                 func.lower(FarmAdAccount.requester_tag).like(like),
                 func.lower(FarmAdAccount.requester_name).like(like),
                 func.lower(FarmAdAccount.operator_name).like(like),
-            )
-        )
+            ])
+        stmt = stmt.where(or_(*search_cols))
     rows = list(db.scalars(stmt.order_by(FarmAdAccount.issued_at.desc(), FarmAdAccount.id.desc()).limit(200)))
 
     total_spend_vals = [float(r.spend) for r in rows if r.spend is not None]
-    farm_spend_vals = [float(r.farm_spend) for r in rows if r.farm_spend is not None]
+    farm_spend_vals = [] if personal_view else [float(r.farm_spend) for r in rows if r.farm_spend is not None]
     active_count = sum(1 for r in rows if r.status == "active")
     banned_count = sum(1 for r in rows if r.status == "banned")
     unban_count = sum(1 for r in rows if r.status == "unban_requested")
-    pending_sync_count = sum(1 for r in rows if r.nocodb_sync_status == "pending")
-    failed_sync_count = sum(1 for r in rows if r.nocodb_sync_status == "failed")
+    pending_sync_count = 0 if personal_view else sum(1 for r in rows if r.nocodb_sync_status == "pending")
+    failed_sync_count = 0 if personal_view else sum(1 for r in rows if r.nocodb_sync_status == "failed")
 
     items = []
     for a in rows[:100]:
         cur = a.spend_currency or currency
-        items.append({
+        item: dict[str, Any] = {
             "id": a.id,
             "account_id": a.account_id,
             "request_id": a.request_id,
             "social_name": a.social_name or "—",
             "bm_id": a.bm_id or "—",
-            "requester_name": a.requester_name or a.requester_tg_id or "—",
-            "requester_tag": a.requester_tag or "—",
-            "operator_name": a.operator_name or "—",
             "status": a.status,
             "status_label": ad_account_status_label(a.status),
-            "nocodb_raw_status": a.nocodb_raw_status or "",
             "spend": a.spend,
             "spend_label": format_cost(a.spend, cur) if a.spend is not None else "—",
-            "farm_spend": a.farm_spend,
-            "farm_spend_label": format_cost(a.farm_spend, cur) if a.farm_spend is not None else "—",
             "issued_label": _fmt_ts(a.issued_at, zone, with_year=True),
-            "synced_label": _fmt_ts(a.spend_synced_at, zone),
-            "nocodb_sync_status": a.nocodb_sync_status or "skipped",
-            "nocodb_sync_error": a.nocodb_sync_error or "",
-        })
+        }
+        if not personal_view:
+            item.update({
+                "requester_name": a.requester_name or a.requester_tg_id or "—",
+                "requester_tag": a.requester_tag or "—",
+                "operator_name": a.operator_name or "—",
+                "nocodb_raw_status": a.nocodb_raw_status or "",
+                "farm_spend": a.farm_spend,
+                "farm_spend_label": format_cost(a.farm_spend, cur) if a.farm_spend is not None else "—",
+                "synced_label": _fmt_ts(a.spend_synced_at, zone),
+                "nocodb_sync_status": a.nocodb_sync_status or "skipped",
+                "nocodb_sync_error": a.nocodb_sync_error or "",
+            })
+        items.append(item)
 
     total_spend = round(sum(total_spend_vals), 2) if total_spend_vals else None
     total_farm_spend = round(sum(farm_spend_vals), 2) if farm_spend_vals else None
-    return {
+    result: dict[str, Any] = {
         "total": len(rows),
         "active_count": active_count,
         "banned_count": banned_count,
         "unban_count": unban_count,
-        "pending_sync_count": pending_sync_count,
-        "failed_sync_count": failed_sync_count,
         "total_spend": total_spend,
         "total_spend_label": format_cost(total_spend, currency) if total_spend is not None else "—",
-        "total_farm_spend": total_farm_spend,
-        "total_farm_spend_label": format_cost(total_farm_spend, currency) if total_farm_spend is not None else "—",
-        "nocodb_enabled": nocodb_sync.enabled(),
-        "nocodb_push_enabled": nocodb_sync.push_enabled(),
         "rows": items,
     }
+    if not personal_view:
+        result.update({
+            "pending_sync_count": pending_sync_count,
+            "failed_sync_count": failed_sync_count,
+            "total_farm_spend": total_farm_spend,
+            "total_farm_spend_label": format_cost(total_farm_spend, currency) if total_farm_spend is not None else "—",
+            "nocodb_enabled": nocodb_sync.enabled(),
+            "nocodb_push_enabled": nocodb_sync.push_enabled(),
+        })
+    return result
 
 
 def build_farm_requests_view(
@@ -335,6 +352,8 @@ def build_farm_requests_view(
     request_kind: str = "",
     acct_q: str = "",
     month_hint: str | None = None,
+    requester_tg_id: str | None = None,
+    personal_view: bool = False,
     now: datetime | None = None,
 ) -> dict[str, Any]:
     """Build complete filterable view-model for `_sec_farm_requests.html`."""
@@ -345,6 +364,8 @@ def build_farm_requests_view(
     week_to = week_from + timedelta(days=6)
     month_from = today.replace(day=1)
     month_to = last_date(today.strftime("%Y-%m"))
+    days90_from = today - timedelta(days=89)
+    days90_to = today
     currency = settings.FARM_REQUESTS_COST_CURRENCY
 
     bounds = _parse_period_bounds(
@@ -356,19 +377,20 @@ def build_farm_requests_view(
     end_ts = datetime(end_day.year, end_day.month, end_day.day, tzinfo=zone).timestamp()
     bucket_unit = bounds["bucket_unit"]
 
+    scoped_requester = (requester_tg_id or "").strip() or None
     sel_status = (status or "").strip()
     sel_cons = (consumable_type or "").strip()
     sel_prio = (priority or "").strip()
-    sel_tag = (tag or "").strip()
-    sel_op = (operator or "").strip()
+    sel_tag = "" if scoped_requester else (tag or "").strip()
+    sel_op = "" if scoped_requester else (operator or "").strip()
     sel_kind = (request_kind or "").strip()
     sel_acct_q = (acct_q or "").strip()
 
-    all_tags = sorted(
+    all_tags = [] if scoped_requester else sorted(
         {t for t in db.scalars(select(FarmRequest.tag).where(FarmRequest.queue_key == queue_key).distinct()) if t},
         key=str.lower,
     )
-    operator_options = _operator_options(db, queue_key)
+    operator_options = [] if scoped_requester else _operator_options(db, queue_key)
 
     filter_kwargs = dict(
         status=sel_status,
@@ -379,29 +401,34 @@ def build_farm_requests_view(
         request_kind=sel_kind,
     )
 
+    def _scope(stmt):
+        if scoped_requester:
+            return stmt.where(FarmRequest.requester_tg_id == scoped_requester)
+        return stmt
+
     created_stmt = _apply_filters(
-        select(FarmRequest).where(
+        _scope(select(FarmRequest).where(
             FarmRequest.queue_key == queue_key,
             FarmRequest.created_at >= start_ts,
             FarmRequest.created_at < end_ts,
-        ),
+        )),
         **filter_kwargs,
     )
     done_stmt = _apply_filters(
-        select(FarmRequest).where(
+        _scope(select(FarmRequest).where(
             FarmRequest.queue_key == queue_key,
             FarmRequest.status == "done",
             FarmRequest.resolved_at.is_not(None),
             FarmRequest.resolved_at >= start_ts,
             FarmRequest.resolved_at < end_ts,
-        ),
+        )),
         **filter_kwargs,
     )
     open_stmt = _apply_filters(
-        select(FarmRequest).where(
+        _scope(select(FarmRequest).where(
             FarmRequest.queue_key == queue_key,
             FarmRequest.status.in_(_OPEN_STATUSES),
-        ),
+        )),
         **filter_kwargs,
     ).order_by(
         # Urgent requests first, then oldest first
@@ -409,7 +436,7 @@ def build_farm_requests_view(
         FarmRequest.created_at.asc(),
     )
     recent_stmt = _apply_filters(
-        select(FarmRequest).where(
+        _scope(select(FarmRequest).where(
             FarmRequest.queue_key == queue_key,
             (
                 ((FarmRequest.created_at >= start_ts) & (FarmRequest.created_at < end_ts))
@@ -419,7 +446,7 @@ def build_farm_requests_view(
                     & (FarmRequest.resolved_at < end_ts)
                 )
             ),
-        ),
+        )),
         **filter_kwargs,
     ).order_by(FarmRequest.created_at.desc()).limit(50)
 
@@ -596,18 +623,27 @@ def build_farm_requests_view(
     recent_ids = [r.id for r in recent_rows]
     accounts_by_req: dict[int, list[FarmAdAccount]] = defaultdict(list)
     if recent_ids:
-        for acct in db.scalars(
-            select(FarmAdAccount)
-            .where(FarmAdAccount.request_id.in_(recent_ids))
-            .order_by(FarmAdAccount.id.asc())
-        ):
+        acct_stmt = select(FarmAdAccount).where(FarmAdAccount.request_id.in_(recent_ids))
+        if scoped_requester:
+            acct_stmt = acct_stmt.where(FarmAdAccount.requester_tg_id == scoped_requester)
+        for acct in db.scalars(acct_stmt.order_by(FarmAdAccount.id.asc())):
             if acct.request_id is not None:
                 accounts_by_req[acct.request_id].append(acct)
 
     now_ts = current.timestamp()
-    open_requests = [_row_view(r, zone, now_ts=now_ts, currency=currency) for r in open_rows[:50]]
+    open_requests = [
+        _row_view(r, zone, now_ts=now_ts, currency=currency, personal_view=personal_view)
+        for r in open_rows[:50]
+    ]
     recent = [
-        _row_view(r, zone, now_ts=now_ts, currency=currency, accounts_by_req=accounts_by_req)
+        _row_view(
+            r,
+            zone,
+            now_ts=now_ts,
+            currency=currency,
+            accounts_by_req=accounts_by_req,
+            personal_view=personal_view,
+        )
         for r in recent_rows
     ]
     ad_accounts_view = _build_ad_accounts_view(
@@ -617,10 +653,18 @@ def build_farm_requests_view(
         operator=sel_op,
         tag=sel_tag,
         acct_q=sel_acct_q,
+        requester_tg_id=scoped_requester,
+        personal_view=personal_view,
     )
+
+    if personal_view:
+        by_operator = []
+        by_tag = []
+        speed_chart = None
 
     return {
         "queue_key": queue_key,
+        "personal_view": personal_view,
         "period": bounds["period"],
         "range_label": bounds["range_label"],
         "date_from": bounds["date_from"],
@@ -635,6 +679,8 @@ def build_farm_requests_view(
         "week_to": week_to.isoformat(),
         "month_from": month_from.isoformat(),
         "month_to": month_to.isoformat(),
+        "days90_from": days90_from.isoformat(),
+        "days90_to": days90_to.isoformat(),
         "status": sel_status,
         "consumable_type": sel_cons,
         "priority": sel_prio,

@@ -501,10 +501,11 @@ class FarmRequestTgSession(Base):
 
 
 class RequestShareLink(Base):
-    """Read-only magic link for external stakeholders to inspect request stats."""
+    """Read-only magic link for external stakeholders or a specific farm requester to inspect request stats."""
     __tablename__ = "request_share_links"
     id: Mapped[int] = mapped_column(primary_key=True)
     queue_key: Mapped[str] = mapped_column(String(40), index=True)
+    requester_tg_id: Mapped[str | None] = mapped_column(String(32), nullable=True, index=True, default=None)
     label: Mapped[str] = mapped_column(String(200), default="")
     token_hash: Mapped[str] = mapped_column(String(64), unique=True, index=True)
     token_raw: Mapped[str | None] = mapped_column(String(200), nullable=True, default=None)

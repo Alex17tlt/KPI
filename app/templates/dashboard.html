@@ -49,7 +49,7 @@
       {% set drs = c.farm_requests_summary %}
       <div class="dash-req-row">
         <span>Заявок за месяц: <b>{{ drs.created_count }}</b> · готово <b>{{ drs.done_count }}</b> · акк. <b>{{ drs.total_accounts }}</b> · cost <b>{{ drs.total_cost_label }}</b></span>
-        <a href="/requests?tab=dept&amp;req_period=month&amp;req_date={{ drs.month }}">Подробнее →</a>
+        <a href="/requests?tab=farm&amp;req_period=month&amp;req_date={{ drs.month }}">Подробнее →</a>
       </div>
       {% endif %}
       {% endif %}

@@ -207,6 +207,10 @@ def bootstrap(db: Session) -> None:
         if share_cols and "token_raw" not in share_cols:
             db.execute(text("ALTER TABLE request_share_links ADD COLUMN token_raw VARCHAR(200)"))
             log.info("Добавлена колонка token_raw в request_share_links")
+        if share_cols and "requester_tg_id" not in share_cols:
+            db.execute(text("ALTER TABLE request_share_links ADD COLUMN requester_tg_id VARCHAR(32)"))
+            db.execute(text("CREATE INDEX IF NOT EXISTS ix_request_share_links_requester_tg_id ON request_share_links (requester_tg_id)"))
+            log.info("Добавлена колонка requester_tg_id в request_share_links")
         db.commit()
     except Exception as e:
         log.warning("Миграция колонок request_share_links: %s", e)

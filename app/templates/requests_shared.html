@@ -56,7 +56,7 @@
   <div class="page-head">
     <div>
       <h1>{{ queue_title }}</h1>
-      <p class="muted small">Статистика заявок (доступ по ссылке для чтения).</p>
+      <p class="muted small">{{ 'Ваши заявки, их стоимость, выданные рекламные кабинеты и спенд баера.' if personal_view | default(false) else 'Статистика заявок (доступ по ссылке для чтения).' }}</p>
     </div>
   </div>
   {% if share_kind == 'buying' %}
@@ -67,9 +67,9 @@
       <h2>Финансовые заявки</h2>
       <p class="muted">Этот раздел подготовлен для переноса финансового бота (Telegram + Slack). Пока данные по финансовым заявкам ведутся отдельно.</p>
     </section>
-  {% else %}
+  {% elif share_kind == 'farm' %}
     {% set req_panel_open = true %}
-    {% set farm_requests_title = 'Подробная статистика по заявкам' %}
+    {% set farm_requests_title = 'Мои заявки и кабинеты' if personal_view | default(false) else 'Подробная статистика по заявкам' %}
     {% include "_sec_farm_requests.html" %}
   {% endif %}
 </main>

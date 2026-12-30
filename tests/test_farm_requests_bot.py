@@ -612,3 +612,26 @@ def test_sasha_account_no_socials_manual_entry_and_switch_operator_on_confirm(bo
     assert wiz.draft_json["tag"] == "fresh-user"
     assert wiz.draft_json["assigned_operator_tg_id"] == "999"
     assert "request_kind" not in wiz.draft_json
+
+
+def test_my_stats_button_creates_and_reuses_personal_share_link(bot_env, monkeypatch):
+    from app.models import RequestShareLink
+
+    db, calls, _dept = bot_env
+    monkeypatch.setattr(settings, "BASE_URL", "https://kpi.example.com")
+
+    bot.handle_update(_cb(444, "dr:menu:my_stats"), db=db)
+    links = db.query(RequestShareLink).filter_by(requester_tg_id="444").all()
+    assert len(links) == 1
+    first_token = links[0].token_raw
+    assert first_token
+    msg1 = [p for m, p in calls if m == "sendMessage"][-1]
+    assert f"https://kpi.example.com/s/requests/{first_token}" in msg1["text"]
+
+    # Second tap reuses the same active link instead of duplicating rows
+    bot.handle_update(_cb(444, "dr:menu:my_stats"), db=db)
+    links2 = db.query(RequestShareLink).filter_by(requester_tg_id="444").all()
+    assert len(links2) == 1
+    msg2 = [p for m, p in calls if m == "sendMessage"][-1]
+    assert f"https://kpi.example.com/s/requests/{first_token}" in msg2["text"]
+

@@ -714,7 +714,7 @@
     var panelId = panel.id || 'buying-requests';
     var base = panel.dataset.reqBase || '/requests';
     var month = panel.dataset.reqMonth || '';
-    var tab = panel.dataset.reqTab || (panelId === 'farm-requests-requests' ? 'dept' : '');
+    var tab = panel.dataset.reqTab || (panelId === 'farm-requests-requests' ? 'farm' : '');
     var endpoint = panel.dataset.reqPanelUrl || '/requests/panel';
     var u = new URL(pageUrl, location.origin);
     var params = new URLSearchParams(u.search);
