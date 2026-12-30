@@ -264,28 +264,31 @@ def test_recording_start_marker_and_recheck_interval_from_config(ui_env, monkeyp
     monkeypatch.setattr(settings, "SLACK_BACKFILL_DAYS", 10)
     monkeypatch.setattr(settings, "SLACK_THREAD_CHECK_INTERVAL_SECONDS", 900)
 
+    # Earliest fixture request is 2026-12-03 09:00 UTC = 12:00 MSK
     fixed_now = datetime(2026, 12, 20, 12, 0, tzinfo=timezone.utc)
     rv = sr.build_requests_view(s, period="month", ref_date="2026-12", now=fixed_now)
     assert rv["backfill_days"] == 10
-    assert rv["recording_start_label"] == "10.12.2026"
-    assert "10.12.2026" in rv["recording_start_hint"]
-    assert "10 дней" in rv["recording_start_hint"]
+    assert rv["recording_start_label"] == "03.12.2026"
+    assert "03.12.2026" in rv["recording_start_hint"]
+    assert "История заявок сохраняется" in rv["recording_start_hint"]
     assert rv["volume_chart"]["start_marker"] is not None
-    assert rv["volume_chart"]["start_marker"]["label"] == "с 10.12"
+    assert rv["volume_chart"]["start_marker"]["label"] == "с 03.12"
     assert rv["recheck_interval_seconds"] == 900
 
-    # When viewing a month before the cutoff, no SVG marker is drawn, but label/hint remain
+    # When viewing a month before the first stored request, no SVG marker is drawn, but label/hint remain
     rv_old = sr.build_requests_view(s, period="month", ref_date="2026-11", now=fixed_now)
-    assert rv_old["recording_start_label"] == "10.12.2026"
+    assert rv_old["recording_start_label"] == "03.12.2026"
     assert rv_old["volume_chart"]["start_marker"] is None
 
     # Panel HTML renders the info mark, tooltip, start badge, and configured recheck interval
     body = client.get("/requests/panel?req_period=month&req_date=2026-12").text
     assert 'aria-label="Начало записи заявок"' in body
     assert 'class="info-tip" role="tooltip"' in body
-    assert "10 дней" in body
+    assert "03.12.2026" in body
+    assert "История заявок сохраняется" in body
     assert "15 мин" in body
     assert 'class="req-start-badge"' in body
+    assert "с 03.12.2026" in body
 
 
 def test_modern_month_picker_renders_on_department_page(ui_env):

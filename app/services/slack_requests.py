@@ -17,7 +17,7 @@ from datetime import date, datetime, timedelta
 from typing import Any, Iterable, Literal, NamedTuple
 
 from pydantic import BaseModel, model_validator
-from sqlalchemy import delete, select
+from sqlalchemy import func, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
@@ -33,7 +33,6 @@ from app.services.request_stats import (
     _bounds_payload,
     _build_column_chart,
     _chart_axis,
-    _days_ru,
     _median,
     _nice_ceiling,
     _parse_iso_date,
@@ -758,22 +757,7 @@ def handle_reaction_added(event: dict[str, Any], client: Any = None, db: Session
     return _with_db(db, apply)
 
 
-# ── Startup catch-up & retention ─────────────────────────────────────────────
-
-def _request_window_cutoff(*, days: int | None = None, now: float | None = None) -> float:
-    lookback_days = settings.SLACK_BACKFILL_DAYS if days is None else days
-    return (time.time() if now is None else now) - lookback_days * 86400
-
-
-def prune_old_requests(db: Session, retention_days: int | None = None, *, now: float | None = None) -> int:
-    """Delete requests created before the backfill window. Returns deleted row count."""
-    cutoff = _request_window_cutoff(days=retention_days, now=now)
-    result = db.execute(
-        delete(AccountRequest).where(AccountRequest.created_at < cutoff)
-    )
-    db.commit()
-    return int(result.rowcount or 0)
-
+# ── Startup catch-up ─────────────────────────────────────────────────────────
 
 def _evaluate_thread_replies(
     session: Session,
@@ -938,7 +922,6 @@ def backfill_recent_history(
     summary["channels"] = len(channels)
 
     def apply(session: Session) -> dict[str, Any]:
-        prune_old_requests(session, retention_days=lookback_days, now=now)
         for channel_id in channels:
             sync = session.get(SlackChannelSync, channel_id)
             oldest_ts = max(cutoff_ts, sync.last_scanned_ts) if sync is not None else cutoff_ts
@@ -1025,22 +1008,16 @@ def backfill_recent_history(
 def resolve_open_requests_by_reaction(
     client: Any,
     db: Session | None = None,
-    *,
-    now: float | None = None,
 ) -> int:
-    """Resolve in-window open requests that already have a worker check mark. No thread/LLM work."""
+    """Resolve open requests that already have a worker check mark. No thread/LLM work."""
     if client is None:
         return 0
-    cutoff = _request_window_cutoff(now=now)
 
     def apply(session: Session) -> int:
         open_reqs = list(
             session.scalars(
                 select(AccountRequest)
-                .where(
-                    AccountRequest.resolved_at.is_(None),
-                    AccountRequest.created_at >= cutoff,
-                )
+                .where(AccountRequest.resolved_at.is_(None))
                 .order_by(AccountRequest.created_at)
             )
         )
@@ -1624,19 +1601,18 @@ def build_requests_view(
         kind="duration",
     )
 
-    # Recording window start (mirrors backfill & retention cutoff)
+    # Recording start is the earliest stored request; history is kept indefinitely.
     lookback_days = max(0, int(settings.SLACK_BACKFILL_DAYS))
     recording_start_label = ""
     recording_start_hint = ""
     start_marker: dict[str, Any] | None = None
-    if lookback_days > 0:
-        recording_start_ts = _request_window_cutoff(days=lookback_days, now=current.timestamp())
-        recording_start_dt = datetime.fromtimestamp(recording_start_ts, tz=zone)
+    earliest_created = db.scalar(select(func.min(AccountRequest.created_at)))
+    if earliest_created is not None:
+        recording_start_dt = datetime.fromtimestamp(float(earliest_created), tz=zone)
         recording_start_day = recording_start_dt.date()
         recording_start_label = recording_start_day.strftime("%d.%m.%Y")
         recording_start_hint = (
-            f"Запись заявок ведётся с {recording_start_label} "
-            f"(глубина проверки: {_days_ru(lookback_days)}). Более ранние заявки не хранятся."
+            f"Запись заявок ведётся с {recording_start_label}. История заявок сохраняется."
         )
         if start_day <= recording_start_day < end_day:
             if bucket_unit == "hour":
@@ -1812,15 +1788,7 @@ def build_requests_view(
 # ── Socket Mode lifecycle ────────────────────────────────────────────────────
 
 def _run_startup_tasks(client: Any) -> None:
-    try:
-        with SessionLocal() as session:
-            pruned = prune_old_requests(session)
-            if pruned:
-                log.info("slack window pruned %d requests older than %d days", pruned, settings.SLACK_BACKFILL_DAYS)
-    except Exception:
-        log.exception("slack retention pruning failed")
-
-    # Reaction checks are cheap and always run for in-window open requests.
+    # Reaction checks are cheap and always run for open requests.
     try:
         resolved = resolve_open_requests_by_reaction(client)
         if resolved:

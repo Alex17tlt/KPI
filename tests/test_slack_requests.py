@@ -418,7 +418,7 @@ def test_periodic_thread_checker_waits_interval_and_stops(monkeypatch):
     assert calls == [{"client": fake_client, "min_age_seconds": 1800}]
 
 
-# ── Catch-up, retention, and stats ───────────────────────────────────────────
+# ── Catch-up and stats ───────────────────────────────────────────────────────
 
 def test_catch_up_open_requests_resolves_missed_replies(db, monkeypatch):
     _no_llm(monkeypatch)
@@ -483,29 +483,7 @@ def test_catch_up_resolves_when_requester_thanks_after_worker_link(db, monkeypat
     assert row.resolved_by == "llm"
 
 
-def test_prune_old_requests_drops_anything_outside_backfill_window(db):
-    now = 1_800_000_000.0
-    old_ts = now - 40 * 86400
-    recent_ts = now - 10 * 86400
-
-    db.add_all([
-        AccountRequest(channel_id=CHAN_1, ts="1", requester_id=BUYER_1, text="old resolved",
-                       created_at=old_ts - 100, resolved_at=old_ts, resolved_by="phrase"),
-        AccountRequest(channel_id=CHAN_1, ts="2", requester_id=BUYER_1, text="old open",
-                       created_at=old_ts - 100, resolved_at=None),
-        AccountRequest(channel_id=CHAN_1, ts="3", requester_id=BUYER_1, text="recent resolved",
-                       created_at=recent_ts - 100, resolved_at=recent_ts, resolved_by="llm"),
-        AccountRequest(channel_id=CHAN_1, ts="4", requester_id=BUYER_1, text="recent open",
-                       created_at=recent_ts, resolved_at=None),
-    ])
-    db.commit()
-
-    assert sr.prune_old_requests(db, retention_days=30, now=now) == 2
-    remaining = {r.ts for r in db.scalars(select(AccountRequest))}
-    assert remaining == {"3", "4"}
-
-
-def test_backfill_prunes_requests_older_than_window(db, monkeypatch):
+def test_backfill_keeps_requests_older_than_window(db, monkeypatch):
     _no_llm(monkeypatch)
     now = 1_800_000_000.0
     old_ts = f"{now - 40 * 86400:.6f}"
@@ -523,7 +501,7 @@ def test_backfill_prunes_requests_older_than_window(db, monkeypatch):
         histories={CHAN_1: []},
     )
     sr.backfill_recent_history(client, db=db, days=20, now=now)
-    assert db.get(AccountRequest, (CHAN_1, old_ts)) is None
+    assert db.get(AccountRequest, (CHAN_1, old_ts)) is not None
     assert db.get(AccountRequest, (CHAN_1, recent_ts)) is not None
 
 
@@ -795,18 +773,18 @@ def test_catch_up_and_backfill_resolve_reaction_only_requests(db, monkeypatch):
     assert old_row.resolved_at == pytest.approx(float(open_ts))
 
 
-def test_startup_reaction_check_resolves_in_window_requests_without_llm(db, monkeypatch):
+def test_startup_reaction_check_resolves_open_requests_without_llm(db, monkeypatch):
     _no_llm(monkeypatch)
     now = 1_800_000_000.0
     in_window_ts = f"{now - 2 * 86400:.6f}"
-    out_of_window_ts = f"{now - 40 * 86400:.6f}"
+    older_ts = f"{now - 40 * 86400:.6f}"
     no_reaction_ts = f"{now - 1 * 86400:.6f}"
 
     db.add_all([
         AccountRequest(channel_id=CHAN_1, ts=in_window_ts, requester_id=BUYER_1, text="Нужен бан",
                        created_at=float(in_window_ts)),
-        AccountRequest(channel_id=CHAN_1, ts=out_of_window_ts, requester_id=BUYER_1, text="Нужен прокси",
-                       created_at=float(out_of_window_ts)),
+        AccountRequest(channel_id=CHAN_1, ts=older_ts, requester_id=BUYER_1, text="Нужен прокси",
+                       created_at=float(older_ts)),
         AccountRequest(channel_id=CHAN_1, ts=no_reaction_ts, requester_id=BUYER_1, text="Нужен swift",
                        created_at=float(no_reaction_ts)),
     ])
@@ -818,8 +796,8 @@ def test_startup_reaction_check_resolves_in_window_requests_without_llm(db, monk
              "reactions": [{"name": "white_check_mark", "users": [WORKER_1]}]},
             {"user": WORKER_1, "ts": f"{float(in_window_ts) + 30:.6f}", "text": "смотрю"},
         ],
-        (CHAN_1, out_of_window_ts): [
-            {"user": BUYER_1, "ts": out_of_window_ts, "text": "Нужен прокси",
+        (CHAN_1, older_ts): [
+            {"user": BUYER_1, "ts": older_ts, "text": "Нужен прокси",
              "reactions": [{"name": "white_check_mark", "users": [WORKER_2]}]},
         ],
         (CHAN_1, no_reaction_ts): [
@@ -828,11 +806,13 @@ def test_startup_reaction_check_resolves_in_window_requests_without_llm(db, monk
         ],
     })
 
-    assert sr.resolve_open_requests_by_reaction(client, db=db, now=now) == 1
+    assert sr.resolve_open_requests_by_reaction(client, db=db) == 2
     resolved = db.get(AccountRequest, (CHAN_1, in_window_ts))
     assert resolved.resolved_by == "reaction"
     assert resolved.handler_id == WORKER_1
-    assert db.get(AccountRequest, (CHAN_1, out_of_window_ts)).resolved_at is None
+    older = db.get(AccountRequest, (CHAN_1, older_ts))
+    assert older.resolved_by == "reaction"
+    assert older.handler_id == WORKER_2
     assert db.get(AccountRequest, (CHAN_1, no_reaction_ts)).resolved_at is None
     # Parent lookup only; full thread fetch is skipped.
     assert all(call["limit"] == 1 for call in client.calls)
@@ -876,7 +856,6 @@ def test_startup_catch_up_respects_recheck_flag(monkeypatch):
             return False
 
     monkeypatch.setattr(sr, "SessionLocal", DummySession)
-    monkeypatch.setattr(sr, "prune_old_requests", lambda *a, **kw: 0)
     monkeypatch.setattr(
         sr, "resolve_open_requests_by_reaction",
         lambda *a, **kw: calls.__setitem__("reactions", calls["reactions"] + 1) or 0,
