@@ -48,7 +48,7 @@
     <header class="ucard-head">
       <div class="ucard-id">
         <b>{{ d.name }}</b>
-        <span class="muted small">/{{ d.slug }} · пользователей: {{ members.get(d.id, 0) }}{% if d.active %} · <a href="/d/{{ d.slug }}">открыть</a> · <a href="/d/{{ d.slug }}/rules">веса и правила</a>{% endif %}</span>
+        <span class="muted small">/{{ d.slug }} · пользователей: {{ members.get(d.id, 0) }}{% if d.active %} · <a href="/d/{{ d.slug }}">открыть</a> · <a href="/d/{{ d.slug }}/rules">веса и правила</a> · <a href="/d/{{ d.slug }}/blockers">блокеры</a>{% endif %}</span>
       </div>
       {% if not d.active %}<span class="vstate vstate-warn">в архиве</span>{% endif %}
     </header>

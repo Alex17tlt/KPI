@@ -20,8 +20,11 @@ LEGACY_CONSUMABLE_TYPES: list[tuple[str, str]] = [
     ("autoregs", "Автореги"),
 ]
 SASHA_CONSUMABLE_LABELS: dict[str, str] = {
-    "account": "Кабинет",
+    "account": "Кабинеты",
     "setup": "Сетап",
+    "soc": "Соц",
+    "bm": "БМ",
+    "fan_page": "Фан пейдж",
 }
 CONSUMABLE_LABELS: dict[str, str] = dict(CONSUMABLE_TYPES + LEGACY_CONSUMABLE_TYPES) | SASHA_CONSUMABLE_LABELS
 
@@ -40,7 +43,7 @@ STATUS_ORDER: list[tuple[str, str]] = [
 REQUEST_STATUS_LABELS: dict[str, str] = dict(STATUS_ORDER)
 
 REQUEST_QUEUES: list[tuple[str, str]] = [
-    ("farm_egor", "Фарм (Telegram-бот)"),
+    ("farm_requests", "Фарм (Telegram-бот)"),
 ]
 
 SASHA_ACTION_TYPES: list[tuple[str, str]] = [
@@ -48,20 +51,45 @@ SASHA_ACTION_TYPES: list[tuple[str, str]] = [
     ("unban", "Разбан"),
 ]
 SASHA_ISSUE_KINDS: list[tuple[str, str]] = [
-    ("issue_account", "Кабинет"),
-    ("issue_setup", "Сетап"),
+    ("issue_soc", "Соц"),
+    ("issue_bm", "БМ"),
+    ("issue_account", "Кабинеты"),
+    ("issue_fan_page", "Фан пейдж"),
 ]
+SASHA_NEW_ISSUE_KIND_KEYS: frozenset[str] = frozenset(k for k, _ in SASHA_ISSUE_KINDS)
+SASHA_SOC_PICK_KINDS: frozenset[str] = frozenset({"issue_bm", "issue_account", "issue_fan_page"})
+SASHA_LEGACY_ISSUE_KINDS: frozenset[str] = frozenset({"issue_setup"})
 REQUEST_KIND_OPTIONS: list[tuple[str, str]] = [
-    ("standard", "Стандартная (Егор)"),
-    ("issue_account", "Выдача · кабинет"),
+    ("standard", "Стандартная"),
+    ("issue_soc", "Выдача · соц"),
+    ("issue_bm", "Выдача · БМ"),
+    ("issue_account", "Выдача · кабинеты"),
+    ("issue_fan_page", "Выдача · фан пейдж"),
     ("issue_setup", "Выдача · сетап"),
 ]
 REQUEST_KIND_LABELS: dict[str, str] = {
-    "": "Стандартная (Егор)",
-    "standard": "Стандартная (Егор)",
-    "issue_account": "Выдача · кабинет",
+    "": "Стандартная",
+    "standard": "Стандартная",
+    "issue_soc": "Выдача · соц",
+    "issue_bm": "Выдача · БМ",
+    "issue_account": "Выдача · кабинеты",
+    "issue_fan_page": "Выдача · фан пейдж",
     "issue_setup": "Выдача · сетап",
     "unban": "Разбан",
+}
+SASHA_KIND_CONSUMABLE: dict[str, str] = {
+    "issue_soc": "soc",
+    "issue_bm": "bm",
+    "issue_account": "account",
+    "issue_fan_page": "fan_page",
+    "issue_setup": "setup",
+}
+SASHA_KIND_QTY_LABEL: dict[str, str] = {
+    "issue_soc": "соцов",
+    "issue_bm": "БМ",
+    "issue_account": "кабинетов",
+    "issue_fan_page": "фан пейджей",
+    "issue_setup": "кабинетов",
 }
 AD_ACCOUNT_STATUS_OPTIONS: list[tuple[str, str]] = [
     ("active", "Активен"),
@@ -74,6 +102,7 @@ AD_ACCOUNT_STATUS_LABELS: dict[str, str] = dict(AD_ACCOUNT_STATUS_OPTIONS)
 _INT_RE = re.compile(r"^\d+$")
 _CURRENCY_SYMBOLS_RE = re.compile(r"[$€£₽¥]")
 _ACCOUNT_ID_SPLIT_RE = re.compile(r"[\s,;]+")
+_ISSUED_VALUE_SPLIT_RE = re.compile(r"[\n,;]+")
 _ACCOUNT_TYPE_ALIASES: dict[str, str] = {
     "автик": "avtik",
     "лог": "log",
@@ -98,11 +127,48 @@ def status_label(key: str | None) -> str:
 
 def request_kind_label(key: str | None) -> str:
     raw = str(key or "").strip()
-    return REQUEST_KIND_LABELS.get(raw, raw or "Стандартная (Егор)")
+    return REQUEST_KIND_LABELS.get(raw, raw or "Стандартная")
 
 
 def is_sasha_request_kind(key: str | None) -> bool:
-    return str(key or "").strip() in ("issue_account", "issue_setup", "unban")
+    raw = str(key or "").strip()
+    return raw in SASHA_NEW_ISSUE_KIND_KEYS or raw in SASHA_LEGACY_ISSUE_KINDS or raw == "unban" or raw == "issue_account"
+
+
+def sasha_kind_needs_soc(key: str | None) -> bool:
+    return str(key or "").strip() in SASHA_SOC_PICK_KINDS
+
+
+def sasha_quantity_label(key: str | None) -> str:
+    return SASHA_KIND_QTY_LABEL.get(str(key or "").strip(), "кабинетов")
+
+
+def parse_issued_values(raw: Any) -> list[str]:
+    """Split free-form issued names/IDs on commas, semicolons, or newlines."""
+    if isinstance(raw, (list, tuple)):
+        seen: set[str] = set()
+        out: list[str] = []
+        for item in raw:
+            for value in parse_issued_values(item):
+                key = value.lower()
+                if key not in seen:
+                    seen.add(key)
+                    out.append(value)
+        return out
+    text = str(raw if raw is not None else "").strip()
+    if not text:
+        return []
+    seen: set[str] = set()
+    out: list[str] = []
+    for part in _ISSUED_VALUE_SPLIT_RE.split(text):
+        cleaned = part.strip()
+        if not cleaned:
+            continue
+        key = cleaned.lower()
+        if key not in seen:
+            seen.add(key)
+            out.append(cleaned[:300])
+    return out
 
 
 def ad_account_status_label(key: str | None) -> str:
@@ -193,13 +259,13 @@ def validate_consumable_type(raw: Any) -> str:
     raise ValueError("Выберите вид рабочего аккаунта: Автик, лог или БМ+3.")
 
 
-def validate_ad_accounts_count(raw: Any) -> int:
+def validate_ad_accounts_count(raw: Any, *, label: str = "рабочих аккаунтов") -> int:
     text = str(raw if raw is not None else "").strip().replace(" ", "").replace("\u00a0", "")
     if isinstance(raw, bool) or not _INT_RE.match(text):
-        raise ValueError("Количество рабочих аккаунтов должно быть целым положительным числом.")
+        raise ValueError(f"Количество {label} должно быть целым положительным числом.")
     value = int(text)
     if value < 1 or value > 10000:
-        raise ValueError("Количество рабочих аккаунтов должно быть от 1 до 10 000.")
+        raise ValueError(f"Количество {label} должно быть от 1 до 10 000.")
     return value
 
 
@@ -219,6 +285,16 @@ def validate_priority(raw: Any) -> str:
 
 def validate_soc_name(raw: Any) -> str:
     return _clean_text(raw, "Название соца", required=True, max_len=300)
+
+
+def validate_issued_values(raw: Any, label: str) -> tuple[str, list[str]]:
+    values = parse_issued_values(raw)
+    if not values:
+        raise ValueError(f"Укажите хотя бы одно значение для поля «{label}».")
+    joined = ", ".join(values)
+    if len(joined) > 2000:
+        raise ValueError(f"Поле «{label}» должно быть не длиннее 2000 символов.")
+    return joined, values
 
 
 def validate_bm_id(raw: Any) -> str:
@@ -280,7 +356,7 @@ def validate_creation_data(data: dict[str, Any]) -> dict[str, Any]:
 
 
 def validate_completion_data(data: dict[str, Any]) -> dict[str, Any]:
-    """Normalize and validate all mandatory operator fields on completion (Egor)."""
+    """Normalize and validate all mandatory operator fields on completion (standard farmer)."""
     soc_name = validate_soc_name(data.get("soc_name"))
     ad_account_ids = validate_ad_account_ids(data.get("ad_account_ids"))
     cost = validate_cost(data.get("cost"))
@@ -295,9 +371,11 @@ def validate_sasha_creation_data(data: dict[str, Any]) -> dict[str, Any]:
     """Normalize and validate requester fields for Sasha's strict flow."""
     tag = validate_tag(data.get("tag"))
     kind = str(data.get("request_kind") or "").strip()
-    if kind not in ("issue_account", "issue_setup"):
-        raise ValueError("Выберите тип выдачи: Кабинет или Сетап.")
-    ad_accounts_count = validate_ad_accounts_count(data.get("ad_accounts_count"))
+    allowed = SASHA_NEW_ISSUE_KIND_KEYS | SASHA_LEGACY_ISSUE_KINDS
+    if kind not in allowed:
+        raise ValueError("Выберите тип выдачи: Соц, БМ, Кабинеты или Фан пейдж.")
+    qty_label = sasha_quantity_label(kind)
+    ad_accounts_count = validate_ad_accounts_count(data.get("ad_accounts_count"), label=qty_label)
     assigned_operator_tg_id = str(data.get("assigned_operator_tg_id") or "").strip()
     assigned_operator_name = str(data.get("assigned_operator_name") or "").strip()
 
@@ -305,15 +383,15 @@ def validate_sasha_creation_data(data: dict[str, Any]) -> dict[str, Any]:
         "request_kind": kind,
         "tag": tag,
         "ad_accounts_count": ad_accounts_count,
-        "needs_new_soc": kind == "issue_setup",
-        "needs_new_bm": kind == "issue_setup",
+        "needs_new_soc": kind in ("issue_setup", "issue_soc"),
+        "needs_new_bm": kind in ("issue_setup", "issue_bm"),
         "target_soc": "",
         "target_bm": "",
-        "consumable_type": "account" if kind == "issue_account" else "setup",
+        "consumable_type": SASHA_KIND_CONSUMABLE.get(kind, "account"),
         "tz_currency": "",
         "priority": "normal",
     }
-    if kind == "issue_account":
+    if sasha_kind_needs_soc(kind):
         target_soc = _clean_text(data.get("target_soc"), "Соц", required=True, max_len=300)
         cleaned["target_soc"] = target_soc
         bm_id = str(data.get("bm_id") or "").strip()[:120]
@@ -337,9 +415,45 @@ def validate_sasha_completion_data(
     creation_data: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
     """Normalize and validate Sasha's completion fields according to request kind."""
+    c_data = creation_data or {}
+
+    if request_kind == "issue_soc":
+        joined, names = validate_issued_values(data.get("soc_names") or data.get("soc_name"), "Названия соцов")
+        return {
+            "soc_name": names[0],
+            "soc_names": names,
+            "soc_names_text": joined,
+        }
+    if request_kind == "issue_bm":
+        joined, bm_ids = validate_issued_values(data.get("bm_ids") or data.get("bm_id"), "ID БМ")
+        result = {
+            "bm_id": bm_ids[0][:120],
+            "bm_ids": [v[:120] for v in bm_ids],
+            "bm_ids_text": joined,
+        }
+        soc_name = str(data.get("soc_name") or c_data.get("target_soc") or "").strip()
+        if soc_name:
+            result["soc_name"] = soc_name[:300]
+        return result
+    if request_kind == "issue_fan_page":
+        joined, pages = validate_issued_values(
+            data.get("fan_page_ids") or data.get("fan_pages") or data.get("fan_page_ids_text"),
+            "Фан пейдж",
+        )
+        result = {
+            "fan_page_ids": pages,
+            "fan_page_ids_text": joined,
+        }
+        soc_name = str(data.get("soc_name") or c_data.get("target_soc") or "").strip()
+        if soc_name:
+            result["soc_name"] = soc_name[:300]
+        bm_id = str(data.get("bm_id") or c_data.get("bm_id") or "").strip()
+        if bm_id:
+            result["bm_id"] = bm_id[:120]
+        return result
+
     ad_account_ids = validate_ad_account_ids(data.get("ad_account_ids"))
     ids_list = parse_ad_account_ids(ad_account_ids)
-    c_data = creation_data or {}
 
     if request_kind == "issue_setup":
         soc_name = validate_soc_name(data.get("soc_name"))
@@ -351,7 +465,7 @@ def validate_sasha_completion_data(
             "ad_account_ids_list": ids_list,
         }
     if request_kind == "issue_account":
-        result: dict[str, Any] = {
+        result = {
             "ad_account_ids": ad_account_ids,
             "ad_account_ids_list": ids_list,
         }
@@ -362,7 +476,7 @@ def validate_sasha_completion_data(
         if bm_id:
             result["bm_id"] = bm_id[:120]
         return result
-    raise ValueError(f"Неизвестный тип заявки Саши: {request_kind or '—'}.")
+    raise ValueError(f"Неизвестный тип заявки: {request_kind or '—'}.")
 
 
 def soc_display(data: dict[str, Any]) -> str:
@@ -382,18 +496,19 @@ def format_creation_lines(data: dict[str, Any]) -> list[str]:
     """Return HTML-escaped lines summarizing creation fields for Telegram messages."""
     esc = html.escape
     kind = str(data.get("request_kind") or "").strip()
-    if kind in ("issue_account", "issue_setup"):
+    if is_sasha_request_kind(kind) and kind != "unban":
         lines = [f"<b>Тэг:</b> {esc(str(data.get('tag') or '—'))}"]
         op_name = (data.get("assigned_operator_name") or "").strip()
         if op_name:
             lines.append(f"<b>Фармер:</b> {esc(op_name)}")
         lines.append(f"<b>Тип:</b> {esc(request_kind_label(kind))}")
-        if kind == "issue_account":
+        if sasha_kind_needs_soc(kind):
             lines.append(f"<b>Соц:</b> {esc(str(data.get('target_soc') or '—'))}")
             bm_val = str(data.get("bm_id") or "").strip()
             if bm_val:
                 lines.append(f"<b>БМ ID:</b> {esc(bm_val)}")
-        lines.append(f"<b>Кол-во кабинетов:</b> {esc(str(data.get('ad_accounts_count') or '—'))}")
+        qty_label = sasha_quantity_label(kind)
+        lines.append(f"<b>Кол-во ({esc(qty_label)}):</b> {esc(str(data.get('ad_accounts_count') or '—'))}")
         return lines
 
     prio = data.get("priority") or "normal"
@@ -428,8 +543,27 @@ def format_completion_lines(
     """Return HTML-escaped lines summarizing operator completion fields for Telegram messages."""
     esc = html.escape
     kind = str(request_kind or "").strip()
+    if kind == "issue_soc":
+        names = data.get("soc_names") if isinstance(data.get("soc_names"), list) else parse_issued_values(data.get("soc_names_text") or data.get("soc_name"))
+        return [f"<b>Соцы:</b> {esc(', '.join(str(x) for x in names) or str(data.get('soc_name') or '—'))}"]
+    if kind == "issue_bm":
+        lines = []
+        soc_val = str(data.get("soc_name") or "").strip()
+        if soc_val:
+            lines.append(f"<b>Соц:</b> {esc(soc_val)}")
+        bm_text = str(data.get("bm_ids_text") or data.get("bm_id") or "—")
+        lines.append(f"<b>ID БМ:</b> {esc(bm_text)}")
+        return lines
+    if kind == "issue_fan_page":
+        lines = []
+        soc_val = str(data.get("soc_name") or "").strip()
+        if soc_val:
+            lines.append(f"<b>Соц:</b> {esc(soc_val)}")
+        pages = data.get("fan_page_ids") if isinstance(data.get("fan_page_ids"), list) else parse_issued_values(data.get("fan_page_ids_text"))
+        lines.append(f"<b>Фан пейдж:</b> {esc(', '.join(str(x) for x in pages) or '—')}")
+        return lines
     if kind == "issue_account":
-        lines: list[str] = []
+        lines = []
         soc_val = str(data.get("soc_name") or "").strip()
         if soc_val:
             lines.append(f"<b>Соц:</b> {esc(soc_val)}")

@@ -22,7 +22,7 @@ from app.security import (
     requests_url_without_invite,
     set_requests_guest_cookie,
 )
-from app.services.farm_egor_stats import build_farm_egor_view
+from app.services.farm_requests_stats import build_farm_requests_view
 from app.services.requests_analysis import AnalysisError, find_analysis, run_analysis
 from app.services.slack_requests import build_requests_view
 from app.web import render, templates
@@ -35,9 +35,9 @@ _VALID_TABS = ("buying", "dept", "finance")
 
 def _dept_tab_label(db: Session) -> str:
     dept = db.scalar(
-        select(Department).where(Department.request_queue_key == settings.FARM_EGOR_QUEUE_KEY).limit(1)
+        select(Department).where(Department.request_queue_key == settings.FARM_REQUESTS_QUEUE_KEY).limit(1)
     )
-    return dept.name if dept is not None else settings.FARM_EGOR_DEPARTMENT_NAME
+    return dept.name if dept is not None else settings.FARM_REQUESTS_DEPARTMENT_NAME
 
 
 def _source_tabs(db: Session) -> list[dict[str, str]]:
@@ -154,8 +154,8 @@ def requests_overview(
         "active_tab": active_tab,
         "source_tabs": _source_tabs(db) if user is not None else [{"key": "buying", "label": "Заявки баинга"}],
         "requests_view": None,
-        "farm_egor_view": None,
-        "farm_egor_title": _dept_tab_label(db),
+        "farm_requests_view": None,
+        "farm_requests_title": _dept_tab_label(db),
         "share_links": [],
         "share_base_url": settings.BASE_URL,
         "created_share_url": request.session.pop("created_share_url", None) if user is not None else None,
@@ -173,8 +173,8 @@ def requests_overview(
         if user is not None and user.is_founder:
             ctx["share_links"] = list_active_share_links(db, "buying")
     elif active_tab == "dept":
-        qk = settings.FARM_EGOR_QUEUE_KEY
-        ctx["farm_egor_view"] = build_farm_egor_view(
+        qk = settings.FARM_REQUESTS_QUEUE_KEY
+        ctx["farm_requests_view"] = build_farm_requests_view(
             db,
             queue_key=qk,
             period=req_period,
@@ -294,8 +294,8 @@ def requests_panel(
     if req_tab == "dept":
         if user is None:
             raise Forbidden()
-        qk = settings.FARM_EGOR_QUEUE_KEY
-        view = build_farm_egor_view(
+        qk = settings.FARM_REQUESTS_QUEUE_KEY
+        view = build_farm_requests_view(
             db,
             queue_key=qk,
             period=req_period,
@@ -313,10 +313,10 @@ def requests_panel(
         )
         return templates.TemplateResponse(
             request,
-            "_sec_farm_egor.html",
+            "_sec_farm_requests.html",
             {
-                "farm_egor_view": view,
-                "farm_egor_title": _dept_tab_label(db),
+                "farm_requests_view": view,
+                "farm_requests_title": _dept_tab_label(db),
                 "req_base": safe_base,
                 "req_month": safe_month,
                 "req_tab": "dept" if safe_base == "/requests" else "",

@@ -10,12 +10,13 @@ from starlette.exceptions import HTTPException as StarletteHTTPException
 from starlette.middleware.sessions import SessionMiddleware
 
 from app import models  # noqa: F401  (registers tables)
-from app.bootstrap import bootstrap
+from app.bootstrap import bootstrap, migrate_legacy_farm_schema
 from app.config import settings
 from app.db import Base, SessionLocal, engine
-from app.routers import admin, admin_departments, auth, chat, dashboard, departments, notifications, pages, requests, requests_share, workspace
+from app.routers import admin, admin_departments, auth, blockers, chat, dashboard, departments, notifications, pages, requests, requests_share, workspace
 from app.security import Forbidden, LoginRequired, PasswordChangeRequired
-from app.services import farm_egor_bot
+from app.services import farm_requests_bot
+from app.services.blockers import start_blocker_reminders, stop_blocker_reminders
 from app.services.slack_requests import start_listening, stop_listening
 from app.services.telegram import start_polling, stop_polling
 from app.web import render
@@ -25,17 +26,20 @@ logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name
 
 @asynccontextmanager
 async def lifespan(_app: FastAPI):
+    migrate_legacy_farm_schema(engine)
     Base.metadata.create_all(engine)
     with SessionLocal() as db:
         bootstrap(db)
     start_polling()
-    farm_egor_bot.start_polling()
+    farm_requests_bot.start_polling()
     start_listening()
+    start_blocker_reminders()
     try:
         yield
     finally:
+        await stop_blocker_reminders()
         await stop_listening()
-        await farm_egor_bot.stop_polling()
+        await farm_requests_bot.stop_polling()
         await stop_polling()
 
 
@@ -63,6 +67,7 @@ app.mount("/uploads", StaticFiles(directory=upload_dir), name="uploads")
 app.include_router(auth.router)
 app.include_router(admin.router)
 app.include_router(admin_departments.router)
+app.include_router(blockers.router)
 app.include_router(notifications.router)
 app.include_router(chat.router)
 app.include_router(dashboard.router)

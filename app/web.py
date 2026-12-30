@@ -42,6 +42,9 @@ ACTION_LABELS = {
     "work_item_status": "Статус своей задачи", "work_item_delete": "Своя задача удалена",
     "work_item_assign": "Задача фаундера поставлена", "work_item_submit": "Задача фаундера сдана",
     "work_item_decline": "Задача фаундера возвращена", "work_item_comment": "Комментарий фаундера к задаче",
+    "blocker_create": "Блокер добавлен", "blocker_update": "Блокер изменён",
+    "blocker_delete": "Блокер удалён", "blocker_approve": "Блокер подтверждён",
+    "blocker_unapprove": "Подтверждение блокера снято",
 }
 
 

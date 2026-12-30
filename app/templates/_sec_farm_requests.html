@@ -1,4 +1,4 @@
-{% set dv = farm_egor_view %}
+{% set dv = farm_requests_view %}
 {% set base = req_base | default('/requests') %}
 {% set panel_url = req_panel_url | default('/requests/panel') %}
 {% set st = dv.stats %}
@@ -7,11 +7,11 @@
   {{- base -}}?{%- if req_tab %}tab={{ req_tab | urlencode }}&amp;{% endif %}{%- if req_month %}month={{ req_month | urlencode }}&amp;{% endif -%}req_from={{ date_from | urlencode }}&amp;req_to={{ date_to | urlencode }}{% if status %}&amp;dr_status={{ status | urlencode }}{% endif %}{% if cons %}&amp;dr_cons={{ cons | urlencode }}{% endif %}{% if prio %}&amp;dr_prio={{ prio | urlencode }}{% endif %}{% if tag %}&amp;dr_tag={{ tag | urlencode }}{% endif %}{% if op %}&amp;dr_op={{ op | urlencode }}{% endif %}{% if kind %}&amp;dr_kind={{ kind | urlencode }}{% endif %}{% if acct_q %}&amp;dr_acct_q={{ acct_q | urlencode }}{% endif %}
 {%- endmacro %}
 
-<details class="card req-panel" id="farm-egor-requests" aria-labelledby="farm-egor-panel-title"
+<details class="card req-panel" id="farm-requests-requests" aria-labelledby="farm-requests-panel-title"
          data-req-panel-url="{{ panel_url }}" data-req-base="{{ base }}"
          data-req-month="{{ req_month or '' }}" data-req-tab="{{ req_tab or '' }}"
          {{ 'open' if req_panel_open | default(shared) }}>
-  <summary class="h2" id="farm-egor-panel-title">{{ farm_egor_title | default('Статистика по заявкам отдела') }}</summary>
+  <summary class="h2" id="farm-requests-panel-title">{{ farm_requests_title | default('Статистика по заявкам отдела') }}</summary>
   <div class="req-panel-body">
     <p class="muted small req-range">
       {{ dv.range_label }}{% if dv.operator %} · фильтр по фармеру{% endif %}{% if dv.request_kind %} · фильтр по типу{% endif %}{% if dv.consumable_type %} · фильтр по виду аккаунта{% endif %}{% if dv.priority %} · фильтр по приоритету{% endif %}{% if dv.tag %} · фильтр по тэгу{% endif %}{% if dv.status %} · фильтр по статусу{% endif %}{% if dv.acct_q %} · поиск по кабинету: «{{ dv.acct_q }}»{% endif %}
@@ -97,7 +97,7 @@
       <div><b>{{ st.total_cost_label }}</b><span>Общий cost{% if st.avg_cost_per_account is not none %} · {{ st.avg_cost_per_account_label }}/акк.{% endif %}</span></div>
       <div><b>{{ st.median_take_seconds | dur }}</b><span>Как быстро заявка берется в работу (в среднем)</span></div>
       <div><b>{{ st.median_resolution_seconds | dur }}</b><span>Как быстро заявка решается (в среднем)</span></div>
-      <a class="req-stat-link" href="#farm-egor-unresolved-requests">
+      <a class="req-stat-link" href="#farm-requests-unresolved-requests">
         <b>{{ st.open_count }}</b>
         <span>Открыто сейчас{% if st.urgent_open_count %} ({{ st.urgent_open_count }} срочн.){% endif %}</span>
       </a>
@@ -250,7 +250,7 @@
       </div>
     </div>
 
-    <details class="req-unresolved-fold{{ ' is-clear' if not dv.open_requests }}" id="farm-egor-unresolved-requests">
+    <details class="req-unresolved-fold{{ ' is-clear' if not dv.open_requests }}" id="farm-requests-unresolved-requests">
       <summary>
         {% if dv.open_requests %}
         <svg class="req-fold-ico" viewBox="0 0 16 16" aria-hidden="true"><path d="M8 2 14.5 13.5h-13L8 2Z" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linejoin="round"/><path d="M8 6.4v3.4" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/><circle cx="8" cy="11.6" r=".85" fill="currentColor"/></svg>
@@ -311,7 +311,7 @@
       </div>
     </details>
 
-    <details class="req-recent-fold" id="farm-egor-recent-requests">
+    <details class="req-recent-fold" id="farm-requests-recent-requests">
       <summary>Последние заявки <span class="muted">({{ dv.recent | length }})</span></summary>
       {% if dv.recent %}
       <div class="scroll">
@@ -334,6 +334,7 @@
               <th>Соц (итог)</th>
               <th>БМ ID</th>
               <th>ID кабинетов</th>
+              <th>Фан пейдж</th>
               <th class="num">Cost</th>
               <th class="num">Взято</th>
               <th class="num">В работе</th>
@@ -360,7 +361,7 @@
               <td class="num req-nowrap">{{ r.ad_accounts_count }}</td>
               <td class="req-nowrap">{{ r.tz_currency or '—' }}</td>
               <td class="req-text-cell">{{ r.soc_name or '—' }}</td>
-              <td class="req-nowrap">{{ r.bm_id or '—' }}</td>
+              <td class="req-nowrap">{{ r.bm_ids or r.bm_id or '—' }}</td>
               <td class="req-text-cell">
                 {% if r.ad_accounts %}
                   {% for a in r.ad_accounts %}
@@ -368,6 +369,7 @@
                   {% endfor %}
                 {% else %}{{ r.ad_account_ids or '—' }}{% endif %}
               </td>
+              <td class="req-text-cell">{{ r.fan_page_ids or '—' }}</td>
               <td class="num req-nowrap">{{ r.cost_label }}</td>
               <td class="num req-nowrap">{{ r.take_seconds | dur }}</td>
               <td class="num req-nowrap">{{ r.work_seconds | dur }}</td>

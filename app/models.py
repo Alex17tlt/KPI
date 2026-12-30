@@ -124,6 +124,8 @@ class TaskSubmission(Base):
     comment: Mapped[str] = mapped_column(Text, default="")
     attachment_url: Mapped[str | None] = mapped_column(String(1000), nullable=True, default=None)
     attachment_name: Mapped[str | None] = mapped_column(String(300), nullable=True, default=None)
+    blocker_override: Mapped[bool] = mapped_column(Boolean, default=False)
+    blocker_override_note: Mapped[str] = mapped_column(Text, default="")
     user_id: Mapped[int | None] = mapped_column(ForeignKey("users.id", ondelete="SET NULL"), nullable=True)
     by_name: Mapped[str] = mapped_column(String(200), default="")
 
@@ -319,15 +321,67 @@ class SlackChannelSync(Base):
     updated_at: Mapped[str] = mapped_column(String(30), default=now_iso, onupdate=now_iso)
 
 
-class FarmEgorRequest(Base):
-    """Structured farm_egor request submitted and fulfilled through the Telegram bot."""
-    __tablename__ = "farm_egor_requests"
+class ReportBlocker(Base):
+    """Configurable approval gate: a blocking department must approve before a target task can be submitted."""
+    __tablename__ = "report_blockers"
     __table_args__ = (
-        Index("idx_farm_egor_requests_queue_created", "queue_key", "created_at"),
-        Index("idx_farm_egor_requests_queue_status", "queue_key", "status"),
+        UniqueConstraint("target_department_id", "task_key", "blocker_department_id"),
     )
     id: Mapped[int] = mapped_column(primary_key=True)
-    queue_key: Mapped[str] = mapped_column(String(40), index=True, default="farm_egor")
+    target_department_id: Mapped[int] = mapped_column(ForeignKey("departments.id", ondelete="CASCADE"), index=True)
+    task_key: Mapped[str] = mapped_column(String(60))
+    blocker_department_id: Mapped[int] = mapped_column(ForeignKey("departments.id", ondelete="CASCADE"), index=True)
+    approval_text: Mapped[str] = mapped_column(Text)
+    approval_time: Mapped[str] = mapped_column(String(5))         # HH:MM in target department timezone
+    enabled: Mapped[bool] = mapped_column(Boolean, default=True)
+    slack_enabled: Mapped[bool] = mapped_column(Boolean, default=False)
+    slack_target: Mapped[str] = mapped_column(String(100), default="")
+    slack_remind_minutes: Mapped[int] = mapped_column(Integer, default=30)
+    created_by_id: Mapped[int | None] = mapped_column(ForeignKey("users.id", ondelete="SET NULL"), nullable=True)
+    created_at: Mapped[str] = mapped_column(String(30), default=now_iso)
+    updated_at: Mapped[str] = mapped_column(String(30), default=now_iso, onupdate=now_iso)
+
+    target_department: Mapped[Department] = relationship(foreign_keys=[target_department_id])
+    blocker_department: Mapped[Department] = relationship(foreign_keys=[blocker_department_id])
+
+
+class ReportBlockerApproval(Base):
+    """Daily approval ticked by a blocking department for a specific target task date."""
+    __tablename__ = "report_blocker_approvals"
+    __table_args__ = (
+        UniqueConstraint("blocker_id", "task_date"),
+    )
+    id: Mapped[int] = mapped_column(primary_key=True)
+    blocker_id: Mapped[int] = mapped_column(ForeignKey("report_blockers.id", ondelete="CASCADE"), index=True)
+    task_date: Mapped[str] = mapped_column(String(10))            # YYYY-MM-DD
+    approved_by_id: Mapped[int | None] = mapped_column(ForeignKey("users.id", ondelete="SET NULL"), nullable=True)
+    approved_by_name: Mapped[str] = mapped_column(String(200), default="")
+    approved_at: Mapped[str] = mapped_column(String(30), default=now_iso)
+
+
+class ReportBlockerReminder(Base):
+    """Idempotency ledger: at most one Slack reminder per blocker rule per day."""
+    __tablename__ = "report_blocker_reminders"
+    __table_args__ = (
+        UniqueConstraint("blocker_id", "task_date"),
+    )
+    id: Mapped[int] = mapped_column(primary_key=True)
+    blocker_id: Mapped[int] = mapped_column(ForeignKey("report_blockers.id", ondelete="CASCADE"), index=True)
+    task_date: Mapped[str] = mapped_column(String(10))            # YYYY-MM-DD
+    sent_at: Mapped[str] = mapped_column(String(30), default=now_iso)
+    target: Mapped[str] = mapped_column(String(200), default="")
+
+
+
+class FarmRequest(Base):
+    """Structured farm_requests request submitted and fulfilled through the Telegram bot."""
+    __tablename__ = "farm_requests"
+    __table_args__ = (
+        Index("idx_farm_requests_queue_created", "queue_key", "created_at"),
+        Index("idx_farm_requests_queue_status", "queue_key", "status"),
+    )
+    id: Mapped[int] = mapped_column(primary_key=True)
+    queue_key: Mapped[str] = mapped_column(String(40), index=True, default="farm_requests")
     department_id: Mapped[int | None] = mapped_column(
         ForeignKey("departments.id", ondelete="SET NULL"), nullable=True, index=True
     )
@@ -340,7 +394,7 @@ class FarmEgorRequest(Base):
     operator_name: Mapped[str] = mapped_column(String(200), default="")
 
     # Denormalized typed fields for fast SQL filtering & analytics
-    request_kind: Mapped[str] = mapped_column(String(30), index=True, default="")  # "" / standard | issue_account | issue_setup | unban
+    request_kind: Mapped[str] = mapped_column(String(30), index=True, default="")  # "" / standard | issue_soc | issue_bm | issue_account | issue_fan_page | issue_setup | unban
     tag: Mapped[str] = mapped_column(String(120), index=True, default="")
     consumable_type: Mapped[str] = mapped_column(String(20), index=True, default="")  # avtik | log | bm3 (legacy: logs | autoregs)
     priority: Mapped[str] = mapped_column(String(20), index=True, default="normal")   # normal | urgent
@@ -377,7 +431,7 @@ class FarmSocialAccount(Base):
     operator_tg_id: Mapped[str | None] = mapped_column(String(32), nullable=True, index=True)
     operator_name: Mapped[str] = mapped_column(String(200), default="")
     source_request_id: Mapped[int | None] = mapped_column(
-        ForeignKey("farm_egor_requests.id", ondelete="SET NULL"), nullable=True, index=True
+        ForeignKey("farm_requests.id", ondelete="SET NULL"), nullable=True, index=True
     )
     active: Mapped[bool] = mapped_column(Boolean, default=True)
     created_at: Mapped[float] = mapped_column(Float, index=True, default=0.0)
@@ -395,7 +449,7 @@ class FarmAdAccount(Base):
     id: Mapped[int] = mapped_column(primary_key=True)
     account_id: Mapped[str] = mapped_column(String(120), unique=True, index=True)
     request_id: Mapped[int | None] = mapped_column(
-        ForeignKey("farm_egor_requests.id", ondelete="SET NULL"), nullable=True, index=True
+        ForeignKey("farm_requests.id", ondelete="SET NULL"), nullable=True, index=True
     )
     social_account_id: Mapped[int | None] = mapped_column(
         ForeignKey("farm_social_accounts.id", ondelete="SET NULL"), nullable=True, index=True
@@ -424,18 +478,18 @@ class FarmAdAccount(Base):
     updated_at: Mapped[float] = mapped_column(Float, default=0.0)
 
 
-class FarmEgorTgUser(Base):
-    """Persistent Telegram profile for farm_egor requesters (tag + preferred operator)."""
-    __tablename__ = "farm_egor_tg_users"
+class FarmRequestTgUser(Base):
+    """Persistent Telegram profile for farm_requests requesters (tag + preferred operator)."""
+    __tablename__ = "farm_requests_tg_users"
     tg_user_id: Mapped[str] = mapped_column(String(32), primary_key=True)
     tag: Mapped[str] = mapped_column(String(120), default="")
     preferred_operator_tg_id: Mapped[str] = mapped_column(String(32), default="")
     updated_at: Mapped[float] = mapped_column(Float, default=0.0)
 
 
-class FarmEgorTgSession(Base):
-    """Persistent multi-step wizard state for the farm_egor Telegram bot."""
-    __tablename__ = "farm_egor_tg_sessions"
+class FarmRequestTgSession(Base):
+    """Persistent multi-step wizard state for the farm_requests Telegram bot."""
+    __tablename__ = "farm_requests_tg_sessions"
     tg_user_id: Mapped[str] = mapped_column(String(32), primary_key=True)
     chat_id: Mapped[str] = mapped_column(String(32))
     flow: Mapped[str] = mapped_column(String(20))   # create | complete | cancel | onboard | change_tag | change_operator

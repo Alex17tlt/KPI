@@ -2,8 +2,8 @@
 
 Follows the exact lifecycle pattern of `app.services.telegram`:
 `getUpdates` runs inside the FastAPI lifespan via `start_polling()` / `stop_polling()`.
-Wizard state is stored in `farm_egor_tg_sessions` so restarts never lose drafts.
-Requester tag and preferred operator are stored in `farm_egor_tg_users`.
+Wizard state is stored in `farm_requests_tg_sessions` so restarts never lose drafts.
+Requester tag and preferred operator are stored in `farm_requests_tg_users`.
 """
 from __future__ import annotations
 
@@ -19,18 +19,22 @@ from sqlalchemy.orm import Session
 
 from app.config import settings
 from app.db import SessionLocal
-from app.models import Department, FarmEgorRequest, FarmEgorTgSession, FarmEgorTgUser, FarmSocialAccount
+from app.models import Department, FarmRequest, FarmRequestTgSession, FarmRequestTgUser, FarmSocialAccount
 from app.services import nocodb_sync
 from app.services.farm_accounts import find_requester_socials, record_issued_assets
-from app.services.farm_egor_fields import (
+from app.services.farm_requests_fields import (
     CONSUMABLE_TYPES,
     PRIORITIES,
     consumable_label,
     format_completion_lines,
     format_cost,
     format_creation_lines,
+    SASHA_ISSUE_KINDS,
+    SASHA_NEW_ISSUE_KIND_KEYS,
     is_sasha_request_kind,
     request_kind_label,
+    sasha_kind_needs_soc,
+    sasha_quantity_label,
     status_label,
     validate_ad_account_ids,
     validate_ad_accounts_count,
@@ -38,6 +42,7 @@ from app.services.farm_egor_fields import (
     validate_completion_data,
     validate_cost,
     validate_creation_data,
+    validate_issued_values,
     validate_sasha_completion_data,
     validate_sasha_creation_data,
     validate_soc_name,
@@ -47,7 +52,7 @@ from app.services.farm_egor_fields import (
     validate_tz_currency,
 )
 
-log = logging.getLogger("kpi.farm_egor_tg")
+log = logging.getLogger("kpi.farm_requests_tg")
 
 _offset = 0
 _task: asyncio.Task | None = None
@@ -94,7 +99,7 @@ _EDITABLE_STEPS = (
 
 
 def enabled() -> bool:
-    return bool(settings.FARM_EGOR_TELEGRAM_BOT_TOKEN)
+    return bool(settings.FARM_REQUESTS_TELEGRAM_BOT_TOKEN)
 
 
 def _with_db(db: Session | None, fn):
@@ -118,7 +123,7 @@ def _operators() -> list[dict[str, str]]:
             ids.add(uid)
     if seen:
         return seen
-    raw = settings.FARM_EGOR_OPERATOR_TG_ID or ""
+    raw = settings.FARM_REQUESTS_OPERATOR_TG_ID or ""
     fallback_names = [
         settings.FARM_OPERATOR_EGOR_NAME or "Егор",
         settings.FARM_OPERATOR_SASHA_NAME or "Саша",
@@ -186,7 +191,7 @@ def _resolve_department_id(session: Session, queue_key: str) -> int | None:
     return dept
 
 
-def assigned_operator_id(req: FarmEgorRequest) -> str:
+def assigned_operator_id(req: FarmRequest) -> str:
     data = req.creation_data_json or {}
     assigned = str(data.get("assigned_operator_tg_id") or "").strip()
     if assigned:
@@ -194,7 +199,7 @@ def assigned_operator_id(req: FarmEgorRequest) -> str:
     return str(req.operator_tg_id or "").strip()
 
 
-def _can_operate_request(req: FarmEgorRequest, tg_user_id: str) -> bool:
+def _can_operate_request(req: FarmRequest, tg_user_id: str) -> bool:
     if not _is_operator(tg_user_id):
         return False
     assigned = assigned_operator_id(req)
@@ -203,10 +208,10 @@ def _can_operate_request(req: FarmEgorRequest, tg_user_id: str) -> bool:
     return str(tg_user_id) == assigned
 
 
-def _get_or_create_profile(session: Session, tg_user_id: str) -> FarmEgorTgUser:
-    profile = session.get(FarmEgorTgUser, tg_user_id)
+def _get_or_create_profile(session: Session, tg_user_id: str) -> FarmRequestTgUser:
+    profile = session.get(FarmRequestTgUser, tg_user_id)
     if profile is None:
-        profile = FarmEgorTgUser(
+        profile = FarmRequestTgUser(
             tg_user_id=tg_user_id,
             tag="",
             preferred_operator_tg_id="",
@@ -217,12 +222,12 @@ def _get_or_create_profile(session: Session, tg_user_id: str) -> FarmEgorTgUser:
         session.refresh(profile)
     if not (profile.tag or "").strip():
         last_tag = session.scalar(
-            select(FarmEgorRequest.tag)
+            select(FarmRequest.tag)
             .where(
-                FarmEgorRequest.requester_tg_id == tg_user_id,
-                FarmEgorRequest.tag != "",
+                FarmRequest.requester_tg_id == tg_user_id,
+                FarmRequest.tag != "",
             )
-            .order_by(FarmEgorRequest.created_at.desc())
+            .order_by(FarmRequest.created_at.desc())
             .limit(1)
         )
         if last_tag:
@@ -232,7 +237,7 @@ def _get_or_create_profile(session: Session, tg_user_id: str) -> FarmEgorTgUser:
     return profile
 
 
-def _save_profile_tag(session: Session, tg_user_id: str, tag: str) -> FarmEgorTgUser:
+def _save_profile_tag(session: Session, tg_user_id: str, tag: str) -> FarmRequestTgUser:
     profile = _get_or_create_profile(session, tg_user_id)
     profile.tag = tag
     profile.updated_at = time.time()
@@ -240,7 +245,7 @@ def _save_profile_tag(session: Session, tg_user_id: str, tag: str) -> FarmEgorTg
     return profile
 
 
-def _save_profile_operator(session: Session, tg_user_id: str, operator_tg_id: str) -> FarmEgorTgUser:
+def _save_profile_operator(session: Session, tg_user_id: str, operator_tg_id: str) -> FarmRequestTgUser:
     profile = _get_or_create_profile(session, tg_user_id)
     profile.preferred_operator_tg_id = operator_tg_id
     profile.updated_at = time.time()
@@ -274,7 +279,7 @@ def create_request(
     creation_data: dict[str, Any],
     department_id: int | None = None,
     now: float | None = None,
-) -> FarmEgorRequest:
+) -> FarmRequest:
     raw_kind = str(creation_data.get("request_kind") or "").strip()
     is_sasha = is_sasha_request_kind(raw_kind)
     cleaned = validate_sasha_creation_data(creation_data) if is_sasha else validate_creation_data(creation_data)
@@ -286,7 +291,7 @@ def create_request(
     if assigned_id and not assigned_name:
         assigned_name = _operator_name(assigned_id)
         cleaned["assigned_operator_name"] = assigned_name
-    req = FarmEgorRequest(
+    req = FarmRequest(
         queue_key=queue_key,
         department_id=dept_id,
         status="new",
@@ -319,8 +324,8 @@ def take_request(
     operator_tg_id: str,
     operator_name: str = "",
     now: float | None = None,
-) -> FarmEgorRequest:
-    req = db.get(FarmEgorRequest, req_id)
+) -> FarmRequest:
+    req = db.get(FarmRequest, req_id)
     if req is None:
         raise ValueError("Заявка не найдена.")
     if req.status != "new":
@@ -347,8 +352,8 @@ def complete_request(
     operator_name: str = "",
     completion_data: dict[str, Any],
     now: float | None = None,
-) -> FarmEgorRequest:
-    req = db.get(FarmEgorRequest, req_id)
+) -> FarmRequest:
+    req = db.get(FarmRequest, req_id)
     if req is None:
         raise ValueError("Заявка не найдена.")
     if req.status != "in_progress":
@@ -393,8 +398,8 @@ def cancel_request(
     is_operator: bool,
     reason: str = "",
     now: float | None = None,
-) -> FarmEgorRequest:
-    req = db.get(FarmEgorRequest, req_id)
+) -> FarmRequest:
+    req = db.get(FarmRequest, req_id)
     if req is None:
         raise ValueError("Заявка не найдена.")
     if req.status in _TERMINAL_STATUSES:
@@ -425,18 +430,18 @@ def cancel_request(
 def _post(method: str, payload: dict[str, Any], timeout: float = 10) -> dict[str, Any] | None:
     if not enabled():
         return None
-    url = f"https://api.telegram.org/bot{settings.FARM_EGOR_TELEGRAM_BOT_TOKEN}/{method}"
+    url = f"https://api.telegram.org/bot{settings.FARM_REQUESTS_TELEGRAM_BOT_TOKEN}/{method}"
     try:
         response = httpx.post(url, json=payload, timeout=timeout)
         data = response.json()
     except Exception:
-        log.exception("farm_egor_tg %s failed", method)
+        log.exception("farm_requests_tg %s failed", method)
         return None
     if not data.get("ok"):
         desc = str(data.get("description") or "")
         if "message is not modified" in desc.lower():
             return data
-        log.warning("farm_egor_tg %s rejected: %s", method, desc)
+        log.warning("farm_requests_tg %s rejected: %s", method, desc)
         return None
     return data
 
@@ -493,7 +498,7 @@ def _status_emoji(status: str) -> str:
     return {"new": "🆕", "in_progress": "⏳", "done": "✅", "cancelled": "❌"}.get(status, "•")
 
 
-def format_request_card(req: FarmEgorRequest, *, for_operator: bool = False) -> str:
+def format_request_card(req: FarmRequest, *, for_operator: bool = False) -> str:
     esc = html.escape
     urgent_tag = " · 🔥 <b>СРОЧНО</b>" if req.priority == "urgent" else ""
     header = f"<b>Заявка #{req.id}</b>{urgent_tag}"
@@ -512,7 +517,7 @@ def format_request_card(req: FarmEgorRequest, *, for_operator: bool = False) -> 
         lines.append("<b>Результат выполнения:</b>")
         lines.extend(format_completion_lines(
             req.completion_data_json,
-            currency=settings.FARM_EGOR_COST_CURRENCY,
+            currency=settings.FARM_REQUESTS_COST_CURRENCY,
             request_kind=req.request_kind or "",
         ))
     if req.status == "cancelled" and req.cancel_reason:
@@ -521,7 +526,7 @@ def format_request_card(req: FarmEgorRequest, *, for_operator: bool = False) -> 
     return "\n".join(lines)
 
 
-def _operator_markup(req: FarmEgorRequest) -> dict[str, Any] | None:
+def _operator_markup(req: FarmRequest) -> dict[str, Any] | None:
     if req.status == "new":
         return {"inline_keyboard": [
             [{"text": "🛠 Принять в работу", "callback_data": f"dr:take:{req.id}"}],
@@ -535,7 +540,7 @@ def _operator_markup(req: FarmEgorRequest) -> dict[str, Any] | None:
     return None
 
 
-def _requester_markup(req: FarmEgorRequest) -> dict[str, Any] | None:
+def _requester_markup(req: FarmRequest) -> dict[str, Any] | None:
     if req.status == "new":
         return {"inline_keyboard": [
             [{"text": "❌ Отменить заявку", "callback_data": f"dr:cancel:{req.id}"}],
@@ -543,7 +548,7 @@ def _requester_markup(req: FarmEgorRequest) -> dict[str, Any] | None:
     return None
 
 
-def _operator_cards(req: FarmEgorRequest) -> dict[str, int]:
+def _operator_cards(req: FarmRequest) -> dict[str, int]:
     cards: dict[str, int] = {}
     stored = (req.creation_data_json or {}).get("_operator_cards")
     if isinstance(stored, dict):
@@ -559,7 +564,7 @@ def _operator_cards(req: FarmEgorRequest) -> dict[str, int]:
 
 
 def _sync_cards(
-    req: FarmEgorRequest,
+    req: FarmRequest,
     *,
     extra_operator_card: tuple[str, int] | None = None,
 ) -> None:
@@ -632,10 +637,10 @@ def _set_session(
     draft: dict[str, Any] | None = None,
     target_request_id: int | None = None,
     prompt_message_id: int | None = None,
-) -> FarmEgorTgSession:
-    wiz = session.get(FarmEgorTgSession, tg_user_id)
+) -> FarmRequestTgSession:
+    wiz = session.get(FarmRequestTgSession, tg_user_id)
     if wiz is None:
-        wiz = FarmEgorTgSession(
+        wiz = FarmRequestTgSession(
             tg_user_id=tg_user_id,
             chat_id=chat_id,
             flow=flow,
@@ -659,7 +664,7 @@ def _set_session(
 
 
 def _clear_session(session: Session, tg_user_id: str) -> None:
-    wiz = session.get(FarmEgorTgSession, tg_user_id)
+    wiz = session.get(FarmRequestTgSession, tg_user_id)
     if wiz is not None:
         session.delete(wiz)
         session.commit()
@@ -739,7 +744,7 @@ def _create_step_caption(step: str, draft: dict[str, Any]) -> str:
         pending.append("operator")
     if _is_sasha_draft(draft):
         pending.extend(["sasha_action", "sasha_kind"])
-        if draft.get("request_kind") == "issue_account":
+        if sasha_kind_needs_soc(draft.get("request_kind")):
             pending.append("sasha_soc")
         pending.append("ad_accounts_count")
         if step == "sasha_soc_manual":
@@ -778,7 +783,7 @@ def _confirm_markup(draft: dict[str, Any] | None = None) -> dict[str, Any]:
                 {"text": "Кол-во", "callback_data": "dr:wiz:edit:ad_accounts_count"},
             ],
         ]
-        if d.get("request_kind") == "issue_account":
+        if sasha_kind_needs_soc(d.get("request_kind")):
             rows.append([{"text": "Соц", "callback_data": "dr:wiz:edit:sasha_soc"}])
         rows.extend([
             [{"text": "✅ Отправить заявку", "callback_data": _CB_WIZ_CONFIRM}],
@@ -888,10 +893,9 @@ def _prompt_create_step(session: Session, chat_id: str, tg_user_id: str, step: s
             chat_id,
             f"{caption} Что нужно выдать?",
             reply_markup={"inline_keyboard": [
-                [{"text": "🧩 Кабинет (на существующий соц)", "callback_data": "dr:wiz:s_kind:issue_account"}],
-                [{"text": "🆕 Сетап (новый соц + БМ + кабы)", "callback_data": "dr:wiz:s_kind:issue_setup"}],
-                *_edit_nav_rows(draft),
-            ]},
+                [{"text": label, "callback_data": f"dr:wiz:s_kind:{key}"}]
+                for key, label in SASHA_ISSUE_KINDS
+            ] + _edit_nav_rows(draft)},
         )
     elif step == "sasha_soc":
         socials = find_requester_socials(
@@ -909,10 +913,10 @@ def _prompt_create_step(session: Session, chat_id: str, tg_user_id: str, step: s
         else:
             text = (
                 f"{caption} За вами пока не найдено выданных соцов.\n"
-                f"Введите название соца вручную или переключитесь на <b>Сетап</b>:"
+                f"Введите название соца вручную или переключитесь на выдачу <b>Соц</b>:"
             )
         buttons.append([{"text": "✏️ Ввести соц вручную", "callback_data": _CB_WIZ_SASHA_SOC_MANUAL}])
-        buttons.append([{"text": "🆕 Переключиться на сетап", "callback_data": "dr:wiz:s_kind:issue_setup"}])
+        buttons.append([{"text": "🆕 Запросить новый соц", "callback_data": "dr:wiz:s_kind:issue_soc"}])
         buttons.extend(_edit_nav_rows(draft))
         msg_id = _send_message(chat_id, text, reply_markup={"inline_keyboard": buttons})
     elif step == "sasha_soc_manual":
@@ -952,7 +956,7 @@ def _prompt_create_step(session: Session, chat_id: str, tg_user_id: str, step: s
         )
     elif step == "ad_accounts_count":
         markup = {"inline_keyboard": _edit_nav_rows(draft)} if _is_editing(draft) else None
-        count_label = "кабинетов" if _is_sasha_draft(draft) else "рабочих аккаунтов"
+        count_label = sasha_quantity_label(draft.get("request_kind")) if _is_sasha_draft(draft) else "рабочих аккаунтов"
         msg_id = _send_message(
             chat_id,
             f"{caption} Введите <b>количество {count_label}</b> (целое число):",
@@ -1079,6 +1083,19 @@ def _after_operator_saved(
     _advance_create_step(session, chat_id, tg_user_id, draft, _first_form_step(draft))
 
 
+def _first_complete_step(request_kind: str | None) -> str:
+    kind = str(request_kind or "").strip()
+    if kind == "issue_account":
+        return "ad_account_ids"
+    if kind == "issue_soc":
+        return "soc_names"
+    if kind == "issue_bm":
+        return "bm_ids"
+    if kind == "issue_fan_page":
+        return "fan_page_ids"
+    return "soc_name"
+
+
 def _prompt_complete_step(
     session: Session,
     chat_id: str,
@@ -1096,6 +1113,18 @@ def _prompt_complete_step(
         if step != "ad_account_ids":
             return
         text = f"<b>Завершение заявки #{req_id} (1/1).</b>\nВведите <b>ID созданных кабинетов</b> (через запятую или с новой строки):"
+    elif kind == "issue_soc":
+        if step != "soc_names":
+            return
+        text = f"<b>Завершение заявки #{req_id} (1/1).</b>\nВведите <b>названия выданных соцов</b> (через запятую или с новой строки):"
+    elif kind == "issue_bm":
+        if step != "bm_ids":
+            return
+        text = f"<b>Завершение заявки #{req_id} (1/1).</b>\nВведите <b>ID выданных БМ</b> (через запятую или с новой строки):"
+    elif kind == "issue_fan_page":
+        if step != "fan_page_ids":
+            return
+        text = f"<b>Завершение заявки #{req_id} (1/1).</b>\nВведите <b>названия или ID фан пейджей</b> (через запятую или с новой строки):"
     elif kind == "issue_setup":
         if step == "soc_name":
             text = f"<b>Завершение заявки #{req_id} (1/3).</b>\nВведите <b>название соца</b>:\n<i>(/cancel — прервать)</i>"
@@ -1111,7 +1140,7 @@ def _prompt_complete_step(
         elif step == "ad_account_ids":
             text = f"<b>Завершение заявки #{req_id} (2/3).</b>\nВведите <b>ID рабочих аккаунтов</b>:"
         elif step == "cost":
-            cur = html.escape(settings.FARM_EGOR_COST_CURRENCY)
+            cur = html.escape(settings.FARM_REQUESTS_COST_CURRENCY)
             text = f"<b>Завершение заявки #{req_id} (3/3).</b>\nВведите <b>Cost</b> ({cur}, например 150 или 12,5):"
         else:
             return
@@ -1133,16 +1162,16 @@ def _prompt_complete_step(
 
 
 def _list_requests_message(session: Session, chat_id: str, *, tg_user_id: str, active_only: bool) -> None:
-    queue_key = settings.FARM_EGOR_QUEUE_KEY
-    stmt = select(FarmEgorRequest).where(FarmEgorRequest.queue_key == queue_key)
+    queue_key = settings.FARM_REQUESTS_QUEUE_KEY
+    stmt = select(FarmRequest).where(FarmRequest.queue_key == queue_key)
     if active_only:
-        stmt = stmt.where(FarmEgorRequest.status.in_(_OPEN_STATUSES)).order_by(FarmEgorRequest.created_at.asc())
+        stmt = stmt.where(FarmRequest.status.in_(_OPEN_STATUSES)).order_by(FarmRequest.created_at.asc())
         rows = [
             req for req in session.scalars(stmt)
             if _can_operate_request(req, tg_user_id)
         ][:10]
     else:
-        stmt = stmt.where(FarmEgorRequest.requester_tg_id == tg_user_id).order_by(FarmEgorRequest.created_at.desc()).limit(10)
+        stmt = stmt.where(FarmRequest.requester_tg_id == tg_user_id).order_by(FarmRequest.created_at.desc()).limit(10)
         rows = list(session.scalars(stmt))
     if not rows:
         _send_message(
@@ -1162,7 +1191,7 @@ def _list_requests_message(session: Session, chat_id: str, *, tg_user_id: str, a
     lines = ["<b>Ваши последние заявки:</b>", ""]
     for req in rows:
         prio = " 🔥" if req.priority == "urgent" else ""
-        cost_part = f" · {html.escape(format_cost(req.cost, settings.FARM_EGOR_COST_CURRENCY))}" if req.cost is not None else ""
+        cost_part = f" · {html.escape(format_cost(req.cost, settings.FARM_REQUESTS_COST_CURRENCY))}" if req.cost is not None else ""
         kind_part = (
             request_kind_label(req.request_kind)
             if is_sasha_request_kind(req.request_kind)
@@ -1193,18 +1222,18 @@ def _maybe_onboard(session: Session, chat_id: str, tg_user_id: str) -> bool:
 
 # ── Update handlers ───────────────────────────────────────────────────────────
 
-def _delivery_targets(req: FarmEgorRequest) -> list[str]:
+def _delivery_targets(req: FarmRequest) -> list[str]:
     assigned = assigned_operator_id(req)
     if assigned:
         return [assigned]
     return _operator_ids()
 
 
-def _finish_creation(session: Session, wiz: FarmEgorTgSession, user_name: str) -> None:
+def _finish_creation(session: Session, wiz: FarmRequestTgSession, user_name: str) -> None:
     try:
         req = create_request(
             session,
-            queue_key=settings.FARM_EGOR_QUEUE_KEY,
+            queue_key=settings.FARM_REQUESTS_QUEUE_KEY,
             requester_tg_id=wiz.tg_user_id,
             requester_tg_chat_id=wiz.chat_id,
             requester_name=user_name,
@@ -1242,7 +1271,7 @@ def _finish_creation(session: Session, wiz: FarmEgorTgSession, user_name: str) -
             data["_operator_cards"] = sent_cards
             req.creation_data_json = data
     else:
-        log.warning("Farm Egor operator IDs are not set; request #%s was not delivered to an operator", req.id)
+        log.warning("Farm requests operator IDs are not set; request #%s was not delivered to an operator", req.id)
     session.commit()
 
 
@@ -1297,7 +1326,7 @@ def _finish_completion_in_chat(
             [f"✅ Заявка <b>#{req.id}</b> выполнена!", ""]
             + format_completion_lines(
                 req.completion_data_json,
-                currency=settings.FARM_EGOR_COST_CURRENCY,
+                currency=settings.FARM_REQUESTS_COST_CURRENCY,
                 request_kind=req.request_kind or "",
             )
         )
@@ -1335,7 +1364,7 @@ def _handle_text_message(session: Session, message: dict[str, Any]) -> None:
             _list_requests_message(session, chat_id, tg_user_id=tg_user_id, active_only=True)
             return
 
-    wiz = session.get(FarmEgorTgSession, tg_user_id)
+    wiz = session.get(FarmRequestTgSession, tg_user_id)
     if wiz is None:
         if _maybe_onboard(session, chat_id, tg_user_id):
             return
@@ -1390,7 +1419,8 @@ def _handle_text_message(session: Session, message: dict[str, Any]) -> None:
             _advance_create_step(session, chat_id, tg_user_id, draft, "consumable_type")
         elif wiz.step == "ad_accounts_count":
             try:
-                draft["ad_accounts_count"] = validate_ad_accounts_count(text)
+                qty_label = sasha_quantity_label(draft.get("request_kind")) if _is_sasha_draft(draft) else "рабочих аккаунтов"
+                draft["ad_accounts_count"] = validate_ad_accounts_count(text, label=qty_label)
             except ValueError as exc:
                 _send_message(chat_id, html.escape(str(exc)))
                 return
@@ -1413,12 +1443,53 @@ def _handle_text_message(session: Session, message: dict[str, Any]) -> None:
             _send_message(chat_id, "Завершать заявки может только оператор.")
             return
         req_id = wiz.target_request_id
-        req = session.get(FarmEgorRequest, req_id)
+        req = session.get(FarmRequest, req_id)
         if req is None or not _can_operate_request(req, tg_user_id):
             _clear_session(session, tg_user_id)
             _send_message(chat_id, "Эта заявка назначена другому оператору.")
             return
         kind = str(req.request_kind or draft.get("_request_kind") or "").strip()
+        if kind == "issue_soc":
+            if wiz.step == "soc_names":
+                try:
+                    joined, names = validate_issued_values(text, "Названия соцов")
+                    draft["soc_names"] = names
+                    draft["soc_names_text"] = joined
+                    draft["soc_name"] = names[0]
+                except ValueError as exc:
+                    _send_message(chat_id, html.escape(str(exc)))
+                    return
+                _finish_completion_in_chat(
+                    session, req_id=req_id, tg_user_id=tg_user_id, chat_id=chat_id, user_obj=user_obj, draft=draft,
+                )
+            return
+        if kind == "issue_bm":
+            if wiz.step == "bm_ids":
+                try:
+                    joined, bm_ids = validate_issued_values(text, "ID БМ")
+                    draft["bm_ids"] = bm_ids
+                    draft["bm_ids_text"] = joined
+                    draft["bm_id"] = bm_ids[0]
+                except ValueError as exc:
+                    _send_message(chat_id, html.escape(str(exc)))
+                    return
+                _finish_completion_in_chat(
+                    session, req_id=req_id, tg_user_id=tg_user_id, chat_id=chat_id, user_obj=user_obj, draft=draft,
+                )
+            return
+        if kind == "issue_fan_page":
+            if wiz.step == "fan_page_ids":
+                try:
+                    joined, pages = validate_issued_values(text, "Фан пейдж")
+                    draft["fan_page_ids"] = pages
+                    draft["fan_page_ids_text"] = joined
+                except ValueError as exc:
+                    _send_message(chat_id, html.escape(str(exc)))
+                    return
+                _finish_completion_in_chat(
+                    session, req_id=req_id, tg_user_id=tg_user_id, chat_id=chat_id, user_obj=user_obj, draft=draft,
+                )
+            return
         if kind == "issue_account":
             if wiz.step == "ad_account_ids":
                 try:
@@ -1536,7 +1607,7 @@ def _handle_callback(session: Session, cb: dict[str, Any]) -> None:
 
     # Creation wizard callbacks
     if data.startswith("dr:wiz:"):
-        wiz = session.get(FarmEgorTgSession, tg_user_id)
+        wiz = session.get(FarmRequestTgSession, tg_user_id)
         if wiz is None:
             _answer_callback(cb_id, "Сессия истекла. Начните заново: /start", show_alert=True)
             return
@@ -1596,14 +1667,14 @@ def _handle_callback(session: Session, cb: dict[str, Any]) -> None:
             return
         if data.startswith("dr:wiz:s_kind:") and wiz.flow == "create" and wiz.step in ("sasha_kind", "sasha_soc", "sasha_soc_manual"):
             kind = data.split(":", 3)[3]
-            if kind not in ("issue_account", "issue_setup"):
+            if kind not in SASHA_NEW_ISSUE_KIND_KEYS:
                 _answer_callback(cb_id, "Неизвестный тип выдачи.", show_alert=True)
                 return
             draft["request_kind"] = kind
-            draft["needs_new_soc"] = kind == "issue_setup"
-            draft["needs_new_bm"] = kind == "issue_setup"
+            draft["needs_new_soc"] = kind == "issue_soc"
+            draft["needs_new_bm"] = kind == "issue_bm"
             _answer_callback(cb_id)
-            if kind == "issue_account":
+            if sasha_kind_needs_soc(kind):
                 if not _is_editing(draft) or not draft.get("target_soc"):
                     draft.pop("editing", None)
                     _prompt_create_step(session, chat_id, tg_user_id, "sasha_soc", draft)
@@ -1691,7 +1762,7 @@ def _handle_callback(session: Session, cb: dict[str, Any]) -> None:
             if not _is_operator(tg_user_id):
                 _answer_callback(cb_id, "Принимать заявки может только оператор.", show_alert=True)
                 return
-            req = session.get(FarmEgorRequest, req_id)
+            req = session.get(FarmRequest, req_id)
             if req is None:
                 _answer_callback(cb_id, "Заявка не найдена.", show_alert=True)
                 return
@@ -1717,7 +1788,7 @@ def _handle_callback(session: Session, cb: dict[str, Any]) -> None:
             if not _is_operator(tg_user_id):
                 _answer_callback(cb_id, "Завершать заявки может только оператор.", show_alert=True)
                 return
-            req = session.get(FarmEgorRequest, req_id)
+            req = session.get(FarmRequest, req_id)
             if req is None:
                 _answer_callback(cb_id, "Заявка не найдена.", show_alert=True)
                 return
@@ -1728,7 +1799,7 @@ def _handle_callback(session: Session, cb: dict[str, Any]) -> None:
                 _answer_callback(cb_id, f"Нельзя завершить (статус: {status_label(req.status)}).", show_alert=True)
                 return
             _answer_callback(cb_id)
-            first_complete_step = "ad_account_ids" if req.request_kind == "issue_account" else "soc_name"
+            first_complete_step = _first_complete_step(req.request_kind)
             _prompt_complete_step(
                 session,
                 chat_id,
@@ -1741,7 +1812,7 @@ def _handle_callback(session: Session, cb: dict[str, Any]) -> None:
             return
 
         if action == "cancel":
-            req = session.get(FarmEgorRequest, req_id)
+            req = session.get(FarmRequest, req_id)
             if req is None:
                 _answer_callback(cb_id, "Заявка не найдена.", show_alert=True)
                 return
@@ -1819,9 +1890,9 @@ def _reminder_due(base_ts: float, last_at: float | None, *, now_ts: float, after
 def send_overdue_reminders(db: Session | None = None, *, now: float | None = None) -> dict[str, int]:
     """Send Telegram reminders for untaken (`new`) and stuck (`in_progress`) requests."""
     counts = {"untaken": 0, "in_progress": 0}
-    untaken_min = int(settings.FARM_EGOR_UNTAKEN_REMIND_MINUTES)
-    in_prog_min = int(settings.FARM_EGOR_IN_PROGRESS_REMIND_MINUTES)
-    repeat_min = int(settings.FARM_EGOR_REMIND_REPEAT_MINUTES)
+    untaken_min = int(settings.FARM_REQUESTS_UNTAKEN_REMIND_MINUTES)
+    in_prog_min = int(settings.FARM_REQUESTS_IN_PROGRESS_REMIND_MINUTES)
+    repeat_min = int(settings.FARM_REQUESTS_REMIND_REPEAT_MINUTES)
     if untaken_min <= 0 and in_prog_min <= 0:
         return counts
     op_ids = _operator_ids()
@@ -1833,9 +1904,9 @@ def send_overdue_reminders(db: Session | None = None, *, now: float | None = Non
     def apply(session: Session) -> dict[str, int]:
         rows = list(
             session.scalars(
-                select(FarmEgorRequest).where(
-                    FarmEgorRequest.queue_key == settings.FARM_EGOR_QUEUE_KEY,
-                    FarmEgorRequest.status.in_(_OPEN_STATUSES),
+                select(FarmRequest).where(
+                    FarmRequest.queue_key == settings.FARM_REQUESTS_QUEUE_KEY,
+                    FarmRequest.status.in_(_OPEN_STATUSES),
                 )
             )
         )
@@ -1904,7 +1975,7 @@ def _consume(data: dict[str, Any] | None) -> None:
         try:
             handle_update(update)
         except Exception:
-            log.exception("farm_egor_tg update failed")
+            log.exception("farm_requests_tg update failed")
 
 
 async def _poll() -> None:
@@ -1924,12 +1995,12 @@ async def _poll() -> None:
 
 async def _remind_loop() -> None:
     while True:
-        interval = max(10, int(settings.FARM_EGOR_REMIND_CHECK_SECONDS))
+        interval = max(10, int(settings.FARM_REQUESTS_REMIND_CHECK_SECONDS))
         await asyncio.sleep(interval)
         try:
             await asyncio.to_thread(send_overdue_reminders)
         except Exception:
-            log.exception("farm_egor_tg reminder check failed")
+            log.exception("farm_requests_tg reminder check failed")
 
 
 async def _nocodb_loop() -> None:
@@ -1956,7 +2027,7 @@ def start_polling() -> None:
     _remind_task = asyncio.create_task(_remind_loop())
     if nocodb_sync.enabled() and int(settings.NOCODB_SYNC_INTERVAL_SECONDS) > 0:
         _nocodb_task = asyncio.create_task(_nocodb_loop())
-    log.info("farm_egor_tg polling started")
+    log.info("farm_requests_tg polling started")
 
 
 async def stop_polling() -> None:

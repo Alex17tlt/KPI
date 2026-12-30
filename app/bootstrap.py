@@ -2,6 +2,7 @@ import logging
 from pathlib import Path
 
 from sqlalchemy import select, text
+from sqlalchemy.engine import Engine
 from sqlalchemy.orm import Session
 
 from app.config import settings
@@ -48,6 +49,53 @@ def _without_accounting_inputs(raw: dict) -> dict | None:
     return updated
 
 
+_LEGACY_FARM_TABLES = (
+    ("farm_egor_requests", "farm_requests"),
+    ("farm_egor_tg_users", "farm_requests_tg_users"),
+    ("farm_egor_tg_sessions", "farm_requests_tg_sessions"),
+)
+
+
+def _sqlite_table_exists(conn, name: str) -> bool:
+    row = conn.execute(text("SELECT 1 FROM sqlite_master WHERE type='table' AND name=:name"), {"name": name}).first()
+    return row is not None
+
+
+def _sqlite_row_count(conn, name: str) -> int:
+    return int(conn.execute(text(f"SELECT COUNT(*) FROM {name}")).scalar() or 0)
+
+
+def migrate_legacy_farm_schema(bind: Engine) -> None:
+    """Rename farm_egor_* tables to farm_requests_* before create_all can make empty copies."""
+    if bind.dialect.name != "sqlite":
+        return
+    with bind.begin() as conn:
+        conn.execute(text("PRAGMA foreign_keys=OFF"))
+        for old, new in _LEGACY_FARM_TABLES:
+            old_exists = _sqlite_table_exists(conn, old)
+            new_exists = _sqlite_table_exists(conn, new)
+            if not old_exists:
+                continue
+            if new_exists and _sqlite_row_count(conn, new) == 0:
+                conn.execute(text(f"DROP TABLE {new}"))
+                new_exists = False
+            if not new_exists:
+                conn.execute(text(f"ALTER TABLE {old} RENAME TO {new}"))
+                log.info("Таблица %s переименована в %s", old, new)
+        conn.execute(text("PRAGMA foreign_keys=ON"))
+
+
+def _rewrite_legacy_farm_queue_keys(db: Session) -> None:
+    try:
+        db.execute(text("UPDATE farm_requests SET queue_key = 'farm_requests' WHERE queue_key = 'farm_egor'"))
+        db.execute(text("UPDATE departments SET request_queue_key = 'farm_requests' WHERE request_queue_key = 'farm_egor'"))
+        db.execute(text("UPDATE request_share_links SET queue_key = 'farm_requests' WHERE queue_key = 'farm_egor'"))
+        db.commit()
+    except Exception as e:
+        log.warning("Миграция queue_key farm_egor: %s", e)
+        db.rollback()
+
+
 def bootstrap(db: Session) -> None:
     """Idempotent: ensure schema updates, the admin account, and the Finance department exist."""
     # Ensure upload directory exists
@@ -62,6 +110,12 @@ def bootstrap(db: Session) -> None:
         if cols and "attachment_name" not in cols:
             db.execute(text("ALTER TABLE task_submissions ADD COLUMN attachment_name VARCHAR(300)"))
             log.info("Добавлена колонка attachment_name в task_submissions")
+        if cols and "blocker_override" not in cols:
+            db.execute(text("ALTER TABLE task_submissions ADD COLUMN blocker_override BOOLEAN NOT NULL DEFAULT 0"))
+            log.info("Добавлена колонка blocker_override в task_submissions")
+        if cols and "blocker_override_note" not in cols:
+            db.execute(text("ALTER TABLE task_submissions ADD COLUMN blocker_override_note TEXT NOT NULL DEFAULT ''"))
+            log.info("Добавлена колонка blocker_override_note в task_submissions")
         db.commit()
     except Exception as e:
         log.warning("Миграция колонок task_submissions: %s", e)
@@ -159,13 +213,15 @@ def bootstrap(db: Session) -> None:
         db.rollback()
 
     try:
-        farm_cols = {row[1] for row in db.execute(text("PRAGMA table_info(farm_egor_requests)"))}
+        migrate_legacy_farm_schema(db.get_bind())
+        farm_cols = {row[1] for row in db.execute(text("PRAGMA table_info(farm_requests)"))}
         if farm_cols and "request_kind" not in farm_cols:
-            db.execute(text("ALTER TABLE farm_egor_requests ADD COLUMN request_kind VARCHAR(30) NOT NULL DEFAULT ''"))
-            log.info("Добавлена колонка request_kind в farm_egor_requests")
+            db.execute(text("ALTER TABLE farm_requests ADD COLUMN request_kind VARCHAR(30) NOT NULL DEFAULT ''"))
+            log.info("Добавлена колонка request_kind в farm_requests")
         db.commit()
+        _rewrite_legacy_farm_queue_keys(db)
     except Exception as e:
-        log.warning("Миграция колонок farm_egor_requests: %s", e)
+        log.warning("Миграция колонок farm_requests: %s", e)
         db.rollback()
 
     try:
@@ -217,14 +273,14 @@ def bootstrap(db: Session) -> None:
         db.add(RuleVersion(department_id=dept.id, version=1, rules_json=rules,
                            reason="Начальная редакция: Notion, 5 блоков, утро 12:00", source="seed"))
         log.info("Создан отдел «Финансы»")
-    if settings.FARM_EGOR_DEPARTMENT_SLUG:
-        linked = db.scalar(select(Department).where(Department.slug == settings.FARM_EGOR_DEPARTMENT_SLUG))
+    if settings.FARM_REQUESTS_DEPARTMENT_SLUG:
+        linked = db.scalar(select(Department).where(Department.slug == settings.FARM_REQUESTS_DEPARTMENT_SLUG))
         if linked is not None and not linked.request_queue_key:
-            linked.request_queue_key = settings.FARM_EGOR_QUEUE_KEY
-            log.info("Отдел «%s» связан с очередью заявок %s", linked.name, settings.FARM_EGOR_QUEUE_KEY)
+            linked.request_queue_key = settings.FARM_REQUESTS_QUEUE_KEY
+            log.info("Отдел «%s» связан с очередью заявок %s", linked.name, settings.FARM_REQUESTS_QUEUE_KEY)
     farm_dept = db.scalar(
         select(Department).where(
-            Department.request_queue_key == settings.FARM_EGOR_QUEUE_KEY,
+            Department.request_queue_key == settings.FARM_REQUESTS_QUEUE_KEY,
             Department.name.in_(("Фарм Егор", "Фарм (Егор)", "Фарм (ЕГор)")),
         )
     )

@@ -50,13 +50,13 @@
         {% set req_month = month %}
         {% include "_sec_requests.html" %}
       {% endif %}
-    {% elif farm_egor_view %}
+    {% elif farm_requests_view %}
       {% set req_base = '/d/' ~ dept.slug %}
       {% set req_month = month %}
       {% set req_tab = '' %}
       {% set req_panel_url = '/requests/panel' %}
       {% set req_panel_open = true %}
-      {% include "_sec_farm_egor.html" %}
+      {% include "_sec_farm_requests.html" %}
     {% endif %}
     {% if user.is_founder and not closed %}
     {% include "_task_assign_form.html" %}

@@ -18,6 +18,7 @@ from app.engine.schema import Rules
 from app.models import CustomTask, Department, IssueRecord, MonthRecord, Notification, StrategicComment, \
     StrategicTask, TaskReview, TaskSubmission, User, WorkItem, new_id, now_iso
 from app.services.attachments import AttachmentHistory, local_attachment_path
+from app.services.blockers import evaluate_task_blockers
 from app.services.departments import department_rules, save_department_rules
 from app.services.months import (calculate_record, current_month, find_month, issue_history, latest_month,
                                  rules_of, state_from_record)
@@ -113,7 +114,7 @@ def ensure_current_month(db: Session, dept: Department, month: str) -> MonthReco
 def submit_task(db: Session, rec: MonthRecord, user: User, task_id: str, answers: dict[str, str] | None = None,
                 comment: str = "", expected: int | None = None,
                 attachment_url: str | None = None, attachment_name: str | None = None, *,
-                attachment_source_id: int | None = None) -> None:
+                attachment_source_id: int | None = None, blocker_override: bool = False) -> None:
     _ensure_open(rec)
     rules = rules_of(rec)
     tasks = generate_tasks(rec.month, rules, rec.start_date)
@@ -122,6 +123,23 @@ def submit_task(db: Session, rec: MonthRecord, user: User, task_id: str, answers
         raise ActionError("Задача не относится к этому месяцу или текущим правилам.")
     if any(s.task_id == task_id for s in rec.submissions):
         raise ActionError("Задача уже сдана и ждёт проверки фаундера.")
+    blocker_state = evaluate_task_blockers(db, rec.department_id, task, rules.timezone)
+    used_override = False
+    override_note = ""
+    if blocker_state.blocked:
+        pending_desc = ", ".join(
+            f"{it.dept_name} (до {it.blocker.approval_time})"
+            for it in blocker_state.missing_items
+        )
+        raise ActionError(f"Сдача пока недоступна — ожидается подтверждение: {pending_desc}.")
+    if blocker_state.override_required:
+        if not blocker_override:
+            missing_desc = ", ".join(blocker_state.missing_names)
+            raise ActionError(
+                f"Отметьте галочку самостоятельной сдачи, чтобы отправить отчёт без подтверждения: {missing_desc}."
+            )
+        used_override = True
+        override_note = ", ".join(blocker_state.missing_names)
     checks: dict[str, bool] = {}
     if answers:
         for c in task.checks:
@@ -139,10 +157,12 @@ def submit_task(db: Session, rec: MonthRecord, user: User, task_id: str, answers
     db.add(TaskSubmission(month_id=rec.id, task_id=task_id, at=now_iso(), checks_json=checks,
                           comment=comment, attachment_url=attachment_url or None,
                           attachment_name=attachment_name or None,
+                          blocker_override=used_override, blocker_override_note=override_note,
                           user_id=user.id, by_name=user.display_name))
     _log(db, rec, user, "submit", rev, task_id=task_id, title=task.title, checks=checks,
          late=utcnow() > task.deadline, comment=comment,
-         attachment_url=attachment_url or None, attachment_name=attachment_name or None)
+         attachment_url=attachment_url or None, attachment_name=attachment_name or None,
+         blocker_override=used_override, blocker_override_note=override_note)
     db.commit()
 
 

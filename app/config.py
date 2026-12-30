@@ -12,6 +12,19 @@ def _bool(name: str, default: bool = False) -> bool:
     return default if value is None else value.strip().lower() in {"1", "true", "yes", "on"}
 
 
+def _env_fallback(*names: str, default: str = "") -> str:
+    for name in names:
+        raw = os.getenv(name)
+        if raw is not None and str(raw).strip():
+            return str(raw).strip()
+    return default
+
+
+def _farm_queue_key() -> str:
+    raw = _env_fallback("FARM_REQUESTS_QUEUE_KEY", "FARM_EGOR_QUEUE_KEY", default="farm_requests") or "farm_requests"
+    return "farm_requests" if raw == "farm_egor" else raw
+
+
 class Settings:
     SECRET_KEY: str = os.getenv("SECRET_KEY", "")
     DATABASE_URL: str = os.getenv("DATABASE_URL", f"sqlite:///{BASE_DIR / 'data' / 'kpi.db'}")
@@ -38,20 +51,20 @@ class Settings:
 
     TELEGRAM_BOT_TOKEN: str = os.getenv("TELEGRAM_BOT_TOKEN", "").strip()
 
-    FARM_EGOR_TELEGRAM_BOT_TOKEN: str = os.getenv("FARM_EGOR_TELEGRAM_BOT_TOKEN", "").strip()
-    FARM_EGOR_OPERATOR_TG_ID: str = os.getenv("FARM_EGOR_OPERATOR_TG_ID", "").strip()
+    FARM_REQUESTS_TELEGRAM_BOT_TOKEN: str = _env_fallback("FARM_REQUESTS_TELEGRAM_BOT_TOKEN", "FARM_EGOR_TELEGRAM_BOT_TOKEN")
+    FARM_REQUESTS_OPERATOR_TG_ID: str = _env_fallback("FARM_REQUESTS_OPERATOR_TG_ID", "FARM_EGOR_OPERATOR_TG_ID")
     FARM_OPERATOR_EGOR_TG_ID: str = os.getenv("FARM_OPERATOR_EGOR_TG_ID", "").strip()
     FARM_OPERATOR_SASHA_TG_ID: str = os.getenv("FARM_OPERATOR_SASHA_TG_ID", "").strip()
     FARM_OPERATOR_EGOR_NAME: str = os.getenv("FARM_OPERATOR_EGOR_NAME", "Егор").strip() or "Егор"
     FARM_OPERATOR_SASHA_NAME: str = os.getenv("FARM_OPERATOR_SASHA_NAME", "Саша").strip() or "Саша"
-    FARM_EGOR_QUEUE_KEY: str = os.getenv("FARM_EGOR_QUEUE_KEY", "farm_egor").strip() or "farm_egor"
-    FARM_EGOR_DEPARTMENT_NAME: str = os.getenv("FARM_EGOR_DEPARTMENT_NAME", "Фарм").strip() or "Фарм"
-    FARM_EGOR_DEPARTMENT_SLUG: str = os.getenv("FARM_EGOR_DEPARTMENT_SLUG", "").strip().lower()
-    FARM_EGOR_COST_CURRENCY: str = os.getenv("FARM_EGOR_COST_CURRENCY", "$").strip() or "$"
-    FARM_EGOR_UNTAKEN_REMIND_MINUTES: int = int(os.getenv("FARM_EGOR_UNTAKEN_REMIND_MINUTES", "30"))
-    FARM_EGOR_IN_PROGRESS_REMIND_MINUTES: int = int(os.getenv("FARM_EGOR_IN_PROGRESS_REMIND_MINUTES", "120"))
-    FARM_EGOR_REMIND_REPEAT_MINUTES: int = int(os.getenv("FARM_EGOR_REMIND_REPEAT_MINUTES", "60"))
-    FARM_EGOR_REMIND_CHECK_SECONDS: int = int(os.getenv("FARM_EGOR_REMIND_CHECK_SECONDS", "60"))
+    FARM_REQUESTS_QUEUE_KEY: str = _farm_queue_key()
+    FARM_REQUESTS_DEPARTMENT_NAME: str = _env_fallback("FARM_REQUESTS_DEPARTMENT_NAME", "FARM_EGOR_DEPARTMENT_NAME", default="Фарм") or "Фарм"
+    FARM_REQUESTS_DEPARTMENT_SLUG: str = _env_fallback("FARM_REQUESTS_DEPARTMENT_SLUG", "FARM_EGOR_DEPARTMENT_SLUG").lower()
+    FARM_REQUESTS_COST_CURRENCY: str = _env_fallback("FARM_REQUESTS_COST_CURRENCY", "FARM_EGOR_COST_CURRENCY", default="$") or "$"
+    FARM_REQUESTS_UNTAKEN_REMIND_MINUTES: int = int(_env_fallback("FARM_REQUESTS_UNTAKEN_REMIND_MINUTES", "FARM_EGOR_UNTAKEN_REMIND_MINUTES", default="30"))
+    FARM_REQUESTS_IN_PROGRESS_REMIND_MINUTES: int = int(_env_fallback("FARM_REQUESTS_IN_PROGRESS_REMIND_MINUTES", "FARM_EGOR_IN_PROGRESS_REMIND_MINUTES", default="120"))
+    FARM_REQUESTS_REMIND_REPEAT_MINUTES: int = int(_env_fallback("FARM_REQUESTS_REMIND_REPEAT_MINUTES", "FARM_EGOR_REMIND_REPEAT_MINUTES", default="60"))
+    FARM_REQUESTS_REMIND_CHECK_SECONDS: int = int(_env_fallback("FARM_REQUESTS_REMIND_CHECK_SECONDS", "FARM_EGOR_REMIND_CHECK_SECONDS", default="60"))
 
     # NocoDB Cloud sync for Sasha's ad account registry (push stays off until confirmed).
     NOCODB_BASE_URL: str = os.getenv("NOCODB_BASE_URL", "https://app.nocodb.com").strip().rstrip("/")

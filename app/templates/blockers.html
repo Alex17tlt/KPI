@@ -1,0 +1,173 @@
+{% extends "base.html" %}
+{% block title %}Блокеры · {{ dept.name }}{% endblock %}
+{% block content %}
+<div class="page-head">
+  <div>
+    <h1>Блокеры сдачи <span class="muted">· {{ dept.name }}</span></h1>
+    <span class="muted small">Какие отделы должны подтвердить свою часть перед сдачей регулярного отчёта.</span>
+  </div>
+  <div class="row">
+    <a class="btn" href="/d/{{ dept.slug }}">← к отделу</a>
+  </div>
+</div>
+
+{% if not slack_on %}
+<div class="flash warn">SLACK_BOT_TOKEN не задан в .env — напоминания в Slack временно не отправляются. Галочки подтверждения работают как обычно.</div>
+{% endif %}
+
+{% if statuses %}
+<section class="card" style="margin-bottom: var(--sp-6)">
+  <h2>Статус на сегодня</h2>
+  <table>
+    <thead>
+      <tr>
+        <th>Блокирующий отдел</th>
+        <th>Задача</th>
+        <th>Срок</th>
+        <th>Подтверждение</th>
+        <th>Slack</th>
+      </tr>
+    </thead>
+    <tbody>
+    {% for s in statuses %}
+      <tr>
+        <td><b>{{ s.blocker_dept.name }}</b>{% if not s.blocker.enabled %} <span class="vstate">выкл</span>{% elif not s.blocker_dept.active %} <span class="vstate vstate-warn">в архиве</span>{% endif %}</td>
+        <td>{{ s.task_title }}{% if s.task_time %} <span class="muted small">(отчёт до {{ s.task_time }})</span>{% endif %}</td>
+        <td>
+          {{ s.blocker.approval_time }} МСК
+          {% if s.deadline_after_report %}<div class="bad small">Не раньше срока отчёта ({{ s.task_time }})</div>{% endif %}
+        </td>
+        <td>
+          {% if not s.task_date %}
+            <span class="muted small">На сегодня задачи нет</span>
+          {% elif s.approval %}
+            <span class="vstate vstate-good">Подтверждено</span>
+            <div class="muted small">{{ s.approval.approved_by_name }} · {{ s.approval.approved_at|msk }}</div>
+          {% elif s.submitted %}
+            <span class="vstate vstate-warn">Отчёт сдан без подтверждения</span>
+          {% elif s.past_deadline %}
+            <span class="vstate vstate-bad">Срок истёк (доступна сдача с галочкой)</span>
+          {% else %}
+            <span class="vstate">Ожидается</span>
+          {% endif %}
+        </td>
+        <td>
+          {% if not s.blocker.slack_enabled %}
+            <span class="muted small">выкл</span>
+          {% elif s.reminder_sent_at %}
+            <span class="good small">отправлено {{ s.reminder_sent_at|msk }}</span>
+          {% else %}
+            <span class="muted small">за {{ s.blocker.slack_remind_minutes }} мин{% if s.blocker.slack_target %} · {{ s.blocker.slack_target }}{% else %} · по email{% endif %}</span>
+          {% endif %}
+        </td>
+      </tr>
+    {% endfor %}
+    </tbody>
+  </table>
+</section>
+{% endif %}
+
+<section class="card" id="new-blocker">
+  <h2>Добавить блокер</h2>
+  {% if not task_options %}
+    <p class="muted">У отдела «{{ dept.name }}» нет регулярных задач по расписанию, которые можно заблокировать.</p>
+  {% elif not other_depts %}
+    <p class="muted">Сначала создайте хотя бы ещё один отдел в разделе <a href="/admin/departments">Отделы</a>.</p>
+  {% else %}
+  <form method="post" action="/d/{{ dept.slug }}/blockers" class="stack">
+    <div class="row">
+      <label class="grow">Задача отдела
+        <select name="task_key" required>
+          {% for t in task_options %}
+          <option value="{{ t.key }}">{{ t.title }} (до {{ t.time }} МСК)</option>
+          {% endfor %}
+        </select>
+      </label>
+      <label class="grow">Блокирующий отдел
+        <select name="blocker_department_id" required>
+          {% for d in other_depts %}
+          <option value="{{ d.id }}">{{ d.name }}{% if d.kpi_holder %} · {{ d.kpi_holder }}{% endif %}</option>
+          {% endfor %}
+        </select>
+      </label>
+      <label>Срок подтверждения (МСК)
+        <input type="time" name="approval_time" value="13:00" required>
+      </label>
+    </div>
+    <label>Текст, который должен подтвердить сотрудник галочкой
+      <textarea name="approval_text" rows="2" maxlength="1000" placeholder="Например: Подтверждаю, что все расходы и корректировки за вчера внесены в таблицу." required></textarea>
+    </label>
+    <div class="row">
+      <label class="checkbox"><input type="checkbox" name="enabled" checked> Блокер активен</label>
+      <label class="checkbox"><input type="checkbox" name="slack_enabled"> Напоминание в Slack</label>
+      <label>За сколько минут до срока
+        <input type="number" name="slack_remind_minutes" min="1" max="720" value="30" style="width: 6rem">
+      </label>
+      <label class="grow">Slack ID получателя (необязательно)
+        <input name="slack_target" maxlength="100" placeholder="U0123ABC или C0123XYZ (пусто = поиск по email)">
+      </label>
+    </div>
+    <div><button class="primary">Добавить блокер</button></div>
+  </form>
+  {% endif %}
+</section>
+
+<div class="vx" style="margin-top: var(--sp-6)">
+  {% for b in blockers %}
+  {% set st = status_by_id.get(b.id) %}
+  <article class="vcard vitem ucard {{ 'ucard-pending' if not b.enabled }}">
+    <header class="ucard-head">
+      <div class="ucard-id">
+        <b>{{ st.blocker_dept.name if st else b.blocker_department_id }}</b>
+        <span class="muted small">→ {{ st.task_title if st else b.task_key }} · до {{ b.approval_time }} МСК</span>
+      </div>
+      {% if b.enabled %}<span class="vstate vstate-good">активен</span>{% else %}<span class="vstate">выключен</span>{% endif %}
+    </header>
+    <form method="post" action="/d/{{ dept.slug }}/blockers/{{ b.id }}" class="stack">
+      <div class="row">
+        <label class="grow">Задача отдела
+          <select name="task_key" required>
+            {% for t in task_options %}
+            <option value="{{ t.key }}" {{ 'selected' if t.key == b.task_key }}>{{ t.title }} (до {{ t.time }} МСК)</option>
+            {% endfor %}
+          </select>
+        </label>
+        <label class="grow">Блокирующий отдел
+          <select name="blocker_department_id" required>
+            {% for d in other_depts %}
+            <option value="{{ d.id }}" {{ 'selected' if d.id == b.blocker_department_id }}>{{ d.name }}{% if d.kpi_holder %} · {{ d.kpi_holder }}{% endif %}</option>
+            {% endfor %}
+          </select>
+        </label>
+        <label>Срок (МСК)
+          <input type="time" name="approval_time" value="{{ b.approval_time }}" required>
+        </label>
+      </div>
+      <label>Текст подтверждения
+        <textarea name="approval_text" rows="2" maxlength="1000" required>{{ b.approval_text }}</textarea>
+      </label>
+      <div class="row">
+        <label class="checkbox"><input type="checkbox" name="enabled" {{ 'checked' if b.enabled }}> Блокер активен</label>
+        <label class="checkbox"><input type="checkbox" name="slack_enabled" {{ 'checked' if b.slack_enabled }}> Напоминание в Slack</label>
+        <label>За сколько минут
+          <input type="number" name="slack_remind_minutes" min="1" max="720" value="{{ b.slack_remind_minutes }}" style="width: 6rem">
+        </label>
+        <label class="grow">Slack ID (U... / C..., необязательно)
+          <input name="slack_target" maxlength="100" value="{{ b.slack_target }}" placeholder="пусто = поиск по email">
+        </label>
+      </div>
+      <div class="row">
+        <button class="primary">Сохранить</button>
+      </div>
+    </form>
+    <details class="vmore-det ucard-more"><summary>Ещё действия</summary>
+      <div class="ucard-actions">
+        <form method="post" action="/d/{{ dept.slug }}/blockers/{{ b.id }}/delete" onsubmit="return confirm('Удалить этот блокер и историю его подтверждений?')">
+          <button class="danger small-btn">Удалить блокер</button>
+        </form>
+      </div>
+    </details>
+  </article>
+  {% else %}<p class="muted" style="margin-top: var(--sp-4)">Блокеры пока не настроены.</p>{% endfor %}
+</div>
+{% endblock %}

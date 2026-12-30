@@ -3,7 +3,48 @@ from __future__ import annotations
 
 import pytest
 
-from app.services import farm_egor_fields as f
+from app.services import farm_requests_fields as f
+
+
+def test_new_sasha_issue_kinds_validate_and_format():
+    c_soc = f.validate_sasha_creation_data({
+        "request_kind": "issue_soc",
+        "tag": "team-x",
+        "ad_accounts_count": 2,
+    })
+    assert c_soc["needs_new_soc"] is True
+    assert c_soc["consumable_type"] == "soc"
+    d_soc = f.validate_sasha_completion_data({"soc_names": "King A, King B"}, request_kind="issue_soc")
+    assert d_soc["soc_names"] == ["King A", "King B"]
+    d_soc_list = f.validate_sasha_completion_data({"soc_names": ["King A", "King B"]}, request_kind="issue_soc")
+    assert d_soc_list["soc_names"] == ["King A", "King B"]
+    assert d_soc_list["soc_name"] == "King A"
+
+    c_bm = f.validate_sasha_creation_data({
+        "request_kind": "issue_bm",
+        "tag": "team-x",
+        "target_soc": "King A",
+        "ad_accounts_count": 1,
+    })
+    assert c_bm["target_soc"] == "King A"
+    d_bm = f.validate_sasha_completion_data({"bm_id": "BM-1"}, request_kind="issue_bm", creation_data=c_bm)
+    assert d_bm["bm_id"] == "BM-1"
+
+    c_fp = f.validate_sasha_creation_data({
+        "request_kind": "issue_fan_page",
+        "tag": "team-x",
+        "target_soc": "King A",
+        "ad_accounts_count": 1,
+    })
+    d_fp = f.validate_sasha_completion_data({"fan_page_ids": "FP-1"}, request_kind="issue_fan_page", creation_data=c_fp)
+    assert d_fp["fan_page_ids"] == ["FP-1"]
+    assert "Фан пейдж" in "\n".join(f.format_completion_lines(d_fp, request_kind="issue_fan_page"))
+
+    with pytest.raises(ValueError):
+        f.validate_sasha_creation_data({"request_kind": "issue_bm", "tag": "t", "ad_accounts_count": 1})
+    with pytest.raises(ValueError):
+        f.validate_sasha_creation_data({"request_kind": "unknown", "tag": "t", "ad_accounts_count": 1})
+
 
 
 def test_validate_creation_data_with_existing_soc_and_bm():

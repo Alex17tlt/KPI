@@ -7,8 +7,8 @@ from sqlalchemy import func, or_, select
 from sqlalchemy.orm import Session
 
 from app.config import settings
-from app.models import FarmAdAccount, FarmEgorRequest, FarmSocialAccount
-from app.services.farm_egor_fields import normalize_account_id, parse_ad_account_ids
+from app.models import FarmAdAccount, FarmRequest, FarmSocialAccount
+from app.services.farm_requests_fields import normalize_account_id, parse_ad_account_ids, parse_issued_values
 
 
 def find_requester_socials(
@@ -138,7 +138,7 @@ def _upsert_social_account(
 
 def record_issued_assets(
     db: Session,
-    req: FarmEgorRequest,
+    req: FarmRequest,
     *,
     mark_nocodb_pending: bool = False,
     currency: str | None = None,
@@ -147,11 +147,31 @@ def record_issued_assets(
     c_data = req.creation_data_json or {}
     d_data = req.completion_data_json or {}
     ts = float(req.resolved_at or req.updated_at or time.time())
-    cur = (currency or settings.FARM_EGOR_COST_CURRENCY or "$").strip() or "$"
+    cur = (currency or settings.FARM_REQUESTS_COST_CURRENCY or "$").strip() or "$"
 
+    kind = str(req.request_kind or c_data.get("request_kind") or "").strip()
     soc_name = str(d_data.get("soc_name") or c_data.get("target_soc") or "").strip()
     bm_id = str(d_data.get("bm_id") or c_data.get("bm_id") or "").strip()
     soc_id_hint = c_data.get("social_account_id")
+
+    if kind == "issue_soc":
+        names = d_data.get("soc_names") if isinstance(d_data.get("soc_names"), list) else parse_issued_values(
+            d_data.get("soc_names_text") or d_data.get("soc_name") or ""
+        )
+        for name in names:
+            _upsert_social_account(
+                db,
+                name=str(name),
+                bm_id="",
+                owner_tg_id=req.requester_tg_id,
+                owner_tag=req.tag,
+                operator_tg_id=req.operator_tg_id,
+                operator_name=req.operator_name,
+                source_request_id=req.id,
+                ts=ts,
+            )
+        db.flush()
+        return []
 
     social: FarmSocialAccount | None = None
     if soc_id_hint:
@@ -171,7 +191,7 @@ def record_issued_assets(
             source_request_id=req.id,
             ts=ts,
         )
-    elif social is not None and bm_id and not social.bm_id:
+    elif social is not None and bm_id:
         social.bm_id = bm_id[:120]
         social.updated_at = ts
 
@@ -180,6 +200,20 @@ def record_issued_assets(
             soc_name = social.name
         if not bm_id:
             bm_id = social.bm_id
+
+    if kind == "issue_bm":
+        if social is not None and bm_id:
+            for acct in db.scalars(select(FarmAdAccount).where(FarmAdAccount.social_account_id == social.id)):
+                acct.bm_id = bm_id[:120]
+                if mark_nocodb_pending and acct.nocodb_sync_status == "skipped":
+                    acct.nocodb_sync_status = "pending"
+                acct.updated_at = ts
+        db.flush()
+        return []
+
+    if kind == "issue_fan_page":
+        db.flush()
+        return []
 
     raw_ids = d_data.get("ad_account_ids_list")
     if isinstance(raw_ids, list) and raw_ids:
@@ -245,9 +279,9 @@ def backfill_accounts_from_requests(db: Session) -> dict[str, int]:
     """Idempotently populate social/ad account tables from historical completed requests."""
     done_reqs = list(
         db.scalars(
-            select(FarmEgorRequest)
-            .where(FarmEgorRequest.status == "done")
-            .order_by(FarmEgorRequest.resolved_at.asc(), FarmEgorRequest.id.asc())
+            select(FarmRequest)
+            .where(FarmRequest.status == "done")
+            .order_by(FarmRequest.resolved_at.asc(), FarmRequest.id.asc())
         )
     )
     existing_accts = {r.lower() for r in db.scalars(select(FarmAdAccount.account_id))}
@@ -255,11 +289,23 @@ def backfill_accounts_from_requests(db: Session) -> dict[str, int]:
     processed = 0
     for req in done_reqs:
         d_data = req.completion_data_json or {}
-        if not (d_data.get("ad_account_ids") or d_data.get("soc_name")):
+        if not (
+            d_data.get("ad_account_ids")
+            or d_data.get("soc_name")
+            or d_data.get("soc_names")
+            or d_data.get("bm_id")
+            or d_data.get("fan_page_ids")
+        ):
             continue
         ids = parse_ad_account_ids(d_data.get("ad_account_ids") or "")
         if ids and all(i.lower() in existing_accts for i in ids):
             continue
+        if not ids and req.request_kind in ("issue_soc", "issue_bm", "issue_fan_page"):
+            already = db.scalar(
+                select(FarmSocialAccount.id).where(FarmSocialAccount.source_request_id == req.id).limit(1)
+            )
+            if already is not None and req.request_kind != "issue_bm":
+                continue
         record_issued_assets(db, req, mark_nocodb_pending=False)
         for i in ids:
             existing_accts.add(i.lower())

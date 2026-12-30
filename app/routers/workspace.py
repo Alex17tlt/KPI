@@ -17,10 +17,11 @@ from app.services.assignments import (add_strategic_comment, create_work_item, d
                                       set_work_status, start_custom_task, submit_custom_task,
                                       update_work_item)
 from app.services.attachments import AttachmentHistory, attachment_upload, is_document_url
+from app.services.blockers import blocker_map_for_tasks, set_blocker_approval, workspace_blocker_requests
 from app.services.daily import open_custom_tasks, overdue_custom_tasks
 from app.services.departments import department_rules, list_departments
 from app.services.months import current_month, find_month, month_list, review_state, rules_of, safe_calc
-from app.services.farm_egor_stats import build_farm_egor_view
+from app.services.farm_requests_stats import build_farm_requests_view
 from app.services.slack_requests import build_requests_view, month_fulfilment_card, month_picker_state
 from app.services.visuals import metric_cards
 from app.web import (flash, form_dict, form_int, read_task_form, remember_admin_view, render,
@@ -110,9 +111,11 @@ def workspace(
         "work_today": local_date(utcnow(), department_rules(dept).timezone).isoformat(),
         "spend_sync_error": spend_sync_error,
         "picker": month_picker_state(month),
+        "blocker_requests": workspace_blocker_requests(db, dept),
+        "blocker_states": {},
     }
     if dept.request_queue_key:
-        ctx["farm_egor_view"] = build_farm_egor_view(
+        ctx["farm_requests_view"] = build_farm_requests_view(
             db, queue_key=dept.request_queue_key,
             period=req_period, ref_date=req_date,
             date_from=req_from, date_to=req_to,
@@ -121,8 +124,8 @@ def workspace(
             operator=dr_op, request_kind=dr_kind, acct_q=dr_acct_q,
             month_hint=month,
         )
-        ctx["farm_egor_title"] = f"Заявки · {dept.name}"
-        ctx["picker"] = month_picker_state(month, ctx["farm_egor_view"])
+        ctx["farm_requests_title"] = f"Заявки · {dept.name}"
+        ctx["picker"] = month_picker_state(month, ctx["farm_requests_view"])
     if rec is None:
         return render(request, "workspace.html", **ctx)
     rules = rules_of(rec)
@@ -184,6 +187,9 @@ def workspace(
             for r in calc.task_results if r.task.id in await_ids
         ]
         ctx["done"] = [r for r in calc.task_results if r.submission is not None][::-1]
+        ctx["blocker_states"] = blocker_map_for_tasks(
+            db, dept.id, [r.task for r in calc.task_results], rules.timezone
+        )
         pen = {p.issue_id: p for p in calc.penalty_rows}
         ctx["issues"] = [
             {"r": i, "pen": pen.get(i.id)}
@@ -220,6 +226,7 @@ async def submit(
     contents = await upload.read() if getattr(upload, "filename", None) else b""
     task_id = str(form.get("task_id") or "")
     comment = str(form.get("comment") or "")
+    blocker_override = str(form.get("blocker_override") or "") == "on"
     rev = form_int({"revision": str(form.get("revision") or "")})
 
     def save_submission():
@@ -245,7 +252,8 @@ async def submit(
                     saved = True
                     stream.write(contents)
             submit_task(db, rec, user, task_id, answers or None, comment, rev,
-                        attachment_url=url or None, attachment_name=name, attachment_source_id=source_id)
+                        attachment_url=url or None, attachment_name=name,
+                        attachment_source_id=source_id, blocker_override=blocker_override)
         except Exception:
             if saved:
                 path.unlink(missing_ok=True)
@@ -253,6 +261,28 @@ async def submit(
 
     run_action(request, db, save_submission, "Задача сдана и ждёт проверки фаундера.")
     return RedirectResponse(f"/w/{slug}?month={rec.month}", status_code=303)
+
+
+@router.post("/w/{slug}/blockers/{blocker_id}/approve")
+def blocker_approve(
+    request: Request,
+    slug: str,
+    blocker_id: int,
+    form: dict = Depends(form_dict),
+    user: User = Depends(current_user),
+    db: Session = Depends(get_db),
+):
+    dept = get_department(db, slug)
+    ensure(can_submit_work(user, dept))
+    approved = form.get("approved") in ("1", "on", "true", "yes")
+    task_date = form.get("task_date", "")
+    run_action(
+        request,
+        db,
+        lambda: set_blocker_approval(db, dept, user, blocker_id, task_date, approved),
+        "Подтверждение сохранено." if approved else "Подтверждение снято.",
+    )
+    return RedirectResponse(f"/w/{slug}#blocker-approvals", status_code=303)
 
 
 @router.post("/w/{slug}/{month}/analysis")

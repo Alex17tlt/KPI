@@ -20,12 +20,13 @@ from app.services.assignments import (add_strategic_comment, create_custom_task,
                                       review_custom_task, review_work_item,
                                       set_strategic_status, set_work_status, update_custom_task,
                                       update_strategic_task, update_work_item)
+from app.services.blockers import blocker_map_for_tasks
 from app.services.daily import overdue_custom_tasks, today_view
 from app.services.departments import department_rules
 from app.services.months import current_month, find_month, month_list, review_state, rules_of, safe_calc
 from app.services.rules_edit import diff_rules, format_errors, parse_edits
 from app.routers.requests_share import list_active_share_links
-from app.services.farm_egor_stats import build_farm_egor_view
+from app.services.farm_requests_stats import build_farm_requests_view
 from app.services.slack_requests import build_requests_view, month_fulfilment_card, month_picker_state
 from app.services.task_calendar import task_calendar
 from app.services.visuals import attention, metric_cards, overview
@@ -66,7 +67,7 @@ def department_month(request: Request, slug: str, month: str | None = None, stat
     ctx["work_today"] = today.isoformat()
     ctx["default_start"] = today.isoformat() if (month == cur and not months) else f"{month}-01"
     if dept.request_queue_key:
-        ctx["farm_egor_view"] = build_farm_egor_view(
+        ctx["farm_requests_view"] = build_farm_requests_view(
             db, queue_key=dept.request_queue_key,
             period=req_period, ref_date=req_date,
             date_from=req_from, date_to=req_to,
@@ -75,11 +76,11 @@ def department_month(request: Request, slug: str, month: str | None = None, stat
             operator=dr_op, request_kind=dr_kind, acct_q=dr_acct_q,
             month_hint=month,
         )
-        ctx["farm_egor_title"] = f"Заявки · {dept.name}"
+        ctx["farm_requests_title"] = f"Заявки · {dept.name}"
         ctx["share_links"] = list_active_share_links(db, dept.request_queue_key) if user.is_founder else []
         ctx["share_base_url"] = settings.BASE_URL
         ctx["created_share_url"] = request.session.pop("created_share_url", None)
-        ctx["picker"] = month_picker_state(month, ctx["farm_egor_view"])
+        ctx["picker"] = month_picker_state(month, ctx["farm_requests_view"])
     if rec is None:
         return render(request, "dept_month.html", **ctx)
 
@@ -91,6 +92,12 @@ def department_month(request: Request, slug: str, month: str | None = None, stat
                overview=None, attention=[], analysis_pending=False, today=None)
     if calc:
         ctx["today"] = today_view(db, dept, rec, calc, rules, now=now)
+        ctx["blocker_states"] = blocker_map_for_tasks(
+            db, dept.id, [r.task for r in calc.task_results], rules.timezone, now=now
+        )
+        ctx["blocker_overrides"] = {
+            s.task_id: s.blocker_override_note for s in rec.submissions if s.blocker_override
+        }
         pen = {p.issue_id: p for p in calc.penalty_rows}
         ctx["issues"] = [{"r": i, "pen": pen.get(i.id)}
                          for i in sorted(rec.issues, key=lambda x: (x.date, x.created_at), reverse=True)]

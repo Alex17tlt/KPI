@@ -1,0 +1,51 @@
+{# Checklist of daily-report approvals this department must tick for other departments. #}
+{% if blocker_requests %}
+<section class="card" id="blocker-approvals" style="margin-bottom: var(--sp-4)">
+  <h2>Подтверждения для других отделов <span class="muted">({{ blocker_requests|selectattr('approval', 'none')|list|length }} ожидает)</span></h2>
+  <p class="muted small">Пока вы не отметите галочку (до указанного времени), соответствующий отдел не сможет сдать свой отчёт.</p>
+  <div class="vgrid">
+  {% for br in blocker_requests %}
+    <article class="vcard {{ 'vcard-done' if br.approval else ('vcard-overdue' if br.past_deadline else 'vcard-today') }}">
+      <div class="vcard-top">
+        <span class="vdot vdot-{{ 'done' if br.approval else ('overdue' if br.past_deadline else 'pending') }}" aria-hidden="true"></span>
+        <b class="vcard-title">{{ br.target_dept.name }} · {{ br.task_title }}</b>
+        <span class="vchip">{{ br.task_date }}</span>
+      </div>
+      <div class="vcard-meta">
+        <span class="vmeta">подтвердить до {{ br.blocker.approval_time }} МСК</span>
+        {% if br.approval %}
+          <span class="vstate vstate-good">Подтверждено</span>
+        {% elif br.locked %}
+          <span class="vstate vstate-warn">Отчёт уже сдан</span>
+        {% elif br.past_deadline %}
+          <span class="vstate vstate-bad">Срок истёк</span>
+        {% else %}
+          <span class="vstate">Ожидается</span>
+        {% endif %}
+      </div>
+      <p class="vdetail">{{ br.blocker.approval_text }}</p>
+      {% if br.approval %}
+        <div class="vsub">Подтвердил(а) {{ br.approval.approved_by_name }} · {{ br.approval.approved_at|msk }}</div>
+      {% endif %}
+      {% if can_submit and not br.locked %}
+        {% if br.approval %}
+        <form method="post" action="/w/{{ dept.slug }}/blockers/{{ br.blocker.id }}/approve" class="vrow-actions">
+          <input type="hidden" name="task_date" value="{{ br.task_date }}">
+          <input type="hidden" name="approved" value="0">
+          <button class="btn-quiet small-btn" type="submit">Снять подтверждение</button>
+        </form>
+        {% else %}
+        <form method="post" action="/w/{{ dept.slug }}/blockers/{{ br.blocker.id }}/approve" class="vreview">
+          <input type="hidden" name="task_date" value="{{ br.task_date }}">
+          <label class="checkbox"><input type="checkbox" name="approved" value="1" required> {{ br.blocker.approval_text }}</label>
+          <div class="vactions"><button class="primary" type="submit">Подтвердить</button></div>
+        </form>
+        {% endif %}
+      {% elif br.locked %}
+        <div class="muted small">Отчёт за {{ br.task_date }} уже сдан — изменить подтверждение нельзя.</div>
+      {% endif %}
+    </article>
+  {% endfor %}
+  </div>
+</section>
+{% endif %}

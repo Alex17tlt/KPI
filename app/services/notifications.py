@@ -119,7 +119,8 @@ def _dispatch(db, action, actor, department_id, month, reason, d):
     elif action == "submit":
         checks = d.get("checks") or {}
         problems = (["сдано после срока"] if d.get("late") else []) + \
-                   (["есть ответ «Нет»"] if not all(checks.values()) else [])
+                   (["есть ответ «Нет»"] if not all(checks.values()) else []) + \
+                   ([f"сдано без подтверждения: {d['blocker_override_note']}"] if d.get("blocker_override") else [])
         body = _join(_bullets(problems), f"Комментарий: {d['comment']}" if d.get("comment") else "")
         fnd("submit", f"{dept.name}: сдана задача — требуется приёмка — {d.get('title', '')}",
             body or "Примите или отклоните задачу.", over + "#today")

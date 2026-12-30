@@ -18,6 +18,32 @@
   {% endif %}
 
   {% if can_submit and not closed %}
+  {% set bs = blocker_states.get(r.task.id) if blocker_states is defined else None %}
+  {% if bs and bs.has_blockers %}
+  <div class="vcrit">
+    <div class="vcrit-title">Обязательные подтверждения перед сдачей</div>
+    <ul class="check-answers">
+      {% for it in bs.items %}
+      <li>
+        {% if it.approval %}
+          <span class="good">✓ <b>{{ it.dept_name }}</b> — подтвердил(а) {{ it.approval.approved_by_name }} ({{ it.approval.approved_at|msk }})</span>
+        {% elif it.past_deadline %}
+          <span class="bad">⚠ <b>{{ it.dept_name }}</b> — не подтверждено (срок {{ it.blocker.approval_time }} МСК истёк)</span>
+        {% else %}
+          <span class="muted">⏳ <b>{{ it.dept_name }}</b> — ожидается подтверждение до {{ it.blocker.approval_time }} МСК</span>
+        {% endif %}
+      </li>
+      {% endfor %}
+    </ul>
+  </div>
+  {% endif %}
+  {% set is_blocked = bs and bs.blocked %}
+  {% set need_override = bs and bs.override_required %}
+  {% if is_blocked %}
+  <div class="vnote">Сдача пока недоступна — ожидается подтверждение от: {{ bs.missing_names|join(', ') }}.</div>
+  {% elif need_override %}
+  <div class="vnote">Срок подтверждения от {{ bs.missing_names|join(', ') }} истёк. Можно сдать отчёт самостоятельно, отметив галочку ниже.</div>
+  {% endif %}
   <form method="post" action="/w/{{ dept.slug }}/{{ rec.month }}/submit" enctype="multipart/form-data" class="vreview">
     <input type="hidden" name="task_id" value="{{ r.task.id }}">
     <input type="hidden" name="revision" value="{{ rec.revision }}">
@@ -31,7 +57,7 @@
       <div class="attachment-box">
         {% if choice %}
         {% set source = choice.source %}
-        <fieldset class="attachment-options">
+        <fieldset class="attachment-options"{{ ' disabled' if is_blocked }}>
           <legend class="kpi-sr-only">Вложение к задаче</legend>
           <label class="checkbox">
             <input type="radio" name="attachment_source_id" value="{{ source.submission.id }}"{% if choice.preselected %} checked{% endif %}>
@@ -50,17 +76,23 @@
         {% endif %}
         <label class="field-item">
           <span class="small muted">Ссылка на Google Таблицу или документ</span>
-          <input type="url" name="attachment_url" placeholder="https://docs.google.com/spreadsheets/d/...">
+          <input type="url" name="attachment_url" placeholder="https://docs.google.com/spreadsheets/d/..."{{ ' disabled' if is_blocked }}>
         </label>
         <label class="field-item">
           <span class="small muted">Или прикрепить файл (.xlsx, .pdf, .csv и др.)</span>
-          <input type="file" name="attachment_file">
+          <input type="file" name="attachment_file"{{ ' disabled' if is_blocked }}>
         </label>
       </div>
     </details>
-    <textarea class="vauto" name="comment" rows="1" maxlength="4000" placeholder="Комментарий (необязательно)" aria-label="Комментарий"></textarea>
+    <textarea class="vauto" name="comment" rows="1" maxlength="4000" placeholder="Комментарий (необязательно)" aria-label="Комментарий"{{ ' disabled' if is_blocked }}></textarea>
+    {% if need_override %}
+    <label class="checkbox bad small">
+      <input type="checkbox" name="blocker_override" value="on" required>
+      Блокирующие отделы ({{ bs.missing_names|join(', ') }}) отсутствуют / не подтвердили вовремя, сдаю отчёт самостоятельно
+    </label>
+    {% endif %}
     {% if late %}<p class="bad small" style="margin:0">Срок прошёл — сдача засчитана как нарушение, но отметить её всё равно нужно.</p>{% endif %}
-    <div class="vactions"><button class="primary" type="submit">Сдать задачу</button></div>
+    <div class="vactions"><button class="primary" type="submit"{{ ' disabled' if is_blocked }}>Сдать задачу</button></div>
   </form>
   {% else %}
   <div class="vcrit">

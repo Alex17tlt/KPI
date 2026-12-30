@@ -8,19 +8,20 @@
     {{ m.month_picker("/d/" ~ dept.slug, month, months, picker) }}
     {% if user.is_founder %}
       <a class="btn" href="/d/{{ dept.slug }}/rules?month={{ month }}">Веса и правила</a>
+      <a class="btn" href="/d/{{ dept.slug }}/blockers">Блокеры</a>
       <a class="btn" href="/chat?dept={{ dept.slug }}">Ассистент</a>
     {% endif %}
   </div>
 </div>
 
 {% if not rec %}
-{% if farm_egor_view %}
+{% if farm_requests_view %}
   {% set req_base = '/d/' ~ dept.slug %}
   {% set req_month = month %}
   {% set req_tab = '' %}
   {% set req_panel_url = '/requests/panel' %}
   {% set req_panel_open = true %}
-  {% include "_sec_farm_egor.html" %}
+  {% include "_sec_farm_requests.html" %}
 {% endif %}
 <section class="card">
   <h2>Месяц {{ month }} не открыт</h2>

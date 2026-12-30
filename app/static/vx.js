@@ -714,7 +714,7 @@
     var panelId = panel.id || 'buying-requests';
     var base = panel.dataset.reqBase || '/requests';
     var month = panel.dataset.reqMonth || '';
-    var tab = panel.dataset.reqTab || (panelId === 'farm-egor-requests' ? 'dept' : '');
+    var tab = panel.dataset.reqTab || (panelId === 'farm-requests-requests' ? 'dept' : '');
     var endpoint = panel.dataset.reqPanelUrl || '/requests/panel';
     var u = new URL(pageUrl, location.origin);
     var params = new URLSearchParams(u.search);
@@ -758,10 +758,10 @@
   document.addEventListener('click', function (e) {
     var link = e.target.closest && e.target.closest(
       '#buying-requests .req-range-shortcuts a, #buying-requests .req-step, ' +
-      '#farm-egor-requests .req-range-shortcuts a, #farm-egor-requests .req-step'
+      '#farm-requests-requests .req-range-shortcuts a, #farm-requests-requests .req-step'
     );
     if (!link || e.metaKey || e.ctrlKey || e.shiftKey || e.altKey || e.button !== 0) return;
-    var panel = link.closest('#buying-requests, #farm-egor-requests');
+    var panel = link.closest('#buying-requests, #farm-requests-requests');
     if (!panel) return;
     e.preventDefault();
     loadRequestsPanel(panel, link.href);
@@ -769,10 +769,10 @@
 
   document.addEventListener('change', function (e) {
     var form = e.target && e.target.closest && e.target.closest(
-      '#buying-requests .req-filters, #farm-egor-requests .req-filters'
+      '#buying-requests .req-filters, #farm-requests-requests .req-filters'
     );
     if (!form || form.classList.contains('req-share-form') || (form.getAttribute('method') || 'get').toLowerCase() !== 'get') return;
-    var panel = form.closest('#buying-requests, #farm-egor-requests');
+    var panel = form.closest('#buying-requests, #farm-requests-requests');
     if (!panel) return;
     e.stopPropagation();
     var fd = new FormData(form);

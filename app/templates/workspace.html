@@ -15,15 +15,16 @@
 </div>
 
 {% if not rec %}
-{% if farm_egor_view %}
+{% if farm_requests_view %}
   {% set req_base = '/w/' ~ dept.slug %}
   {% set req_month = month %}
   {% set req_tab = '' %}
   {% set req_panel_url = '/requests/panel' %}
   {% set req_panel_open = true %}
-  {% include "_sec_farm_egor.html" %}
+  {% include "_sec_farm_requests.html" %}
 {% endif %}
 <div class="card"><p class="muted">Месяц {{ month }} ещё не открыт фаундером.</p></div>
+{% include "_sec_blocker_approvals.html" %}
 {% include "_sec_work.html" %}
 {% else %}
 
@@ -66,6 +67,7 @@
 
   {# ── Обзор: регулярные задачи и свои задачи сотрудников ── #}
   <section class="tab-pane{{ ' on' if (default_pane or 'tasks') == 'tasks' }}" data-pane="tasks" id="tab-tasks">
+    {% include "_sec_blocker_approvals.html" %}
     {% if calc.variable_bonus %}
     <section class="card" id="forecast" aria-label="Бонус и показатели">
       {{ m.summary(calc, rules) }}
@@ -78,13 +80,13 @@
       {% include "_sec_requests.html" %}
     {% endif %}
     {% endif %}
-    {% if farm_egor_view %}
+    {% if farm_requests_view %}
       {% set req_base = '/w/' ~ dept.slug %}
       {% set req_month = month %}
       {% set req_tab = '' %}
       {% set req_panel_url = '/requests/panel' %}
       {% set req_panel_open = true %}
-      {% include "_sec_farm_egor.html" %}
+      {% include "_sec_farm_requests.html" %}
     {% endif %}
     {% if has_schedule %}
     {% if n_over %}

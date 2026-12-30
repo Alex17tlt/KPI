@@ -17,9 +17,32 @@
   {% if it.returned %}
     <div class="vnote">Возвращена фаундером{% if it.review_comment %}: «{{ it.review_comment }}»{% endif %}</div>
   {% endif %}
+  {% set fbs = blocker_states.get(it.id) if (it.kind == 'task' and blocker_states is defined) else None %}
+  {% if fbs and fbs.has_blockers and st in ('pending', 'overdue') %}
+    <div class="vcrit">
+      <div class="vcrit-title">Блокеры перед сдачей</div>
+      <ul class="check-answers">
+        {% for bit in fbs.items %}
+        <li>
+          {% if bit.approval %}
+            <span class="good">✓ <b>{{ bit.dept_name }}</b> — {{ bit.approval.approved_by_name }} ({{ bit.approval.approved_at|msk }})</span>
+          {% elif bit.past_deadline %}
+            <span class="bad">⚠ <b>{{ bit.dept_name }}</b> — срок {{ bit.blocker.approval_time }} МСК истёк</span>
+          {% else %}
+            <span class="muted">⏳ <b>{{ bit.dept_name }}</b> — до {{ bit.blocker.approval_time }} МСК</span>
+          {% endif %}
+        </li>
+        {% endfor %}
+      </ul>
+    </div>
+  {% endif %}
 
   {% if it.sub and st in ('awaiting', 'done') %}
     <div class="vsub">Сдано {{ it.sub.at|msk if it.kind == 'task' else it.sub.submitted_at|msk }}{% if it.emp_comment %} · «{{ it.emp_comment }}»{% endif %}</div>
+    {% set ov_note = blocker_overrides.get(it.id) if (it.kind == 'task' and blocker_overrides is defined) else None %}
+    {% if ov_note is not none %}
+      <div class="vnote">Сдано самостоятельно без подтверждения от: {{ ov_note or 'блокирующих отделов' }}</div>
+    {% endif %}
     {% if it.sub.attachment_url %}
     <div class="attachment-pill">
       <a href="{{ it.sub.attachment_url }}" target="_blank" rel="noopener noreferrer" class="file-link">

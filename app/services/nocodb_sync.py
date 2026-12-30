@@ -22,7 +22,7 @@ from app.db import SessionLocal
 from app.engine.calendar import tz
 from app.models import FarmAdAccount
 from app.services.farm_accounts import find_ad_account_by_id
-from app.services.farm_egor_fields import normalize_account_id
+from app.services.farm_requests_fields import normalize_account_id
 
 log = logging.getLogger("kpi.nocodb_sync")
 

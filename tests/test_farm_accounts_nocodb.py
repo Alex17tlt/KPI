@@ -10,7 +10,7 @@ from sqlalchemy.pool import StaticPool
 from app.bootstrap import bootstrap
 from app.config import settings
 from app.db import Base
-from app.models import FarmAdAccount, FarmEgorRequest, FarmSocialAccount
+from app.models import FarmAdAccount, FarmRequest, FarmSocialAccount
 from app.services import farm_accounts as fa
 from app.services import nocodb_sync as ns
 
@@ -222,11 +222,11 @@ def test_backfill_idempotent_and_bootstrap_migration():
     db = maker()
 
     bootstrap(db)
-    cols = {row[1] for row in db.execute(text("PRAGMA table_info(farm_egor_requests)"))}
+    cols = {row[1] for row in db.execute(text("PRAGMA table_info(farm_requests)"))}
     assert "request_kind" in cols
 
-    db.add(FarmEgorRequest(
-        queue_key="farm_egor", status="done", request_kind="standard",
+    db.add(FarmRequest(
+        queue_key="farm_requests", status="done", request_kind="standard",
         requester_tg_id="10", requester_tg_chat_id="10", requester_name="Buyer",
         operator_tg_id="99", operator_name="Егор", tag="alpha",
         consumable_type="avtik", priority="normal", ad_accounts_count=2, cost=50.0,

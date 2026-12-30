@@ -8,9 +8,9 @@ from sqlalchemy.pool import StaticPool
 
 from app.config import settings
 from app.db import Base
-from app.models import Department, FarmEgorRequest, FarmEgorTgSession, FarmEgorTgUser
+from app.models import Department, FarmRequest, FarmRequestTgSession, FarmRequestTgUser
 from app.rules import load_template
-from app.services import farm_egor_bot as bot
+from app.services import farm_requests_bot as bot
 
 
 def _creation(**overrides):
@@ -40,7 +40,7 @@ def bot_env(monkeypatch):
         slug="ops",
         name="Операционный отдел",
         rules_json=load_template("fixed_salary").model_dump(mode="json"),
-        request_queue_key="farm_egor",
+        request_queue_key="farm_requests",
     )
     db.add(dept)
     db.commit()
@@ -55,14 +55,14 @@ def bot_env(monkeypatch):
             return {"ok": True, "result": {"message_id": next_msg_id["val"]}}
         return {"ok": True, "result": True}
 
-    monkeypatch.setattr(settings, "FARM_EGOR_TELEGRAM_BOT_TOKEN", "test-token")
+    monkeypatch.setattr(settings, "FARM_REQUESTS_TELEGRAM_BOT_TOKEN", "test-token")
     monkeypatch.setattr(settings, "FARM_OPERATOR_EGOR_TG_ID", "")
     monkeypatch.setattr(settings, "FARM_OPERATOR_SASHA_TG_ID", "")
     monkeypatch.setattr(settings, "FARM_OPERATOR_EGOR_NAME", "Егор")
     monkeypatch.setattr(settings, "FARM_OPERATOR_SASHA_NAME", "Саша")
-    monkeypatch.setattr(settings, "FARM_EGOR_OPERATOR_TG_ID", "999")
-    monkeypatch.setattr(settings, "FARM_EGOR_QUEUE_KEY", "farm_egor")
-    monkeypatch.setattr(settings, "FARM_EGOR_COST_CURRENCY", "$")
+    monkeypatch.setattr(settings, "FARM_REQUESTS_OPERATOR_TG_ID", "999")
+    monkeypatch.setattr(settings, "FARM_REQUESTS_QUEUE_KEY", "farm_requests")
+    monkeypatch.setattr(settings, "FARM_REQUESTS_COST_CURRENCY", "$")
     monkeypatch.setattr(bot, "_post", fake_post)
 
     yield db, calls, dept
@@ -93,7 +93,7 @@ def _cb(user_id: int, data: str, *, cb_id: str = "cb1", username: str = "buyer1"
 
 
 def _seed_profile(db, user_id: str, *, tag: str = "alpha-tag", operator_id: str = "") -> None:
-    db.add(FarmEgorTgUser(
+    db.add(FarmRequestTgUser(
         tg_user_id=user_id,
         tag=tag,
         preferred_operator_tg_id=operator_id,
@@ -105,20 +105,20 @@ def _seed_profile(db, user_id: str, *, tag: str = "alpha-tag", operator_id: str 
 def test_first_start_requires_tag_for_non_operator(bot_env):
     db, calls, _dept = bot_env
     bot.handle_update(_msg(111, "/start"), db=db)
-    wiz = db.get(FarmEgorTgSession, "111")
+    wiz = db.get(FarmRequestTgSession, "111")
     assert wiz is not None and wiz.flow == "onboard" and wiz.step == "tag"
     assert any("тэг" in (p.get("text") or "").lower() for m, p in calls if m == "sendMessage")
 
     bot.handle_update(_msg(111, "buyer-tag"), db=db)
-    profile = db.get(FarmEgorTgUser, "111")
+    profile = db.get(FarmRequestTgUser, "111")
     assert profile is not None and profile.tag == "buyer-tag"
-    assert db.get(FarmEgorTgSession, "111") is None
+    assert db.get(FarmRequestTgSession, "111") is None
 
 
 def test_operator_start_skips_tag_onboarding(bot_env):
     db, calls, _dept = bot_env
     bot.handle_update(_msg(999, "/start", username="operator"), db=db)
-    assert db.get(FarmEgorTgSession, "999") is None
+    assert db.get(FarmRequestTgSession, "999") is None
     texts = [p.get("text") or "" for m, p in calls if m == "sendMessage"]
     assert any("Фарм заявки" in t and "Выберите действие" in t for t in texts)
 
@@ -129,21 +129,21 @@ def test_full_wizard_create_take_complete_with_new_soc(bot_env):
 
     bot.handle_update(_msg(111, "/start"), db=db)
     bot.handle_update(_cb(111, "dr:menu:create"), db=db)
-    wiz = db.get(FarmEgorTgSession, "111")
+    wiz = db.get(FarmRequestTgSession, "111")
     assert wiz is not None and wiz.step == "target_soc"
     bot.handle_update(_cb(111, "dr:wiz:new_soc"), db=db)
     bot.handle_update(_cb(111, "dr:wiz:new_bm"), db=db)
     bot.handle_update(_cb(111, "dr:wiz:cons:log"), db=db)
     bot.handle_update(_msg(111, "not-a-number"), db=db)
-    wiz = db.get(FarmEgorTgSession, "111")
+    wiz = db.get(FarmRequestTgSession, "111")
     assert wiz is not None and wiz.step == "ad_accounts_count"
     bot.handle_update(_msg(111, "4"), db=db)
     bot.handle_update(_cb(111, "dr:wiz:skip_tz"), db=db)
     bot.handle_update(_cb(111, "dr:wiz:prio:urgent"), db=db)
     bot.handle_update(_cb(111, "dr:wiz:confirm"), db=db)
 
-    assert db.get(FarmEgorTgSession, "111") is None
-    reqs = db.query(FarmEgorRequest).all()
+    assert db.get(FarmRequestTgSession, "111") is None
+    reqs = db.query(FarmRequest).all()
     assert len(reqs) == 1
     req = reqs[0]
     assert req.status == "new"
@@ -208,7 +208,7 @@ def test_edit_draft_fields_before_confirm(bot_env):
     _seed_profile(db, "111")
     _reach_confirm(db)
 
-    wiz = db.get(FarmEgorTgSession, "111")
+    wiz = db.get(FarmRequestTgSession, "111")
     assert wiz is not None and wiz.step == "confirm"
     confirm_msg = [p for m, p in calls if m == "sendMessage" and "Проверьте заявку" in (p.get("text") or "")][-1]
     buttons = [b["callback_data"] for row in confirm_msg["reply_markup"]["inline_keyboard"] for b in row]
@@ -217,10 +217,10 @@ def test_edit_draft_fields_before_confirm(bot_env):
     assert "dr:wiz:confirm" in buttons
 
     bot.handle_update(_cb(111, "dr:wiz:edit:ad_accounts_count"), db=db)
-    wiz = db.get(FarmEgorTgSession, "111")
+    wiz = db.get(FarmRequestTgSession, "111")
     assert wiz is not None and wiz.step == "ad_accounts_count" and wiz.draft_json.get("editing") is True
     bot.handle_update(_msg(111, "7"), db=db)
-    wiz = db.get(FarmEgorTgSession, "111")
+    wiz = db.get(FarmRequestTgSession, "111")
     assert wiz is not None and wiz.step == "confirm"
     assert wiz.draft_json["ad_accounts_count"] == 7
     assert wiz.draft_json["consumable_type"] == "log"
@@ -228,7 +228,7 @@ def test_edit_draft_fields_before_confirm(bot_env):
 
     bot.handle_update(_cb(111, "dr:wiz:edit:target_soc"), db=db)
     bot.handle_update(_msg(111, "Edited Soc"), db=db)
-    wiz = db.get(FarmEgorTgSession, "111")
+    wiz = db.get(FarmRequestTgSession, "111")
     assert wiz is not None and wiz.step == "confirm"
     assert wiz.draft_json["target_soc"] == "Edited Soc"
     assert wiz.draft_json["needs_new_soc"] is False
@@ -236,12 +236,12 @@ def test_edit_draft_fields_before_confirm(bot_env):
 
     bot.handle_update(_cb(111, "dr:wiz:edit:priority"), db=db)
     bot.handle_update(_cb(111, "dr:wiz:edit_back"), db=db)
-    wiz = db.get(FarmEgorTgSession, "111")
+    wiz = db.get(FarmRequestTgSession, "111")
     assert wiz is not None and wiz.step == "confirm"
     assert wiz.draft_json["priority"] == "urgent"
 
     bot.handle_update(_cb(111, "dr:wiz:confirm"), db=db)
-    req = db.query(FarmEgorRequest).one()
+    req = db.query(FarmRequest).one()
     assert req.ad_accounts_count == 7
     assert req.creation_data_json["target_soc"] == "Edited Soc"
     assert req.needs_new_soc is False
@@ -252,7 +252,7 @@ def test_second_request_reuses_tag_and_skips_operator_when_only_one(bot_env):
     db, _calls, _dept = bot_env
     _seed_profile(db, "111", tag="keep-me")
     bot.handle_update(_cb(111, "dr:menu:create"), db=db)
-    wiz = db.get(FarmEgorTgSession, "111")
+    wiz = db.get(FarmRequestTgSession, "111")
     assert wiz is not None
     assert wiz.step == "target_soc"
     assert wiz.draft_json["tag"] == "keep-me"
@@ -265,11 +265,11 @@ def test_requester_cancel_while_new_and_wizard_cancel(bot_env):
 
     bot.handle_update(_cb(111, "dr:menu:create"), db=db)
     bot.handle_update(_msg(111, "/cancel"), db=db)
-    assert db.get(FarmEgorTgSession, "111") is None
+    assert db.get(FarmRequestTgSession, "111") is None
 
     req = bot.create_request(
         db,
-        queue_key="farm_egor",
+        queue_key="farm_requests",
         requester_tg_id="111",
         requester_tg_chat_id="111",
         requester_name="Buyer",
@@ -286,7 +286,7 @@ def test_requester_cancel_while_new_and_wizard_cancel(bot_env):
 
 def test_two_named_operators_choice_and_routing(bot_env, monkeypatch):
     db, calls, _dept = bot_env
-    monkeypatch.setattr(settings, "FARM_EGOR_OPERATOR_TG_ID", "")
+    monkeypatch.setattr(settings, "FARM_REQUESTS_OPERATOR_TG_ID", "")
     monkeypatch.setattr(settings, "FARM_OPERATOR_EGOR_TG_ID", "999")
     monkeypatch.setattr(settings, "FARM_OPERATOR_SASHA_TG_ID", "888")
 
@@ -297,28 +297,35 @@ def test_two_named_operators_choice_and_routing(bot_env, monkeypatch):
 
     _seed_profile(db, "111", tag="multi-op")
     bot.handle_update(_cb(111, "dr:menu:create"), db=db)
-    wiz = db.get(FarmEgorTgSession, "111")
+    wiz = db.get(FarmRequestTgSession, "111")
     assert wiz is not None and wiz.step == "operator"
     bot.handle_update(_cb(111, "dr:wiz:op:888"), db=db)
-    profile = db.get(FarmEgorTgUser, "111")
+    profile = db.get(FarmRequestTgUser, "111")
     assert profile is not None and profile.preferred_operator_tg_id == "888"
 
-    # Sasha (888) gets his dedicated flow: Выдача -> Сетап -> кол-во -> confirm
-    wiz = db.get(FarmEgorTgSession, "111")
+    # Sasha (888) gets his dedicated flow: Выдача -> Соц -> кол-во -> confirm
+    wiz = db.get(FarmRequestTgSession, "111")
     assert wiz is not None and wiz.step == "sasha_action"
     bot.handle_update(_cb(111, "dr:wiz:s_act:issue"), db=db)
-    bot.handle_update(_cb(111, "dr:wiz:s_kind:issue_setup"), db=db)
+    kind_msg = [p for m, p in calls if m == "sendMessage" and "Что нужно выдать" in (p.get("text") or "")][-1]
+    kind_cbs = [b["callback_data"] for row in kind_msg["reply_markup"]["inline_keyboard"] for b in row]
+    assert "dr:wiz:s_kind:issue_soc" in kind_cbs
+    assert "dr:wiz:s_kind:issue_bm" in kind_cbs
+    assert "dr:wiz:s_kind:issue_account" in kind_cbs
+    assert "dr:wiz:s_kind:issue_fan_page" in kind_cbs
+    assert "dr:wiz:s_kind:issue_setup" not in kind_cbs
+    bot.handle_update(_cb(111, "dr:wiz:s_kind:issue_soc"), db=db)
     bot.handle_update(_msg(111, "3"), db=db)
     bot.handle_update(_cb(111, "dr:wiz:confirm"), db=db)
 
-    req = db.query(FarmEgorRequest).one()
-    assert req.request_kind == "issue_setup"
+    req = db.query(FarmRequest).one()
+    assert req.request_kind == "issue_soc"
     assert req.creation_data_json["assigned_operator_tg_id"] == "888"
     sent_to = [p["chat_id"] for m, p in calls if m == "sendMessage" and "Заявка #" in p["text"]]
     assert "888" in sent_to
     assert "999" not in sent_to
 
-    bot.handle_update(_cb(999, f"dr:take:{req.id}", username="egor"), db=db)
+    bot.handle_update(_cb(999, f"dr:take:{req.id}", username="farmer"), db=db)
     db.refresh(req)
     assert req.status == "new"
 
@@ -333,14 +340,14 @@ def test_two_named_operators_choice_and_routing(bot_env, monkeypatch):
 
     # Next request remembers Sasha and opens directly on sasha_action
     bot.handle_update(_cb(111, "dr:menu:create"), db=db)
-    wiz = db.get(FarmEgorTgSession, "111")
+    wiz = db.get(FarmRequestTgSession, "111")
     assert wiz is not None and wiz.step == "sasha_action"
     assert wiz.draft_json["assigned_operator_tg_id"] == "888"
 
 
 def test_legacy_comma_separated_operator_ids_still_work(bot_env, monkeypatch):
     db, _calls, _dept = bot_env
-    monkeypatch.setattr(settings, "FARM_EGOR_OPERATOR_TG_ID", "999, 888 , 999")
+    monkeypatch.setattr(settings, "FARM_REQUESTS_OPERATOR_TG_ID", "999, 888 , 999")
     assert bot._operator_ids() == ["999", "888"]
     assert bot._is_operator("999") is True
     assert bot._is_operator("888") is True
@@ -350,7 +357,7 @@ def test_take_from_active_list_updates_clicked_card_with_complete_button(bot_env
     db, calls, _dept = bot_env
     req = bot.create_request(
         db,
-        queue_key="farm_egor",
+        queue_key="farm_requests",
         requester_tg_id="111",
         requester_tg_chat_id="111",
         requester_name="Buyer",
@@ -379,14 +386,14 @@ def test_overdue_reminders_untaken_and_in_progress(bot_env, monkeypatch):
     db, calls, _dept = bot_env
     monkeypatch.setattr(settings, "FARM_OPERATOR_EGOR_TG_ID", "999")
     monkeypatch.setattr(settings, "FARM_OPERATOR_SASHA_TG_ID", "888")
-    monkeypatch.setattr(settings, "FARM_EGOR_OPERATOR_TG_ID", "")
-    monkeypatch.setattr(settings, "FARM_EGOR_UNTAKEN_REMIND_MINUTES", 30)
-    monkeypatch.setattr(settings, "FARM_EGOR_IN_PROGRESS_REMIND_MINUTES", 120)
-    monkeypatch.setattr(settings, "FARM_EGOR_REMIND_REPEAT_MINUTES", 60)
+    monkeypatch.setattr(settings, "FARM_REQUESTS_OPERATOR_TG_ID", "")
+    monkeypatch.setattr(settings, "FARM_REQUESTS_UNTAKEN_REMIND_MINUTES", 30)
+    monkeypatch.setattr(settings, "FARM_REQUESTS_IN_PROGRESS_REMIND_MINUTES", 120)
+    monkeypatch.setattr(settings, "FARM_REQUESTS_REMIND_REPEAT_MINUTES", 60)
 
     req_new = bot.create_request(
         db,
-        queue_key="farm_egor",
+        queue_key="farm_requests",
         requester_tg_id="111",
         requester_tg_chat_id="111",
         requester_name="Buyer",
@@ -403,7 +410,7 @@ def test_overdue_reminders_untaken_and_in_progress(bot_env, monkeypatch):
     )
     req_prog = bot.create_request(
         db,
-        queue_key="farm_egor",
+        queue_key="farm_requests",
         requester_tg_id="111",
         requester_tg_chat_id="111",
         requester_name="Buyer",
@@ -439,7 +446,7 @@ def test_overdue_reminders_untaken_and_in_progress(bot_env, monkeypatch):
         for b in row
     )
 
-    monkeypatch.setattr(settings, "FARM_EGOR_REMIND_REPEAT_MINUTES", 0)
+    monkeypatch.setattr(settings, "FARM_REQUESTS_REMIND_REPEAT_MINUTES", 0)
     assert bot.send_overdue_reminders(db, now=1000.0 + 500 * 60) == {"untaken": 0, "in_progress": 0}
     assert req_new.status == "new"
 
@@ -449,7 +456,7 @@ def test_sasha_unban_placeholder_and_setup_to_account_flow(bot_env, monkeypatch)
     from app.services.farm_accounts import find_ad_account_by_id
 
     db, calls, _dept = bot_env
-    monkeypatch.setattr(settings, "FARM_EGOR_OPERATOR_TG_ID", "")
+    monkeypatch.setattr(settings, "FARM_REQUESTS_OPERATOR_TG_ID", "")
     monkeypatch.setattr(settings, "FARM_OPERATOR_EGOR_TG_ID", "999")
     monkeypatch.setattr(settings, "FARM_OPERATOR_SASHA_TG_ID", "888")
     monkeypatch.setattr(settings, "NOCODB_API_TOKEN", "")
@@ -459,41 +466,73 @@ def test_sasha_unban_placeholder_and_setup_to_account_flow(bot_env, monkeypatch)
     # Unban branch is a placeholder
     bot.handle_update(_cb(111, "dr:menu:create"), db=db)
     bot.handle_update(_cb(111, "dr:wiz:s_act:unban"), db=db)
-    assert db.query(FarmEgorRequest).count() == 0
+    assert db.query(FarmRequest).count() == 0
     assert any("разработке" in (p.get("text") or "").lower() for m, p in calls if m == "sendMessage")
 
-    # Setup flow: Выдача -> Сетап -> qty -> confirm -> take -> complete (soc, bm_id, ad_account_ids)
+    # New flow: issue a social, then cabinets / BM / fan page against it.
     bot.handle_update(_cb(111, "dr:wiz:s_act:issue"), db=db)
-    bot.handle_update(_cb(111, "dr:wiz:s_kind:issue_setup"), db=db)
-    bot.handle_update(_msg(111, "2"), db=db)
+    bot.handle_update(_cb(111, "dr:wiz:s_kind:issue_soc"), db=db)
+    bot.handle_update(_msg(111, "1"), db=db)
     bot.handle_update(_cb(111, "dr:wiz:confirm"), db=db)
 
-    setup_req = db.query(FarmEgorRequest).one()
-    assert setup_req.request_kind == "issue_setup"
-    assert setup_req.ad_accounts_count == 2
-
-    bot.handle_update(_cb(888, f"dr:take:{setup_req.id}", username="sasha"), db=db)
-    bot.handle_update(_cb(888, f"dr:done:{setup_req.id}", username="sasha"), db=db)
+    soc_req = db.query(FarmRequest).one()
+    assert soc_req.request_kind == "issue_soc"
+    bot.handle_update(_cb(888, f"dr:take:{soc_req.id}", username="sasha"), db=db)
+    bot.handle_update(_cb(888, f"dr:done:{soc_req.id}", username="sasha"), db=db)
+    wiz_op = db.get(FarmRequestTgSession, "888")
+    assert wiz_op is not None and wiz_op.step == "soc_names"
     bot.handle_update(_msg(888, "King Sasha 1", username="sasha"), db=db)
-    bot.handle_update(_msg(888, "BM-777", username="sasha"), db=db)
-    bot.handle_update(_msg(888, "act100, act101", username="sasha"), db=db)
-
-    db.refresh(setup_req)
-    assert setup_req.status == "done"
-    assert setup_req.cost is None
-    assert setup_req.completion_data_json["bm_id"] == "BM-777"
-    assert db.query(FarmSocialAccount).count() == 1
+    db.refresh(soc_req)
+    assert soc_req.status == "done"
     soc = db.query(FarmSocialAccount).one()
     assert soc.name == "King Sasha 1"
-    assert soc.bm_id == "BM-777"
-    assert soc.owner_tg_id == "111"
-    assert soc.owner_tag == "team-s"
+    assert db.query(FarmAdAccount).count() == 0
 
-    assert db.query(FarmAdAccount).count() == 2
+    # Legacy setup requests already in the queue still complete with the old 3-step rules.
+    setup_req = bot.create_request(
+        db,
+        queue_key="farm_requests",
+        requester_tg_id="111",
+        requester_tg_chat_id="111",
+        requester_name="Buyer",
+        creation_data={
+            "request_kind": "issue_setup",
+            "tag": "team-s",
+            "ad_accounts_count": 2,
+            "assigned_operator_tg_id": "888",
+            "assigned_operator_name": "Саша",
+        },
+    )
+    bot.handle_update(_cb(888, f"dr:take:{setup_req.id}", username="sasha"), db=db)
+    bot.handle_update(_cb(888, f"dr:done:{setup_req.id}", username="sasha"), db=db)
+    bot.handle_update(_msg(888, "King Setup", username="sasha"), db=db)
+    bot.handle_update(_msg(888, "BM-777", username="sasha"), db=db)
+    bot.handle_update(_msg(888, "act100, act101", username="sasha"), db=db)
+    db.refresh(setup_req)
+    assert setup_req.status == "done"
+    assert setup_req.completion_data_json["bm_id"] == "BM-777"
+    setup_soc = db.query(FarmSocialAccount).filter(FarmSocialAccount.name == "King Setup").one()
+    assert setup_soc.bm_id == "BM-777"
     found = find_ad_account_by_id(db, "#ACT100")
-    assert found is not None and found.bm_id == "BM-777" and found.social_name == "King Sasha 1"
+    assert found is not None and found.bm_id == "BM-777" and found.social_name == "King Setup"
 
-    # A DIFFERENT Telegram user sharing the same tag ("team-s") sees the social in Кабинет flow!
+    bot.handle_update(_cb(111, "dr:menu:create"), db=db)
+    bot.handle_update(_cb(111, "dr:wiz:s_act:issue"), db=db)
+    bot.handle_update(_cb(111, "dr:wiz:s_kind:issue_bm"), db=db)
+    bot.handle_update(_cb(111, f"dr:wiz:s_soc:{soc.id}"), db=db)
+    bot.handle_update(_msg(111, "1"), db=db)
+    bot.handle_update(_cb(111, "dr:wiz:confirm"), db=db)
+    bm_req = db.query(FarmRequest).order_by(FarmRequest.id.desc()).first()
+    assert bm_req is not None and bm_req.request_kind == "issue_bm"
+    bot.handle_update(_cb(888, f"dr:take:{bm_req.id}", username="sasha"), db=db)
+    bot.handle_update(_cb(888, f"dr:done:{bm_req.id}", username="sasha"), db=db)
+    bot.handle_update(_msg(888, "BM-555", username="sasha"), db=db)
+    db.refresh(bm_req)
+    db.refresh(soc)
+    assert bm_req.status == "done"
+    assert soc.bm_id == "BM-555"
+
+    # A DIFFERENT Telegram user sharing the same tag ("team-s") sees the social in Кабинеты flow.
     _seed_profile(db, "222", tag="team-s", operator_id="888")
     calls.clear()
     bot.handle_update(_cb(222, "dr:menu:create"), db=db)
@@ -507,31 +546,45 @@ def test_sasha_unban_placeholder_and_setup_to_account_flow(bot_env, monkeypatch)
     bot.handle_update(_msg(222, "1"), db=db)
     bot.handle_update(_cb(222, "dr:wiz:confirm"), db=db)
 
-    acct_req = db.query(FarmEgorRequest).order_by(FarmEgorRequest.id.desc()).first()
+    acct_req = db.query(FarmRequest).order_by(FarmRequest.id.desc()).first()
     assert acct_req is not None and acct_req.request_kind == "issue_account"
     assert acct_req.creation_data_json["target_soc"] == "King Sasha 1"
-    assert acct_req.creation_data_json["bm_id"] == "BM-777"
+    assert acct_req.creation_data_json["bm_id"] == "BM-555"
 
-    # Completion for Кабинет is 1 step: ad_account_ids only
     bot.handle_update(_cb(888, f"dr:take:{acct_req.id}", username="sasha"), db=db)
     bot.handle_update(_cb(888, f"dr:done:{acct_req.id}", username="sasha"), db=db)
-    wiz_op = db.get(FarmEgorTgSession, "888")
+    wiz_op = db.get(FarmRequestTgSession, "888")
     assert wiz_op is not None and wiz_op.step == "ad_account_ids"
     bot.handle_update(_msg(888, "act200", username="sasha"), db=db)
 
     db.refresh(acct_req)
     assert acct_req.status == "done"
-    assert db.get(FarmEgorTgSession, "888") is None
     new_acct = find_ad_account_by_id(db, "act200")
     assert new_acct is not None
     assert new_acct.social_account_id == soc.id
-    assert new_acct.bm_id == "BM-777"
+    assert new_acct.bm_id == "BM-555"
     assert new_acct.requester_tg_id == "222"
+
+    bot.handle_update(_cb(222, "dr:menu:create"), db=db)
+    bot.handle_update(_cb(222, "dr:wiz:s_act:issue"), db=db)
+    bot.handle_update(_cb(222, "dr:wiz:s_kind:issue_fan_page"), db=db)
+    bot.handle_update(_cb(222, f"dr:wiz:s_soc:{soc.id}"), db=db)
+    bot.handle_update(_msg(222, "1"), db=db)
+    bot.handle_update(_cb(222, "dr:wiz:confirm"), db=db)
+    fp_req = db.query(FarmRequest).order_by(FarmRequest.id.desc()).first()
+    assert fp_req is not None and fp_req.request_kind == "issue_fan_page"
+    bot.handle_update(_cb(888, f"dr:take:{fp_req.id}", username="sasha"), db=db)
+    bot.handle_update(_cb(888, f"dr:done:{fp_req.id}", username="sasha"), db=db)
+    bot.handle_update(_msg(888, "FP-Main", username="sasha"), db=db)
+    db.refresh(fp_req)
+    assert fp_req.status == "done"
+    assert fp_req.completion_data_json["fan_page_ids"] == ["FP-Main"]
+    assert db.query(FarmAdAccount).count() == 3
 
 
 def test_sasha_account_no_socials_manual_entry_and_switch_operator_on_confirm(bot_env, monkeypatch):
     db, calls, _dept = bot_env
-    monkeypatch.setattr(settings, "FARM_EGOR_OPERATOR_TG_ID", "")
+    monkeypatch.setattr(settings, "FARM_REQUESTS_OPERATOR_TG_ID", "")
     monkeypatch.setattr(settings, "FARM_OPERATOR_EGOR_TG_ID", "999")
     monkeypatch.setattr(settings, "FARM_OPERATOR_SASHA_TG_ID", "888")
 
@@ -540,19 +593,21 @@ def test_sasha_account_no_socials_manual_entry_and_switch_operator_on_confirm(bo
     bot.handle_update(_cb(333, "dr:wiz:s_act:issue"), db=db)
     bot.handle_update(_cb(333, "dr:wiz:s_kind:issue_account"), db=db)
 
-    # No socials exist -> prompt offers manual entry & switch to setup
+    # No socials exist -> prompt offers manual entry & switch to new social
     msg = [p for m, p in calls if m == "sendMessage"][-1]
     assert "не найдено" in msg["text"].lower()
+    switch_cbs = [b["callback_data"] for row in msg["reply_markup"]["inline_keyboard"] for b in row]
+    assert "dr:wiz:s_kind:issue_soc" in switch_cbs
     bot.handle_update(_cb(333, "dr:wiz:s_soc_manual"), db=db)
     bot.handle_update(_msg(333, "Legacy Soc"), db=db)
     bot.handle_update(_msg(333, "1"), db=db)
-    wiz = db.get(FarmEgorTgSession, "333")
+    wiz = db.get(FarmRequestTgSession, "333")
     assert wiz is not None and wiz.step == "confirm"
 
-    # Switch operator from Sasha (888) to Egor (999) on confirm -> resets into Egor flow keeping tag
+    # Switch operator from Sasha (888) to the other farmer (999) on confirm -> resets into the standard flow keeping tag
     bot.handle_update(_cb(333, "dr:wiz:edit:operator"), db=db)
     bot.handle_update(_cb(333, "dr:wiz:op:999"), db=db)
-    wiz = db.get(FarmEgorTgSession, "333")
+    wiz = db.get(FarmRequestTgSession, "333")
     assert wiz is not None and wiz.step == "target_soc"
     assert wiz.draft_json["tag"] == "fresh-user"
     assert wiz.draft_json["assigned_operator_tg_id"] == "999"
