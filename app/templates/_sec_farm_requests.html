@@ -349,6 +349,7 @@
               <th>БМ ID</th>
               <th>ID кабинетов</th>
               <th>Фан пейдж</th>
+              <th>Результат</th>
               <th class="num">Cost</th>
               <th class="num">Взято</th>
               <th class="num">В работе</th>
@@ -384,6 +385,7 @@
                 {% else %}{{ r.ad_account_ids or '—' }}{% endif %}
               </td>
               <td class="req-text-cell">{{ r.fan_page_ids or '—' }}</td>
+              <td class="req-text-cell">{{ r.result or '—' }}</td>
               <td class="num req-nowrap">{{ r.cost_label }}</td>
               <td class="num req-nowrap">{{ r.take_seconds | dur }}</td>
               <td class="num req-nowrap">{{ r.work_seconds | dur }}</td>

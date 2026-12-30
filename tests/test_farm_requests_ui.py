@@ -64,6 +64,7 @@ def dept_ui_env(monkeypatch):
             },
             completion_data_json={
                 "soc_name": "Soc Alpha", "ad_account_ids": "1, 2, 3, 4", "cost": 200.0,
+                "result": "Выданы кабинеты 1-4",
             },
             created_at=t1, taken_at=t1 + 300, resolved_at=t1 + 1800, updated_at=t1 + 1800,
         ),
@@ -169,6 +170,8 @@ def test_unified_requests_tabs_and_dept_pages(dept_ui_env):
     assert "Публичная ссылка" in r_dept.text
     assert "БМ" in r_dept.text
     assert "Фан пейдж" in r_dept.text
+    assert "Результат" in r_dept.text
+    assert "Выданы кабинеты 1-4" in r_dept.text
     assert "Выдача · соц" in r_dept.text
     assert "Выдача · фан пейдж" in r_dept.text
     assert "По виду рабочего аккаунта" in r_dept.text

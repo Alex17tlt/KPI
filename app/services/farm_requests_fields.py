@@ -308,6 +308,10 @@ def validate_ad_account_ids(raw: Any) -> str:
     return value
 
 
+def validate_result_text(raw: Any) -> str:
+    return _clean_text(raw, "Результат", required=True, max_len=3500)
+
+
 def validate_cost(raw: Any) -> float:
     if isinstance(raw, bool):
         raise ValueError("Cost должен быть неотрицательным числом.")
@@ -360,10 +364,12 @@ def validate_completion_data(data: dict[str, Any]) -> dict[str, Any]:
     soc_name = validate_soc_name(data.get("soc_name"))
     ad_account_ids = validate_ad_account_ids(data.get("ad_account_ids"))
     cost = validate_cost(data.get("cost"))
+    result = validate_result_text(data.get("result"))
     return {
         "soc_name": soc_name,
         "ad_account_ids": ad_account_ids,
         "cost": cost,
+        "result": result,
     }
 
 
@@ -416,67 +422,68 @@ def validate_sasha_completion_data(
 ) -> dict[str, Any]:
     """Normalize and validate Sasha's completion fields according to request kind."""
     c_data = creation_data or {}
+    cleaned: dict[str, Any]
 
     if request_kind == "issue_soc":
         joined, names = validate_issued_values(data.get("soc_names") or data.get("soc_name"), "Названия соцов")
-        return {
+        cleaned = {
             "soc_name": names[0],
             "soc_names": names,
             "soc_names_text": joined,
         }
-    if request_kind == "issue_bm":
+    elif request_kind == "issue_bm":
         joined, bm_ids = validate_issued_values(data.get("bm_ids") or data.get("bm_id"), "ID БМ")
-        result = {
+        cleaned = {
             "bm_id": bm_ids[0][:120],
             "bm_ids": [v[:120] for v in bm_ids],
             "bm_ids_text": joined,
         }
         soc_name = str(data.get("soc_name") or c_data.get("target_soc") or "").strip()
         if soc_name:
-            result["soc_name"] = soc_name[:300]
-        return result
-    if request_kind == "issue_fan_page":
+            cleaned["soc_name"] = soc_name[:300]
+    elif request_kind == "issue_fan_page":
         joined, pages = validate_issued_values(
             data.get("fan_page_ids") or data.get("fan_pages") or data.get("fan_page_ids_text"),
             "Фан пейдж",
         )
-        result = {
+        cleaned = {
             "fan_page_ids": pages,
             "fan_page_ids_text": joined,
         }
         soc_name = str(data.get("soc_name") or c_data.get("target_soc") or "").strip()
         if soc_name:
-            result["soc_name"] = soc_name[:300]
+            cleaned["soc_name"] = soc_name[:300]
         bm_id = str(data.get("bm_id") or c_data.get("bm_id") or "").strip()
         if bm_id:
-            result["bm_id"] = bm_id[:120]
-        return result
+            cleaned["bm_id"] = bm_id[:120]
+    elif request_kind in ("issue_setup", "issue_account"):
+        ad_account_ids = validate_ad_account_ids(data.get("ad_account_ids"))
+        ids_list = parse_ad_account_ids(ad_account_ids)
+        if request_kind == "issue_setup":
+            soc_name = validate_soc_name(data.get("soc_name"))
+            bm_id = validate_bm_id(data.get("bm_id"))
+            cleaned = {
+                "soc_name": soc_name,
+                "bm_id": bm_id,
+                "ad_account_ids": ad_account_ids,
+                "ad_account_ids_list": ids_list,
+            }
+        else:
+            cleaned = {
+                "ad_account_ids": ad_account_ids,
+                "ad_account_ids_list": ids_list,
+            }
+            soc_name = str(data.get("soc_name") or c_data.get("target_soc") or "").strip()
+            if soc_name:
+                cleaned["soc_name"] = soc_name[:300]
+            bm_id = str(data.get("bm_id") or c_data.get("bm_id") or "").strip()
+            if bm_id:
+                cleaned["bm_id"] = bm_id[:120]
+    else:
+        raise ValueError(f"Неизвестный тип заявки: {request_kind or '—'}.")
 
-    ad_account_ids = validate_ad_account_ids(data.get("ad_account_ids"))
-    ids_list = parse_ad_account_ids(ad_account_ids)
-
-    if request_kind == "issue_setup":
-        soc_name = validate_soc_name(data.get("soc_name"))
-        bm_id = validate_bm_id(data.get("bm_id"))
-        return {
-            "soc_name": soc_name,
-            "bm_id": bm_id,
-            "ad_account_ids": ad_account_ids,
-            "ad_account_ids_list": ids_list,
-        }
-    if request_kind == "issue_account":
-        result = {
-            "ad_account_ids": ad_account_ids,
-            "ad_account_ids_list": ids_list,
-        }
-        soc_name = str(data.get("soc_name") or c_data.get("target_soc") or "").strip()
-        if soc_name:
-            result["soc_name"] = soc_name[:300]
-        bm_id = str(data.get("bm_id") or c_data.get("bm_id") or "").strip()
-        if bm_id:
-            result["bm_id"] = bm_id[:120]
-        return result
-    raise ValueError(f"Неизвестный тип заявки: {request_kind or '—'}.")
+    cleaned["result"] = validate_result_text(data.get("result"))
+    return cleaned
 
 
 def soc_display(data: dict[str, Any]) -> str:
@@ -539,30 +546,29 @@ def format_completion_lines(
     *,
     currency: str = "$",
     request_kind: str = "",
+    include_result: bool = True,
 ) -> list[str]:
     """Return HTML-escaped lines summarizing operator completion fields for Telegram messages."""
     esc = html.escape
     kind = str(request_kind or "").strip()
     if kind == "issue_soc":
         names = data.get("soc_names") if isinstance(data.get("soc_names"), list) else parse_issued_values(data.get("soc_names_text") or data.get("soc_name"))
-        return [f"<b>Соцы:</b> {esc(', '.join(str(x) for x in names) or str(data.get('soc_name') or '—'))}"]
-    if kind == "issue_bm":
+        lines = [f"<b>Соцы:</b> {esc(', '.join(str(x) for x in names) or str(data.get('soc_name') or '—'))}"]
+    elif kind == "issue_bm":
         lines = []
         soc_val = str(data.get("soc_name") or "").strip()
         if soc_val:
             lines.append(f"<b>Соц:</b> {esc(soc_val)}")
         bm_text = str(data.get("bm_ids_text") or data.get("bm_id") or "—")
         lines.append(f"<b>ID БМ:</b> {esc(bm_text)}")
-        return lines
-    if kind == "issue_fan_page":
+    elif kind == "issue_fan_page":
         lines = []
         soc_val = str(data.get("soc_name") or "").strip()
         if soc_val:
             lines.append(f"<b>Соц:</b> {esc(soc_val)}")
         pages = data.get("fan_page_ids") if isinstance(data.get("fan_page_ids"), list) else parse_issued_values(data.get("fan_page_ids_text"))
         lines.append(f"<b>Фан пейдж:</b> {esc(', '.join(str(x) for x in pages) or '—')}")
-        return lines
-    if kind == "issue_account":
+    elif kind == "issue_account":
         lines = []
         soc_val = str(data.get("soc_name") or "").strip()
         if soc_val:
@@ -571,15 +577,19 @@ def format_completion_lines(
         if bm_val:
             lines.append(f"<b>БМ ID:</b> {esc(bm_val)}")
         lines.append(f"<b>ID кабинетов:</b> {esc(str(data.get('ad_account_ids') or '—'))}")
-        return lines
-    if kind == "issue_setup":
-        return [
+    elif kind == "issue_setup":
+        lines = [
             f"<b>Название соца:</b> {esc(str(data.get('soc_name') or '—'))}",
             f"<b>ID БМ:</b> {esc(str(data.get('bm_id') or '—'))}",
             f"<b>ID кабинетов:</b> {esc(str(data.get('ad_account_ids') or '—'))}",
         ]
-    return [
-        f"<b>Название соца:</b> {esc(str(data.get('soc_name') or '—'))}",
-        f"<b>ID рабочих аккаунтов:</b> {esc(str(data.get('ad_account_ids') or '—'))}",
-        f"<b>Cost:</b> {esc(format_cost(data.get('cost'), currency))}",
-    ]
+    else:
+        lines = [
+            f"<b>Название соца:</b> {esc(str(data.get('soc_name') or '—'))}",
+            f"<b>ID рабочих аккаунтов:</b> {esc(str(data.get('ad_account_ids') or '—'))}",
+            f"<b>Cost:</b> {esc(format_cost(data.get('cost'), currency))}",
+        ]
+    result = str(data.get("result") or "").strip()
+    if include_result and result:
+        lines.append(f"<b>Результат:</b> {esc(result)}")
+    return lines

@@ -14,9 +14,16 @@ def test_new_sasha_issue_kinds_validate_and_format():
     })
     assert c_soc["needs_new_soc"] is True
     assert c_soc["consumable_type"] == "soc"
-    d_soc = f.validate_sasha_completion_data({"soc_names": "King A, King B"}, request_kind="issue_soc")
+    d_soc = f.validate_sasha_completion_data(
+        {"soc_names": "King A, King B", "result": "Соцы King A и King B"},
+        request_kind="issue_soc",
+    )
     assert d_soc["soc_names"] == ["King A", "King B"]
-    d_soc_list = f.validate_sasha_completion_data({"soc_names": ["King A", "King B"]}, request_kind="issue_soc")
+    assert d_soc["result"] == "Соцы King A и King B"
+    d_soc_list = f.validate_sasha_completion_data(
+        {"soc_names": ["King A", "King B"], "result": "ok"},
+        request_kind="issue_soc",
+    )
     assert d_soc_list["soc_names"] == ["King A", "King B"]
     assert d_soc_list["soc_name"] == "King A"
 
@@ -27,7 +34,11 @@ def test_new_sasha_issue_kinds_validate_and_format():
         "ad_accounts_count": 1,
     })
     assert c_bm["target_soc"] == "King A"
-    d_bm = f.validate_sasha_completion_data({"bm_id": "BM-1"}, request_kind="issue_bm", creation_data=c_bm)
+    d_bm = f.validate_sasha_completion_data(
+        {"bm_id": "BM-1", "result": "BM-1"},
+        request_kind="issue_bm",
+        creation_data=c_bm,
+    )
     assert d_bm["bm_id"] == "BM-1"
 
     c_fp = f.validate_sasha_creation_data({
@@ -36,14 +47,23 @@ def test_new_sasha_issue_kinds_validate_and_format():
         "target_soc": "King A",
         "ad_accounts_count": 1,
     })
-    d_fp = f.validate_sasha_completion_data({"fan_page_ids": "FP-1"}, request_kind="issue_fan_page", creation_data=c_fp)
+    d_fp = f.validate_sasha_completion_data(
+        {"fan_page_ids": "FP-1", "result": "FP-1"},
+        request_kind="issue_fan_page",
+        creation_data=c_fp,
+    )
     assert d_fp["fan_page_ids"] == ["FP-1"]
     assert "Фан пейдж" in "\n".join(f.format_completion_lines(d_fp, request_kind="issue_fan_page"))
+    assert "Результат" in "\n".join(f.format_completion_lines(d_fp, request_kind="issue_fan_page"))
 
     with pytest.raises(ValueError):
         f.validate_sasha_creation_data({"request_kind": "issue_bm", "tag": "t", "ad_accounts_count": 1})
     with pytest.raises(ValueError):
         f.validate_sasha_creation_data({"request_kind": "unknown", "tag": "t", "ad_accounts_count": 1})
+    with pytest.raises(ValueError):
+        f.validate_sasha_completion_data({"soc_names": "King A"}, request_kind="issue_soc")
+    with pytest.raises(ValueError):
+        f.validate_result_text("   ")
 
 
 
@@ -135,12 +155,20 @@ def test_validate_completion_data_and_cost_parsing():
         "soc_name": "  King Soc 9  ",
         "ad_account_ids": "111, 222\n333",
         "cost": "$ 1 250,50",
+        "result": "  Кабинеты 111, 222, 333  ",
     })
     assert data == {
         "soc_name": "King Soc 9",
         "ad_account_ids": "111, 222\n333",
         "cost": 1250.5,
+        "result": "Кабинеты 111, 222, 333",
     }
+    with pytest.raises(ValueError):
+        f.validate_completion_data({
+            "soc_name": "King Soc 9",
+            "ad_account_ids": "111",
+            "cost": 10,
+        })
 
 
 @pytest.mark.parametrize("bad_cost", ["", "-1", "abc", "NaN", True])
@@ -175,10 +203,12 @@ def test_format_lines_escape_html():
         "soc_name": "A & B",
         "ad_account_ids": "<id1>",
         "cost": 42.5,
+        "result": "Готово <ok>",
     }, currency="$"))
     assert "A &amp; B" in done_text
     assert "&lt;id1&gt;" in done_text
     assert "$42.5" in done_text
+    assert "Готово &lt;ok&gt;" in done_text
 
 
 def test_parse_ad_account_ids_dedup_and_normalize():
@@ -201,7 +231,7 @@ def test_validate_sasha_creation_and_completion():
     assert c_setup["priority"] == "normal"
 
     d_setup = f.validate_sasha_completion_data(
-        {"soc_name": "King <1>", "bm_id": "BM-99", "ad_account_ids": "101, 102"},
+        {"soc_name": "King <1>", "bm_id": "BM-99", "ad_account_ids": "101, 102", "result": "Сетап готов"},
         request_kind="issue_setup",
     )
     assert d_setup == {
@@ -209,6 +239,7 @@ def test_validate_sasha_creation_and_completion():
         "bm_id": "BM-99",
         "ad_account_ids": "101, 102",
         "ad_account_ids_list": ["101", "102"],
+        "result": "Сетап готов",
     }
     setup_lines = "\n".join(f.format_completion_lines(d_setup, request_kind="issue_setup"))
     assert "King &lt;1&gt;" in setup_lines
@@ -228,7 +259,7 @@ def test_validate_sasha_creation_and_completion():
     assert c_acct["bm_id"] == "BM-99"
 
     d_acct = f.validate_sasha_completion_data(
-        {"ad_account_ids": "201\n202"},
+        {"ad_account_ids": "201\n202", "result": "201, 202"},
         request_kind="issue_account",
         creation_data=c_acct,
     )

@@ -157,6 +157,7 @@ def _row_view(
             or ", ".join(str(x) for x in (d_data.get("fan_page_ids") or []) if str(x).strip())
         ),
         "bm_ids": (d_data.get("bm_ids_text") or d_data.get("bm_id") or c_data.get("bm_id") or "").strip(),
+        "result": str(d_data.get("result") or "").strip(),
         "ad_accounts": [_acct_chip(a, personal_view=personal_view) for a in linked],
         "cost": req.cost,
         "cost_label": format_cost(req.cost, currency),

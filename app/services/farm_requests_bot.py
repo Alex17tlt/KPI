@@ -52,6 +52,7 @@ from app.services.farm_requests_fields import (
     validate_cost,
     validate_creation_data,
     validate_issued_values,
+    validate_result_text,
     validate_sasha_completion_data,
     validate_sasha_creation_data,
     validate_soc_name,
@@ -1120,39 +1121,46 @@ def _prompt_complete_step(
     kind = str(request_kind or draft.get("_request_kind") or "").strip()
     if kind:
         draft["_request_kind"] = kind
-    if kind == "issue_account":
+    if step == "result":
+        text = (
+            f"<b>Завершение заявки #{req_id}.</b>\n"
+            "Отправьте <b>результат для заказчика</b> одним сообщением: "
+            "что выдано (ID кабинетов, названия соцов и т.д.).\n"
+            "<i>(/cancel — прервать)</i>"
+        )
+    elif kind == "issue_account":
         if step != "ad_account_ids":
             return
-        text = f"<b>Завершение заявки #{req_id} (1/1).</b>\nВведите <b>ID созданных кабинетов</b> (через запятую или с новой строки):"
+        text = f"<b>Завершение заявки #{req_id} (1/2).</b>\nВведите <b>ID созданных кабинетов</b> (через запятую или с новой строки):"
     elif kind == "issue_soc":
         if step != "soc_names":
             return
-        text = f"<b>Завершение заявки #{req_id} (1/1).</b>\nВведите <b>названия выданных соцов</b> (через запятую или с новой строки):"
+        text = f"<b>Завершение заявки #{req_id} (1/2).</b>\nВведите <b>названия выданных соцов</b> (через запятую или с новой строки):"
     elif kind == "issue_bm":
         if step != "bm_ids":
             return
-        text = f"<b>Завершение заявки #{req_id} (1/1).</b>\nВведите <b>ID выданных БМ</b> (через запятую или с новой строки):"
+        text = f"<b>Завершение заявки #{req_id} (1/2).</b>\nВведите <b>ID выданных БМ</b> (через запятую или с новой строки):"
     elif kind == "issue_fan_page":
         if step != "fan_page_ids":
             return
-        text = f"<b>Завершение заявки #{req_id} (1/1).</b>\nВведите <b>названия или ID фан пейджей</b> (через запятую или с новой строки):"
+        text = f"<b>Завершение заявки #{req_id} (1/2).</b>\nВведите <b>названия или ID фан пейджей</b> (через запятую или с новой строки):"
     elif kind == "issue_setup":
         if step == "soc_name":
-            text = f"<b>Завершение заявки #{req_id} (1/3).</b>\nВведите <b>название соца</b>:\n<i>(/cancel — прервать)</i>"
+            text = f"<b>Завершение заявки #{req_id} (1/4).</b>\nВведите <b>название соца</b>:\n<i>(/cancel — прервать)</i>"
         elif step == "bm_id":
-            text = f"<b>Завершение заявки #{req_id} (2/3).</b>\nВведите <b>ID бизнес-менеджера (БМ)</b>:"
+            text = f"<b>Завершение заявки #{req_id} (2/4).</b>\nВведите <b>ID бизнес-менеджера (БМ)</b>:"
         elif step == "ad_account_ids":
-            text = f"<b>Завершение заявки #{req_id} (3/3).</b>\nВведите <b>ID созданных кабинетов</b> (через запятую или с новой строки):"
+            text = f"<b>Завершение заявки #{req_id} (3/4).</b>\nВведите <b>ID созданных кабинетов</b> (через запятую или с новой строки):"
         else:
             return
     else:
         if step == "soc_name":
-            text = f"<b>Завершение заявки #{req_id} (1/3).</b>\nВведите <b>название соца</b>:\n<i>(/cancel — прервать)</i>"
+            text = f"<b>Завершение заявки #{req_id} (1/4).</b>\nВведите <b>название соца</b>:\n<i>(/cancel — прервать)</i>"
         elif step == "ad_account_ids":
-            text = f"<b>Завершение заявки #{req_id} (2/3).</b>\nВведите <b>ID рабочих аккаунтов</b>:"
+            text = f"<b>Завершение заявки #{req_id} (2/4).</b>\nВведите <b>ID рабочих аккаунтов</b>:"
         elif step == "cost":
             cur = html.escape(settings.FARM_REQUESTS_COST_CURRENCY)
-            text = f"<b>Завершение заявки #{req_id} (3/3).</b>\nВведите <b>Cost</b> ({cur}, например 150 или 12,5):"
+            text = f"<b>Завершение заявки #{req_id} (3/4).</b>\nВведите <b>Cost</b> ({cur}, например 150 или 12,5):"
         else:
             return
     msg_id = _send_message(
@@ -1339,9 +1347,16 @@ def _finish_completion_in_chat(
                 req.completion_data_json,
                 currency=settings.FARM_REQUESTS_COST_CURRENCY,
                 request_kind=req.request_kind or "",
+                include_result=False,
             )
         )
         _send_message(req.requester_tg_chat_id, summary)
+        result_text = str((req.completion_data_json or {}).get("result") or "").strip()
+        if result_text:
+            _send_message(
+                req.requester_tg_chat_id,
+                f"<b>Результат по заявке #{req.id}:</b>\n{html.escape(result_text)}",
+            )
     _send_message(chat_id, f"✅ Заявка <b>#{req.id}</b> завершена.")
 
 
@@ -1460,6 +1475,16 @@ def _handle_text_message(session: Session, message: dict[str, Any]) -> None:
             _send_message(chat_id, "Эта заявка назначена другому оператору.")
             return
         kind = str(req.request_kind or draft.get("_request_kind") or "").strip()
+        if wiz.step == "result":
+            try:
+                draft["result"] = validate_result_text(text)
+            except ValueError as exc:
+                _send_message(chat_id, html.escape(str(exc)))
+                return
+            _finish_completion_in_chat(
+                session, req_id=req_id, tg_user_id=tg_user_id, chat_id=chat_id, user_obj=user_obj, draft=draft,
+            )
+            return
         if kind == "issue_soc":
             if wiz.step == "soc_names":
                 try:
@@ -1470,9 +1495,7 @@ def _handle_text_message(session: Session, message: dict[str, Any]) -> None:
                 except ValueError as exc:
                     _send_message(chat_id, html.escape(str(exc)))
                     return
-                _finish_completion_in_chat(
-                    session, req_id=req_id, tg_user_id=tg_user_id, chat_id=chat_id, user_obj=user_obj, draft=draft,
-                )
+                _prompt_complete_step(session, chat_id, tg_user_id, req_id, "result", draft, request_kind=kind)
             return
         if kind == "issue_bm":
             if wiz.step == "bm_ids":
@@ -1484,9 +1507,7 @@ def _handle_text_message(session: Session, message: dict[str, Any]) -> None:
                 except ValueError as exc:
                     _send_message(chat_id, html.escape(str(exc)))
                     return
-                _finish_completion_in_chat(
-                    session, req_id=req_id, tg_user_id=tg_user_id, chat_id=chat_id, user_obj=user_obj, draft=draft,
-                )
+                _prompt_complete_step(session, chat_id, tg_user_id, req_id, "result", draft, request_kind=kind)
             return
         if kind == "issue_fan_page":
             if wiz.step == "fan_page_ids":
@@ -1497,9 +1518,7 @@ def _handle_text_message(session: Session, message: dict[str, Any]) -> None:
                 except ValueError as exc:
                     _send_message(chat_id, html.escape(str(exc)))
                     return
-                _finish_completion_in_chat(
-                    session, req_id=req_id, tg_user_id=tg_user_id, chat_id=chat_id, user_obj=user_obj, draft=draft,
-                )
+                _prompt_complete_step(session, chat_id, tg_user_id, req_id, "result", draft, request_kind=kind)
             return
         if kind == "issue_account":
             if wiz.step == "ad_account_ids":
@@ -1508,9 +1527,7 @@ def _handle_text_message(session: Session, message: dict[str, Any]) -> None:
                 except ValueError as exc:
                     _send_message(chat_id, html.escape(str(exc)))
                     return
-                _finish_completion_in_chat(
-                    session, req_id=req_id, tg_user_id=tg_user_id, chat_id=chat_id, user_obj=user_obj, draft=draft,
-                )
+                _prompt_complete_step(session, chat_id, tg_user_id, req_id, "result", draft, request_kind=kind)
             return
         if kind == "issue_setup":
             if wiz.step == "soc_name":
@@ -1533,9 +1550,7 @@ def _handle_text_message(session: Session, message: dict[str, Any]) -> None:
                 except ValueError as exc:
                     _send_message(chat_id, html.escape(str(exc)))
                     return
-                _finish_completion_in_chat(
-                    session, req_id=req_id, tg_user_id=tg_user_id, chat_id=chat_id, user_obj=user_obj, draft=draft,
-                )
+                _prompt_complete_step(session, chat_id, tg_user_id, req_id, "result", draft, request_kind=kind)
             return
 
         if wiz.step == "soc_name":
@@ -1558,9 +1573,7 @@ def _handle_text_message(session: Session, message: dict[str, Any]) -> None:
             except ValueError as exc:
                 _send_message(chat_id, html.escape(str(exc)))
                 return
-            _finish_completion_in_chat(
-                session, req_id=req_id, tg_user_id=tg_user_id, chat_id=chat_id, user_obj=user_obj, draft=draft,
-            )
+            _prompt_complete_step(session, chat_id, tg_user_id, req_id, "result", draft, request_kind=kind)
         return
 
     if wiz.flow == "cancel" and wiz.target_request_id is not None:

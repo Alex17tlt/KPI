@@ -183,11 +183,20 @@ def test_full_wizard_create_take_complete_with_new_soc(bot_env):
 
     bot.handle_update(_msg(999, "240,50", username="operator"), db=db)
     db.refresh(req)
+    assert req.status == "in_progress"
+    wiz = db.get(FarmRequestTgSession, "999")
+    assert wiz is not None and wiz.step == "result"
+
+    bot.handle_update(_msg(999, "Кабинеты 1001-1004 на New King Soc", username="operator"), db=db)
+    db.refresh(req)
     assert req.status == "done"
     assert req.cost == pytest.approx(240.5)
     assert req.completion_data_json["soc_name"] == "New King Soc"
     assert req.completion_data_json["ad_account_ids"] == "1001, 1002, 1003, 1004"
+    assert req.completion_data_json["result"] == "Кабинеты 1001-1004 на New King Soc"
     assert req.resolved_at is not None
+    requester_texts = [p.get("text") or "" for m, p in calls if m == "sendMessage" and p.get("chat_id") == "111"]
+    assert any("Результат по заявке" in text and "Кабинеты 1001-1004 на New King Soc" in text for text in requester_texts)
 
     edited = [p for m, p in calls if m == "editMessageText"]
     assert len(edited) >= 4
@@ -483,7 +492,13 @@ def test_sasha_unban_placeholder_and_setup_to_account_flow(bot_env, monkeypatch)
     assert wiz_op is not None and wiz_op.step == "soc_names"
     bot.handle_update(_msg(888, "King Sasha 1", username="sasha"), db=db)
     db.refresh(soc_req)
+    assert soc_req.status == "in_progress"
+    wiz_op = db.get(FarmRequestTgSession, "888")
+    assert wiz_op is not None and wiz_op.step == "result"
+    bot.handle_update(_msg(888, "Выдан соц King Sasha 1", username="sasha"), db=db)
+    db.refresh(soc_req)
     assert soc_req.status == "done"
+    assert soc_req.completion_data_json["result"] == "Выдан соц King Sasha 1"
     soc = db.query(FarmSocialAccount).one()
     assert soc.name == "King Sasha 1"
     assert db.query(FarmAdAccount).count() == 0
@@ -508,6 +523,7 @@ def test_sasha_unban_placeholder_and_setup_to_account_flow(bot_env, monkeypatch)
     bot.handle_update(_msg(888, "King Setup", username="sasha"), db=db)
     bot.handle_update(_msg(888, "BM-777", username="sasha"), db=db)
     bot.handle_update(_msg(888, "act100, act101", username="sasha"), db=db)
+    bot.handle_update(_msg(888, "Сетап King Setup / BM-777 / act100, act101", username="sasha"), db=db)
     db.refresh(setup_req)
     assert setup_req.status == "done"
     assert setup_req.completion_data_json["bm_id"] == "BM-777"
@@ -527,6 +543,7 @@ def test_sasha_unban_placeholder_and_setup_to_account_flow(bot_env, monkeypatch)
     bot.handle_update(_cb(888, f"dr:take:{bm_req.id}", username="sasha"), db=db)
     bot.handle_update(_cb(888, f"dr:done:{bm_req.id}", username="sasha"), db=db)
     bot.handle_update(_msg(888, "BM-555", username="sasha"), db=db)
+    bot.handle_update(_msg(888, "BM-555 для King Sasha 1", username="sasha"), db=db)
     db.refresh(bm_req)
     db.refresh(soc)
     assert bm_req.status == "done"
@@ -556,6 +573,7 @@ def test_sasha_unban_placeholder_and_setup_to_account_flow(bot_env, monkeypatch)
     wiz_op = db.get(FarmRequestTgSession, "888")
     assert wiz_op is not None and wiz_op.step == "ad_account_ids"
     bot.handle_update(_msg(888, "act200", username="sasha"), db=db)
+    bot.handle_update(_msg(888, "Кабинет act200", username="sasha"), db=db)
 
     db.refresh(acct_req)
     assert acct_req.status == "done"
@@ -576,6 +594,7 @@ def test_sasha_unban_placeholder_and_setup_to_account_flow(bot_env, monkeypatch)
     bot.handle_update(_cb(888, f"dr:take:{fp_req.id}", username="sasha"), db=db)
     bot.handle_update(_cb(888, f"dr:done:{fp_req.id}", username="sasha"), db=db)
     bot.handle_update(_msg(888, "FP-Main", username="sasha"), db=db)
+    bot.handle_update(_msg(888, "Фан пейдж FP-Main", username="sasha"), db=db)
     db.refresh(fp_req)
     assert fp_req.status == "done"
     assert fp_req.completion_data_json["fan_page_ids"] == ["FP-Main"]
