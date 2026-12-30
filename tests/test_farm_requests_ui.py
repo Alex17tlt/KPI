@@ -619,10 +619,12 @@ def test_manual_ad_account_card_edit_and_readonly_shares(dept_ui_env, monkeypatc
     monkeypatch.setattr(ecards_sync, "pull_card_spend", fake_pull)
     _login(client)
 
-    # Farm tab shows inline edit form for authenticated user.
+    # Farm tab shows full card text with pencil edit toggle and hidden edit form for authenticated user.
     r_page = client.get("/requests?tab=farm&req_from=2026-12-01&req_to=2026-12-31")
     assert r_page.status_code == 200
-    assert f'/requests/ad-accounts/{acct.id}/card' in r_page.text
+    assert 'req-card-edit-btn' in r_page.text
+    assert f'action="/requests/ad-accounts/{acct.id}/card" class="req-card-form" hidden' in r_page.text
+    assert '>Сохранить</button>' not in r_page.text
 
     # Invalid card rejected without saving.
     r_bad = client.post(

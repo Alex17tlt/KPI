@@ -473,12 +473,32 @@
                 <td class="req-nowrap"><b>{{ a.account_id }}</b></td>
                 <td class="req-nowrap">
                   {% if not shared and not personal %}
-                  <form method="post" action="/requests/ad-accounts/{{ a.id }}/card" class="row" style="gap: 4px; flex-wrap: nowrap;">
-                    <input type="hidden" name="next_url" value="{{ dq_url() }}">
-                    <input type="text" name="card_number" value="{{ a.card_number }}" placeholder="13–19 цифр" inputmode="numeric" aria-label="Номер карты для {{ a.account_id }}" style="width: 17ch; min-width: 14ch;">
-                    <button type="submit" class="btn" title="Сохранить номер карты">Сохранить</button>
-                  </form>
-                  {% else %}{{ a.card_number or '—' }}{% endif %}
+                  <div class="req-card-cell" data-card-cell>
+                    <div class="req-card-view">
+                      <span class="req-card-num{{ ' muted' if not a.card_number }}">{{ a.card_number or '—' }}</span>
+                      <button type="button" class="req-card-icon-btn req-card-edit-btn" title="Редактировать номер карты" aria-label="Редактировать номер карты для {{ a.account_id }}">
+                        <svg viewBox="0 0 16 16" width="13" height="13" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                          <path d="M11.5 2.5a1.4 1.4 0 0 1 2 2L5.2 12.8 2 14l1.2-3.2Z"/>
+                          <path d="m10 4 2 2"/>
+                        </svg>
+                      </button>
+                    </div>
+                    <form method="post" action="/requests/ad-accounts/{{ a.id }}/card" class="req-card-form" hidden>
+                      <input type="hidden" name="next_url" value="{{ dq_url() }}">
+                      <input type="text" name="card_number" value="{{ a.card_number }}" data-orig="{{ a.card_number }}" placeholder="13–19 цифр" inputmode="numeric" aria-label="Номер карты для {{ a.account_id }}">
+                      <button type="submit" class="req-card-icon-btn is-save" title="Сохранить номер карты" aria-label="Сохранить номер карты для {{ a.account_id }}">
+                        <svg viewBox="0 0 16 16" width="13" height="13" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                          <path d="m3 8.5 3.2 3.2L13 5"/>
+                        </svg>
+                      </button>
+                      <button type="button" class="req-card-icon-btn req-card-cancel-btn" title="Отмена" aria-label="Отменить редактирование номера карты для {{ a.account_id }}">
+                        <svg viewBox="0 0 16 16" width="13" height="13" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                          <path d="M4 4l8 8M12 4l-8 8"/>
+                        </svg>
+                      </button>
+                    </form>
+                  </div>
+                  {% else %}<span class="req-card-num{{ ' muted' if not a.card_number }}">{{ a.card_number or '—' }}</span>{% endif %}
                 </td>
                 <td class="num req-nowrap">
                   {{ a.card_spend_label }}

@@ -929,5 +929,45 @@
     });
   });
 
+  // ── inline card number edit toggle in farm ad accounts table ──────────────
+  function setCardEditing(cell, editing) {
+    var view = cell.querySelector('.req-card-view');
+    var form = cell.querySelector('.req-card-form');
+    if (!view || !form) return;
+    var input = form.querySelector('input[name="card_number"]');
+    view.hidden = editing;
+    form.hidden = !editing;
+    if (editing && input) {
+      input.focus();
+      input.select();
+    } else if (!editing) {
+      if (input && input.dataset.orig !== undefined) input.value = input.dataset.orig;
+      var editBtn = view.querySelector('.req-card-edit-btn');
+      if (editBtn) editBtn.focus();
+    }
+  }
+
+  document.addEventListener('click', function (e) {
+    var editBtn = e.target.closest && e.target.closest('.req-card-edit-btn');
+    if (editBtn) {
+      var cell = editBtn.closest('[data-card-cell]');
+      if (cell) setCardEditing(cell, true);
+      return;
+    }
+    var cancelBtn = e.target.closest && e.target.closest('.req-card-cancel-btn');
+    if (cancelBtn) {
+      var cell2 = cancelBtn.closest('[data-card-cell]');
+      if (cell2) setCardEditing(cell2, false);
+    }
+  });
+
+  document.addEventListener('keydown', function (e) {
+    if (e.key !== 'Escape') return;
+    var form = e.target && e.target.closest && e.target.closest('.req-card-form');
+    if (!form || form.hidden) return;
+    var cell = form.closest('[data-card-cell]');
+    if (cell) setCardEditing(cell, false);
+  });
+
   initAll(document);
 })();

@@ -1577,6 +1577,51 @@ textarea.vauto { width: 100%; min-height: 38px; resize: none; overflow: hidden; 
 .req-table { width: 100%; font-size: 12.5px; }
 .req-table th, .req-table td { padding: 8px 10px; }
 .req-nowrap { white-space: nowrap; }
+.req-card-cell { display: inline-flex; align-items: center; }
+.req-card-view, .req-card-form { display: inline-flex; align-items: center; gap: 4px; flex-wrap: nowrap; }
+.req-card-view[hidden], .req-card-form[hidden] { display: none; }
+.req-card-num {
+  font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+  font-size: 12.5px;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+.req-card-form input[name="card_number"] {
+  font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+  font-size: 12.5px;
+  font-variant-numeric: tabular-nums;
+  width: 24ch;
+  min-width: 22ch;
+  padding: 4px 8px;
+}
+.req-card-icon-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 26px;
+  height: 26px;
+  padding: 0;
+  flex: none;
+  border: 1px solid transparent;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--muted);
+  cursor: pointer;
+}
+.req-card-icon-btn:hover, .req-card-icon-btn:focus-visible {
+  background: var(--neutral-bg);
+  border-color: var(--line);
+  color: var(--text);
+}
+.req-card-icon-btn.is-save {
+  color: var(--good);
+  border-color: var(--good-line);
+  background: var(--good-bg);
+}
+.req-card-icon-btn.is-save:hover, .req-card-icon-btn.is-save:focus-visible {
+  color: var(--good);
+  border-color: var(--good);
+}
 .req-text-cell { min-width: 200px; max-width: 420px; color: var(--text-2); }
 .req-unresolved-table .req-text-cell { min-width: 0; max-width: none; }
 .req-breakdowns { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: var(--sp-5); }
