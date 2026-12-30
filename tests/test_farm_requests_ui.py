@@ -347,7 +347,7 @@ def test_farmer_filter_lifecycle_and_ad_accounts_ledger(dept_ui_env, monkeypatch
     assert "SASHA-777" in r.text
     assert "4242424242424242" in r.text
     assert "$26.24" in r.text
-    assert "Спенд по картам (eCards)" in r.text
+    assert "Спенд по картам · реклама (eCards)" in r.text
     assert "<th>Карта</th>" in r.text
     assert "Спенд карта" in r.text
     assert "BM-888" in r.text

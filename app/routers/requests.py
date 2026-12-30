@@ -300,6 +300,8 @@ def requests_ecards_sync(
         parts.append(f"не найдено: {res['cards_missing']}")
     if res["cards_failed"]:
         parts.append(f"ошибок: {res['cards_failed']}")
+    if res.get("excluded_ops"):
+        parts.append(f"исключено не-рекламных операций: {res['excluded_ops']} (${res['excluded_spend']:g})")
     request.session["ecards_sync_msg"] = "eCards: " + ", ".join(parts) + "."
     return RedirectResponse(safe_next, status_code=303)
 
