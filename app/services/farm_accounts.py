@@ -221,8 +221,20 @@ def record_issued_assets(
     else:
         account_ids = parse_ad_account_ids(d_data.get("ad_account_ids") or "")
 
+    card_map: dict[str, str] = {}
+    raw_cards = d_data.get("ad_account_cards")
+    if isinstance(raw_cards, list):
+        for item in raw_cards:
+            if not isinstance(item, dict):
+                continue
+            aid = normalize_account_id(item.get("account_id"))
+            card = str(item.get("card_number") or "").strip()[:64]
+            if aid and card:
+                card_map[aid.lower()] = card
+
     created_or_updated: list[FarmAdAccount] = []
     for ext_id in account_ids:
+        card_number = card_map.get(ext_id.lower(), "")
         acct = find_ad_account_by_id(db, ext_id)
         if acct is None:
             acct = FarmAdAccount(
@@ -231,6 +243,7 @@ def record_issued_assets(
                 social_account_id=social.id if social is not None else None,
                 social_name=soc_name[:300],
                 bm_id=bm_id[:120],
+                card_number=card_number,
                 requester_tg_id=str(req.requester_tg_id or "")[:32],
                 requester_name=str(req.requester_name or "")[:200],
                 requester_tag=str(req.tag or "")[:120],
@@ -256,6 +269,8 @@ def record_issued_assets(
                 acct.social_name = soc_name[:300]
             if bm_id and not acct.bm_id:
                 acct.bm_id = bm_id[:120]
+            if card_number:
+                acct.card_number = card_number
             if req.requester_tg_id and not acct.requester_tg_id:
                 acct.requester_tg_id = str(req.requester_tg_id)[:32]
             if req.requester_name and not acct.requester_name:

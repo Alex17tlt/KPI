@@ -222,6 +222,21 @@ def bootstrap(db: Session) -> None:
         if farm_cols and "request_kind" not in farm_cols:
             db.execute(text("ALTER TABLE farm_requests ADD COLUMN request_kind VARCHAR(30) NOT NULL DEFAULT ''"))
             log.info("Добавлена колонка request_kind в farm_requests")
+        acct_cols = {row[1] for row in db.execute(text("PRAGMA table_info(farm_ad_accounts)"))}
+        if acct_cols and "card_number" not in acct_cols:
+            db.execute(text("ALTER TABLE farm_ad_accounts ADD COLUMN card_number VARCHAR(64) NOT NULL DEFAULT ''"))
+            db.execute(text("CREATE INDEX IF NOT EXISTS ix_farm_ad_accounts_card_number ON farm_ad_accounts (card_number)"))
+            log.info("Добавлена колонка card_number в farm_ad_accounts")
+        if acct_cols:
+            for col, ddl in (
+                ("card_spend", "ALTER TABLE farm_ad_accounts ADD COLUMN card_spend FLOAT"),
+                ("card_spend_currency", "ALTER TABLE farm_ad_accounts ADD COLUMN card_spend_currency VARCHAR(16) NOT NULL DEFAULT '$'"),
+                ("card_spend_synced_at", "ALTER TABLE farm_ad_accounts ADD COLUMN card_spend_synced_at FLOAT"),
+                ("ecards_card_id", "ALTER TABLE farm_ad_accounts ADD COLUMN ecards_card_id INTEGER"),
+            ):
+                if col not in acct_cols:
+                    db.execute(text(ddl))
+                    log.info("Добавлена колонка %s в farm_ad_accounts", col)
         db.commit()
         _rewrite_legacy_farm_queue_keys(db)
     except Exception as e:

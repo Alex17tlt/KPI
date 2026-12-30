@@ -456,6 +456,7 @@ class FarmAdAccount(Base):
     )
     social_name: Mapped[str] = mapped_column(String(300), default="")
     bm_id: Mapped[str] = mapped_column(String(120), default="")
+    card_number: Mapped[str] = mapped_column(String(64), default="", index=True)
 
     requester_tg_id: Mapped[str] = mapped_column(String(32), index=True, default="")
     requester_name: Mapped[str] = mapped_column(String(200), default="")
@@ -469,6 +470,11 @@ class FarmAdAccount(Base):
     farm_spend: Mapped[float | None] = mapped_column(Float, nullable=True)  # Спенд фарм
     spend_currency: Mapped[str] = mapped_column(String(16), default="$")
     spend_synced_at: Mapped[float | None] = mapped_column(Float, nullable=True)
+
+    card_spend: Mapped[float | None] = mapped_column(Float, nullable=True)  # Спенд по карте (eCards API)
+    card_spend_currency: Mapped[str] = mapped_column(String(16), default="$")
+    card_spend_synced_at: Mapped[float | None] = mapped_column(Float, nullable=True)
+    ecards_card_id: Mapped[int | None] = mapped_column(Integer, nullable=True)
 
     nocodb_record_id: Mapped[str | None] = mapped_column(String(64), nullable=True, index=True)
     nocodb_sync_status: Mapped[str] = mapped_column(String(20), index=True, default="skipped")  # pending | synced | failed | skipped

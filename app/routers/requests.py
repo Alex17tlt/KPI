@@ -23,6 +23,7 @@ from app.security import (
     requests_url_without_invite,
     set_requests_guest_cookie,
 )
+from app.services import ecards_sync
 from app.services.farm_requests_stats import build_farm_requests_view
 from app.services.requests_analysis import AnalysisError, find_analysis, run_analysis
 from app.services.slack_requests import build_requests_view
@@ -171,6 +172,7 @@ def requests_overview(
         "share_links": [],
         "share_base_url": settings.BASE_URL,
         "created_share_url": request.session.pop("created_share_url", None) if full_access else None,
+        "ecards_sync_msg": request.session.pop("ecards_sync_msg", None) if full_access else None,
     }
     if active_tab == "buying":
         requests_view = _requests_view(
@@ -274,6 +276,32 @@ def requests_analyze(
         return _analysis_fragment(request, requests_view, analysis)
     except AnalysisError as e:
         return _analysis_fragment(request, requests_view, analysis, error=str(e), status_code=502)
+
+
+@router.post("/requests/ecards/sync")
+def requests_ecards_sync(
+    request: Request,
+    next_url: str = Form("/requests?tab=farm"),
+    user: User | None = Depends(optional_user),
+    db: Session = Depends(get_db),
+):
+    denied = _ensure_requests_access(request, user, as_page=False)
+    if denied is not None:
+        return denied
+    if not _has_full_requests_access(user):
+        raise Forbidden()
+    safe_next = next_url if (next_url or "").startswith("/requests") else "/requests?tab=farm"
+    if not ecards_sync.enabled():
+        request.session["ecards_sync_msg"] = "eCards API не настроен (укажите ECARDS_API_KEY в .env)."
+        return RedirectResponse(safe_next, status_code=303)
+    res = ecards_sync.pull_card_spend(db)
+    parts = [f"проверено карт: {res['cards_checked']}", f"обновлено: {res['cards_updated']}"]
+    if res["cards_missing"]:
+        parts.append(f"не найдено: {res['cards_missing']}")
+    if res["cards_failed"]:
+        parts.append(f"ошибок: {res['cards_failed']}")
+    request.session["ecards_sync_msg"] = "eCards: " + ", ".join(parts) + "."
+    return RedirectResponse(safe_next, status_code=303)
 
 
 @router.get("/requests/panel")

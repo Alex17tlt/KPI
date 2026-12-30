@@ -76,6 +76,13 @@ class Settings:
     NOCODB_PUSH_ENABLED: bool = _bool("NOCODB_PUSH_ENABLED", False)
     NOCODB_SYNC_INTERVAL_SECONDS: int = int(os.getenv("NOCODB_SYNC_INTERVAL_SECONDS", "300"))
 
+    # eCards external API for pulling net spend per card attached to FarmAdAccount rows.
+    ECARDS_API_KEY: str = os.getenv("ECARDS_API_KEY", "").strip()
+    ECARDS_BASE_URL: str = os.getenv(
+        "ECARDS_BASE_URL", "https://ecardsnew.cab/api/modern/api-external/v1"
+    ).strip().rstrip("/")
+    ECARDS_SYNC_INTERVAL_SECONDS: int = int(os.getenv("ECARDS_SYNC_INTERVAL_SECONDS", "300"))
+
     SLACK_BOT_TOKEN: str = os.getenv("SLACK_BOT_TOKEN", "").strip()
     SLACK_APP_TOKEN: str = os.getenv("SLACK_APP_TOKEN", "").strip()
     # Invite secret for viewing /requests without a KPI account. Empty disables guest access.

@@ -11,7 +11,7 @@ from sqlalchemy.orm import Session
 from app.config import settings
 from app.engine.calendar import last_date, local_date, tz, utcnow
 from app.models import FarmAdAccount, FarmRequest
-from app.services import nocodb_sync
+from app.services import ecards_sync, nocodb_sync
 from app.services.farm_requests_fields import (
     CONSUMABLE_TYPES,
     PRIORITIES,
@@ -21,6 +21,7 @@ from app.services.farm_requests_fields import (
     bm_display,
     consumable_label,
     format_cost,
+    parse_ad_account_cards,
     priority_label,
     request_kind_label,
     soc_display,
@@ -92,8 +93,12 @@ def _operator_options(db: Session, queue_key: str) -> list[tuple[str, str]]:
 
 def _acct_chip(acct: FarmAdAccount, *, personal_view: bool = False) -> dict[str, Any]:
     cur = acct.spend_currency or settings.FARM_REQUESTS_COST_CURRENCY
+    card_cur = acct.card_spend_currency or cur
     chip: dict[str, Any] = {
         "account_id": acct.account_id,
+        "card_number": acct.card_number or "",
+        "card_spend": acct.card_spend,
+        "card_spend_label": format_cost(acct.card_spend, card_cur) if acct.card_spend is not None else "",
         "status": acct.status,
         "status_label": ad_account_status_label(acct.status),
         "nocodb_raw_status": "" if personal_view else (acct.nocodb_raw_status or ""),
@@ -152,6 +157,7 @@ def _row_view(
         "tz_currency": (c_data.get("tz_currency") or "").strip(),
         "soc_name": (d_data.get("soc_name") or d_data.get("soc_names_text") or "").strip(),
         "ad_account_ids": (d_data.get("ad_account_ids") or "").strip(),
+        "ad_account_cards": parse_ad_account_cards(d_data.get("ad_account_cards")),
         "fan_page_ids": (
             str(d_data.get("fan_page_ids_text") or "").strip()
             or ", ".join(str(x) for x in (d_data.get("fan_page_ids") or []) if str(x).strip())
@@ -265,6 +271,7 @@ def _build_ad_accounts_view(
         like = f"%{clean_q.lower()}%"
         search_cols = [
             func.lower(FarmAdAccount.account_id).like(like),
+            func.lower(FarmAdAccount.card_number).like(like),
             func.lower(FarmAdAccount.social_name).like(like),
             func.lower(FarmAdAccount.bm_id).like(like),
         ]
@@ -279,6 +286,14 @@ def _build_ad_accounts_view(
 
     total_spend_vals = [float(r.spend) for r in rows if r.spend is not None]
     farm_spend_vals = [] if personal_view else [float(r.farm_spend) for r in rows if r.farm_spend is not None]
+    # Deduplicate by card_number so a card shared across multiple ad accounts is counted once.
+    card_spend_by_number: dict[str, float] = {}
+    for r in rows:
+        if r.card_spend is None:
+            continue
+        card_key = (r.card_number or "").strip() or f"_acct:{r.id}"
+        if card_key not in card_spend_by_number:
+            card_spend_by_number[card_key] = float(r.card_spend)
     active_count = sum(1 for r in rows if r.status == "active")
     banned_count = sum(1 for r in rows if r.status == "banned")
     unban_count = sum(1 for r in rows if r.status == "unban_requested")
@@ -288,9 +303,14 @@ def _build_ad_accounts_view(
     items = []
     for a in rows[:100]:
         cur = a.spend_currency or currency
+        card_cur = a.card_spend_currency or cur
         item: dict[str, Any] = {
             "id": a.id,
             "account_id": a.account_id,
+            "card_number": a.card_number or "",
+            "card_spend": a.card_spend,
+            "card_spend_label": format_cost(a.card_spend, card_cur) if a.card_spend is not None else "—",
+            "card_spend_synced_label": _fmt_ts(a.card_spend_synced_at, zone),
             "request_id": a.request_id,
             "social_name": a.social_name or "—",
             "bm_id": a.bm_id or "—",
@@ -316,6 +336,7 @@ def _build_ad_accounts_view(
 
     total_spend = round(sum(total_spend_vals), 2) if total_spend_vals else None
     total_farm_spend = round(sum(farm_spend_vals), 2) if farm_spend_vals else None
+    total_card_spend = round(sum(card_spend_by_number.values()), 2) if card_spend_by_number else None
     result: dict[str, Any] = {
         "total": len(rows),
         "active_count": active_count,
@@ -323,6 +344,8 @@ def _build_ad_accounts_view(
         "unban_count": unban_count,
         "total_spend": total_spend,
         "total_spend_label": format_cost(total_spend, currency) if total_spend is not None else "—",
+        "total_card_spend": total_card_spend,
+        "total_card_spend_label": format_cost(total_card_spend, currency) if total_card_spend is not None else "—",
         "rows": items,
     }
     if not personal_view:
@@ -333,6 +356,7 @@ def _build_ad_accounts_view(
             "total_farm_spend_label": format_cost(total_farm_spend, currency) if total_farm_spend is not None else "—",
             "nocodb_enabled": nocodb_sync.enabled(),
             "nocodb_push_enabled": nocodb_sync.push_enabled(),
+            "ecards_enabled": ecards_sync.enabled(),
         })
     return result
 

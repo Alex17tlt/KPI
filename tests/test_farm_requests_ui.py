@@ -316,6 +316,10 @@ def test_farmer_filter_lifecycle_and_ad_accounts_ledger(dept_ui_env, monkeypatch
         request_id=sasha_req.id,
         social_name="Sasha King",
         bm_id="BM-888",
+        card_number="4242424242424242",
+        card_spend=26.24,
+        card_spend_currency="$",
+        card_spend_synced_at=t_sasha + 950,
         requester_tg_id="20",
         requester_name="Баер С",
         requester_tag="gamma",
@@ -341,15 +345,24 @@ def test_farmer_filter_lifecycle_and_ad_accounts_ledger(dept_ui_env, monkeypatch
     assert "Выдача · сетап" in r.text
     assert "Реестр рекламных кабинетов" in r.text
     assert "SASHA-777" in r.text
+    assert "4242424242424242" in r.text
+    assert "$26.24" in r.text
+    assert "Спенд по картам (eCards)" in r.text
+    assert "<th>Карта</th>" in r.text
+    assert "Спенд карта" in r.text
     assert "BM-888" in r.text
     assert "$321.5" in r.text
     assert "$45" in r.text
 
-    # Filter by farmer (Sasha) + account search
+    # Filter by farmer (Sasha) + account search (also matches card number)
     r_op = client.get("/requests?tab=farm&req_from=2026-12-01&req_to=2026-12-31&dr_op=88&dr_kind=issue_setup&dr_acct_q=777")
     assert r_op.status_code == 200
     assert "SASHA-777" in r_op.text
     assert "Soc Alpha" not in r_op.text
+    r_card = client.get("/requests?tab=farm&req_from=2026-12-01&req_to=2026-12-31&dr_acct_q=42424242")
+    assert r_card.status_code == 200
+    assert "SASHA-777" in r_card.text
+    assert "4242424242424242" in r_card.text
 
     # Magic link view also renders the ledger and filters
     r_create = client.post(
@@ -404,7 +417,7 @@ def test_personal_share_link_scopes_data_and_hides_internal_fields(dept_ui_env):
     s.add_all([
         FarmAdAccount(
             account_id="ACT-ALICE-1", request_id=req_a.id,
-            social_name="Alice King", bm_id="BM-ALICE",
+            social_name="Alice King", bm_id="BM-ALICE", card_number="5111222233334444",
             requester_tg_id="101", requester_name="Alice", requester_tag="alice-tag",
             operator_tg_id="99", operator_name="Егор",
             status="active", spend=500.25, farm_spend=77.77, spend_currency="$",
@@ -467,6 +480,8 @@ def test_personal_share_link_scopes_data_and_hides_internal_fields(dept_ui_env):
     assert r_own.status_code == 200
     own_body = r_own.text
     assert "ACT-ALICE-1" in own_body
+    assert "5111222233334444" in own_body
+    assert "<th>Карта</th>" in own_body
     assert "Alice King" in own_body
     assert "BM-ALICE" in own_body
     assert "$42.5" in own_body
@@ -483,4 +498,49 @@ def test_personal_share_link_scopes_data_and_hides_internal_fields(dept_ui_env):
     assert "ACT-BOB-9" not in r_panel.text
     assert "Спенд фарм" not in r_panel.text
     assert "По фармерам" not in r_panel.text
+
+
+def test_ecards_sync_button_and_shared_card_total_dedup(dept_ui_env, monkeypatch):
+    from app.models import FarmAdAccount
+    from app.services import ecards_sync
+
+    client, s, _dept = dept_ui_env
+    monkeypatch.setattr(settings, "ECARDS_API_KEY", "test-key")
+    s.add_all([
+        FarmAdAccount(
+            account_id="SH-1", card_number="5177467468580904", card_spend=26.24, card_spend_currency="$",
+            requester_tg_id="1", requester_tag="t1", issued_at=100.0, updated_at=100.0,
+        ),
+        FarmAdAccount(
+            account_id="SH-2", card_number="5177467468580904", card_spend=26.24, card_spend_currency="$",
+            requester_tg_id="1", requester_tag="t1", issued_at=101.0, updated_at=101.0,
+        ),
+    ])
+    s.commit()
+
+    # Shared card must be counted once ($26.24, not $52.48) in total_card_spend.
+    view = drs.build_farm_requests_view(s, queue_key="farm_requests", period="month", ref_date="2026-12")
+    assert view["ad_accounts_view"]["total_card_spend"] == pytest.approx(26.24)
+    assert view["ad_accounts_view"]["total_card_spend_label"] == "$26.24"
+
+    called = {"ok": False}
+
+    def fake_pull(_db):
+        called["ok"] = True
+        return {"cards_checked": 1, "cards_updated": 1, "cards_missing": 0, "cards_failed": 0, "accounts_updated": 2}
+
+    monkeypatch.setattr(ecards_sync, "pull_card_spend", fake_pull)
+    _login(client)
+    r_page = client.get("/requests?tab=farm&req_from=2026-12-01&req_to=2026-12-31")
+    assert r_page.status_code == 200
+    assert "Обновить спенд карт (eCards)" in r_page.text
+
+    r_sync = client.post(
+        "/requests/ecards/sync",
+        data={"next_url": "/requests?tab=farm&req_from=2026-12-01&req_to=2026-12-31"},
+        follow_redirects=True,
+    )
+    assert r_sync.status_code == 200
+    assert called["ok"] is True
+    assert "eCards: проверено карт: 1, обновлено: 1." in r_sync.text
 

@@ -246,3 +246,62 @@ def test_backfill_idempotent_and_bootstrap_migration():
     assert db.query(FarmAdAccount).count() == 2
     db.close()
     eng.dispose()
+
+
+def test_bootstrap_adds_card_number_to_legacy_farm_ad_accounts():
+    eng = create_engine("sqlite://", connect_args={"check_same_thread": False}, poolclass=StaticPool)
+    with eng.connect() as conn:
+        conn.execute(text("""
+            CREATE TABLE farm_ad_accounts (
+                id INTEGER PRIMARY KEY,
+                account_id VARCHAR(120) NOT NULL UNIQUE,
+                request_id INTEGER,
+                social_account_id INTEGER,
+                social_name VARCHAR(300) NOT NULL DEFAULT '',
+                bm_id VARCHAR(120) NOT NULL DEFAULT '',
+                requester_tg_id VARCHAR(32) NOT NULL DEFAULT '',
+                requester_name VARCHAR(200) NOT NULL DEFAULT '',
+                requester_tag VARCHAR(120) NOT NULL DEFAULT '',
+                operator_tg_id VARCHAR(32),
+                operator_name VARCHAR(200) NOT NULL DEFAULT '',
+                status VARCHAR(30) NOT NULL DEFAULT 'active',
+                nocodb_raw_status VARCHAR(80) NOT NULL DEFAULT '',
+                spend FLOAT,
+                farm_spend FLOAT,
+                spend_currency VARCHAR(16) NOT NULL DEFAULT '$',
+                spend_synced_at FLOAT,
+                nocodb_record_id VARCHAR(64),
+                nocodb_sync_status VARCHAR(20) NOT NULL DEFAULT 'skipped',
+                nocodb_sync_error TEXT NOT NULL DEFAULT '',
+                issued_at FLOAT NOT NULL DEFAULT 0,
+                updated_at FLOAT NOT NULL DEFAULT 0
+            )
+        """))
+        conn.execute(text("INSERT INTO farm_ad_accounts (account_id) VALUES ('OLD-1')"))
+        conn.commit()
+    Base.metadata.create_all(eng)
+    maker = sessionmaker(bind=eng)
+    db = maker()
+
+    bootstrap(db)
+    cols = {row[1] for row in db.execute(text("PRAGMA table_info(farm_ad_accounts)"))}
+    assert {
+        "card_number",
+        "card_spend",
+        "card_spend_currency",
+        "card_spend_synced_at",
+        "ecards_card_id",
+    }.issubset(cols)
+    indexes = {row[1] for row in db.execute(text("PRAGMA index_list(farm_ad_accounts)"))}
+    assert "ix_farm_ad_accounts_card_number" in indexes
+    row = db.execute(
+        text("SELECT account_id, card_number, card_spend, card_spend_currency, card_spend_synced_at, ecards_card_id FROM farm_ad_accounts")
+    ).one()
+    assert tuple(row) == ("OLD-1", "", None, "$", None, None)
+
+    # Re-running bootstrap is idempotent.
+    bootstrap(db)
+    row2 = db.execute(text("SELECT account_id, card_number, card_spend_currency FROM farm_ad_accounts")).one()
+    assert tuple(row2) == ("OLD-1", "", "$")
+    db.close()
+    eng.dispose()

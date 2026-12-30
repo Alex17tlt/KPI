@@ -56,12 +56,15 @@ def test_new_sasha_issue_kinds_validate_and_format():
     assert "Фан пейдж" in "\n".join(f.format_completion_lines(d_fp, request_kind="issue_fan_page"))
     assert "Результат" in "\n".join(f.format_completion_lines(d_fp, request_kind="issue_fan_page"))
 
+    # Optional result field: omitting result succeeds cleanly.
+    d_soc_no_res = f.validate_sasha_completion_data({"soc_names": "King A"}, request_kind="issue_soc")
+    assert d_soc_no_res == {"soc_name": "King A", "soc_names": ["King A"], "soc_names_text": "King A"}
+    assert "Результат" not in "\n".join(f.format_completion_lines(d_soc_no_res, request_kind="issue_soc"))
+
     with pytest.raises(ValueError):
         f.validate_sasha_creation_data({"request_kind": "issue_bm", "tag": "t", "ad_accounts_count": 1})
     with pytest.raises(ValueError):
         f.validate_sasha_creation_data({"request_kind": "unknown", "tag": "t", "ad_accounts_count": 1})
-    with pytest.raises(ValueError):
-        f.validate_sasha_completion_data({"soc_names": "King A"}, request_kind="issue_soc")
     with pytest.raises(ValueError):
         f.validate_result_text("   ")
 
@@ -163,12 +166,16 @@ def test_validate_completion_data_and_cost_parsing():
         "cost": 1250.5,
         "result": "Кабинеты 111, 222, 333",
     }
-    with pytest.raises(ValueError):
-        f.validate_completion_data({
-            "soc_name": "King Soc 9",
-            "ad_account_ids": "111",
-            "cost": 10,
-        })
+    no_result = f.validate_completion_data({
+        "soc_name": "King Soc 9",
+        "ad_account_ids": "111",
+        "cost": 10,
+    })
+    assert no_result == {
+        "soc_name": "King Soc 9",
+        "ad_account_ids": "111",
+        "cost": 10.0,
+    }
 
 
 @pytest.mark.parametrize("bad_cost", ["", "-1", "abc", "NaN", True])
@@ -259,15 +266,69 @@ def test_validate_sasha_creation_and_completion():
     assert c_acct["bm_id"] == "BM-99"
 
     d_acct = f.validate_sasha_completion_data(
-        {"ad_account_ids": "201\n202", "result": "201, 202"},
+        {
+            "ad_account_cards": [
+                {"account_id": "#201", "card_number": "4242 4242 4242 4242"},
+                {"account_id": "202", "card_number": "5555-6666-7777-8888"},
+            ],
+        },
         request_kind="issue_account",
         creation_data=c_acct,
     )
     assert d_acct["soc_name"] == "King 1"
     assert d_acct["bm_id"] == "BM-99"
+    assert d_acct["ad_account_ids"] == "201, 202"
     assert d_acct["ad_account_ids_list"] == ["201", "202"]
+    assert d_acct["ad_account_cards"] == [
+        {"account_id": "201", "card_number": "4242424242424242"},
+        {"account_id": "202", "card_number": "5555666677778888"},
+    ]
+    assert "result" not in d_acct
+    acct_lines = "\n".join(f.format_completion_lines(d_acct, request_kind="issue_account"))
+    assert "Кабинеты и карты" in acct_lines
+    assert "201" in acct_lines and "4242424242424242" in acct_lines
+    assert "202" in acct_lines and "5555666677778888" in acct_lines
+
+    # Legacy ad_account_ids without card mapping is rejected for issue_account.
+    with pytest.raises(ValueError):
+        f.validate_sasha_completion_data({"ad_account_ids": "201, 202"}, request_kind="issue_account", creation_data=c_acct)
+    # Duplicate account IDs are rejected.
+    with pytest.raises(ValueError):
+        f.validate_sasha_completion_data(
+            {"ad_account_cards": [
+                {"account_id": "201", "card_number": "4242424242424242"},
+                {"account_id": "#201", "card_number": "5555666677778888"},
+            ]},
+            request_kind="issue_account",
+            creation_data=c_acct,
+        )
+    # issue_setup allows omitting result.
+    setup_no_res = f.validate_sasha_completion_data({"soc_name": "S", "bm_id": "BM-1", "ad_account_ids": "1"}, request_kind="issue_setup")
+    assert "result" not in setup_no_res
 
     with pytest.raises(ValueError):
         f.validate_sasha_creation_data({"request_kind": "issue_account", "tag": "t", "ad_accounts_count": 1})
-    with pytest.raises(ValueError):
-        f.validate_sasha_completion_data({"soc_name": "S", "ad_account_ids": "1"}, request_kind="issue_setup")
+
+
+def test_validate_single_ad_account_id_and_card_number():
+    assert f.validate_single_ad_account_id("  #act-101  ") == "act-101"
+    for bad_id in ("", "   ", "#", "101, 102", "101 102", "101\n102"):
+        with pytest.raises(ValueError):
+            f.validate_single_ad_account_id(bad_id)
+
+    assert f.validate_card_number("4242 4242-4242 4242") == "4242424242424242"
+    assert f.validate_card_number("1234567890123") == "1234567890123"
+    assert f.validate_card_number("1234567890123456789") == "1234567890123456789"
+    for bad_card in ("", "1234", "123456789012", "12345678901234567890", "4242abcd42424242"):
+        with pytest.raises(ValueError):
+            f.validate_card_number(bad_card)
+
+    assert f.parse_ad_account_cards([
+        {"account_id": "#A1", "card_number": "4242 4242 4242 4242"},
+        {"account_id": "a1", "card_number": "9999999999999999"},
+        {"account_id": "B2", "card_number": "5555-6666-7777-8888"},
+        "bad-entry",
+    ]) == [
+        {"account_id": "A1", "card_number": "4242424242424242"},
+        {"account_id": "B2", "card_number": "5555666677778888"},
+    ]

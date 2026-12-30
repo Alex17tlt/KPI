@@ -380,7 +380,11 @@
               <td class="req-text-cell">
                 {% if r.ad_accounts %}
                   {% for a in r.ad_accounts %}
-                    <span class="vstate {{ 'vstate-bad' if a.status == 'banned' else ('vstate-good' if a.status == 'active' else '') }}" title="{{ a.status_label }}{% if a.spend_label %} · {{ a.spend_label }}{% endif %}">{{ a.account_id }}{% if a.spend_label %} · {{ a.spend_label }}{% endif %}</span>
+                    <span class="vstate {{ 'vstate-bad' if a.status == 'banned' else ('vstate-good' if a.status == 'active' else '') }}" title="{{ a.status_label }}{% if a.card_number %} · карта {{ a.card_number }}{% endif %}{% if a.card_spend_label %} · спенд карты {{ a.card_spend_label }}{% endif %}{% if a.spend_label %} · спенд баер {{ a.spend_label }}{% endif %}">{{ a.account_id }}{% if a.card_number %} · карта {{ a.card_number }}{% if a.card_spend_label %} ({{ a.card_spend_label }}){% endif %}{% endif %}{% if a.spend_label %} · {{ a.spend_label }}{% endif %}</span>
+                  {% endfor %}
+                {% elif r.ad_account_cards %}
+                  {% for p in r.ad_account_cards %}
+                    <span class="vstate">{{ p.account_id }}{% if p.card_number %} · карта {{ p.card_number }}{% endif %}</span>
                   {% endfor %}
                 {% else %}{{ r.ad_account_ids or '—' }}{% endif %}
               </td>
@@ -409,12 +413,15 @@
           <div><b>{{ av.total }}</b><span>Всего выдано</span></div>
           <div><b>{{ av.active_count }}</b><span>Активны</span></div>
           <div><b>{{ av.banned_count }}</b><span>В бане</span></div>
+          <div><b>{{ av.total_card_spend_label }}</b><span>Спенд по картам (eCards)</span></div>
           <div><b>{{ av.total_spend_label }}</b><span>Спенд баер</span></div>
           {% if not personal %}
           <div><b>{{ av.total_farm_spend_label }}</b><span>Спенд фарм</span></div>
           <div><b>{{ av.pending_sync_count }}{% if av.failed_sync_count %} ({{ av.failed_sync_count }} ош.){% endif %}</b><span>Ожидают NocoDB</span></div>
           {% endif %}
         </div>
+
+        {% if ecards_sync_msg %}<p class="small muted">{{ ecards_sync_msg }}</p>{% endif %}
 
         <form method="get" action="{{ base }}" class="req-filters" aria-label="Поиск рекламного кабинета">
           {% if req_tab %}<input type="hidden" name="tab" value="{{ req_tab }}">{% endif %}
@@ -427,10 +434,16 @@
           {% if not personal and dv.tag %}<input type="hidden" name="dr_tag" value="{{ dv.tag }}">{% endif %}
           {% if not personal and dv.operator %}<input type="hidden" name="dr_op" value="{{ dv.operator }}">{% endif %}
           {% if dv.request_kind %}<input type="hidden" name="dr_kind" value="{{ dv.request_kind }}">{% endif %}
-          <input type="search" name="dr_acct_q" value="{{ dv.acct_q }}" placeholder="{{ 'Поиск по ID кабинета, соцу, БМ…' if personal else 'Поиск по ID кабинета, соцу, БМ, тэгу…' }}" aria-label="Поиск по ID кабинета">
+          <input type="search" name="dr_acct_q" value="{{ dv.acct_q }}" placeholder="{{ 'Поиск по ID кабинета, карте, соцу, БМ…' if personal else 'Поиск по ID кабинета, карте, соцу, БМ, тэгу…' }}" aria-label="Поиск по ID кабинета">
           <button type="submit" class="btn">Найти</button>
           {% if dv.acct_q %}<a class="btn" href="{{ dq_url(acct_q='') }}">Сбросить</a>{% endif %}
         </form>
+        {% if not shared and not personal and av.ecards_enabled %}
+        <form method="post" action="/requests/ecards/sync" class="req-filters" aria-label="Обновить спенд карт eCards">
+          <input type="hidden" name="next_url" value="{{ dq_url() }}">
+          <button type="submit" class="btn">Обновить спенд карт (eCards)</button>
+        </form>
+        {% endif %}
 
         {% if av.rows %}
         <div class="scroll">
@@ -438,6 +451,8 @@
             <thead>
               <tr>
                 <th>ID кабинета</th>
+                <th>Карта</th>
+                <th class="num">Спенд карта</th>
                 <th>Статус</th>
                 <th class="num">Спенд баер</th>
                 {% if not personal %}<th class="num">Спенд фарм</th>{% endif %}
@@ -456,6 +471,11 @@
             {% for a in av.rows %}
               <tr>
                 <td class="req-nowrap"><b>{{ a.account_id }}</b></td>
+                <td class="req-nowrap">{{ a.card_number or '—' }}</td>
+                <td class="num req-nowrap">
+                  {{ a.card_spend_label }}
+                  {% if not personal and a.card_spend_synced_label != '—' %}<div class="muted small">{{ a.card_spend_synced_label }}</div>{% endif %}
+                </td>
                 <td class="req-nowrap">
                   <span class="vstate {{ 'vstate-bad' if a.status == 'banned' else ('vstate-good' if a.status == 'active' else ('vstate-warn' if a.status == 'unban_requested' else '')) }}">{{ a.status_label }}</span>
                   {% if not personal and a.nocodb_raw_status and a.nocodb_raw_status != a.status_label %}<div class="muted small">{{ a.nocodb_raw_status }}</div>{% endif %}

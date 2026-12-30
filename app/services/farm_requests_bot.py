@@ -29,7 +29,7 @@ from app.models import (
     RequestShareLink,
 )
 from app.security import new_token
-from app.services import nocodb_sync
+from app.services import ecards_sync, nocodb_sync
 from app.services.farm_accounts import find_requester_socials, record_issued_assets
 from app.services.farm_requests_fields import (
     CONSUMABLE_TYPES,
@@ -48,13 +48,14 @@ from app.services.farm_requests_fields import (
     validate_ad_account_ids,
     validate_ad_accounts_count,
     validate_bm_id,
+    validate_card_number,
     validate_completion_data,
     validate_cost,
     validate_creation_data,
     validate_issued_values,
-    validate_result_text,
     validate_sasha_completion_data,
     validate_sasha_creation_data,
+    validate_single_ad_account_id,
     validate_soc_name,
     validate_tag,
     validate_target_bm,
@@ -68,6 +69,7 @@ _offset = 0
 _task: asyncio.Task | None = None
 _remind_task: asyncio.Task | None = None
 _nocodb_task: asyncio.Task | None = None
+_ecards_task: asyncio.Task | None = None
 
 _OPEN_STATUSES = ("new", "in_progress")
 _TERMINAL_STATUSES = ("done", "cancelled")
@@ -1098,7 +1100,7 @@ def _after_operator_saved(
 def _first_complete_step(request_kind: str | None) -> str:
     kind = str(request_kind or "").strip()
     if kind == "issue_account":
-        return "ad_account_ids"
+        return "ad_account_id"
     if kind == "issue_soc":
         return "soc_names"
     if kind == "issue_bm":
@@ -1117,50 +1119,73 @@ def _prompt_complete_step(
     draft: dict[str, Any],
     *,
     request_kind: str = "",
+    total_accounts: int | None = None,
 ) -> None:
     kind = str(request_kind or draft.get("_request_kind") or "").strip()
     if kind:
         draft["_request_kind"] = kind
-    if step == "result":
-        text = (
-            f"<b>Завершение заявки #{req_id}.</b>\n"
-            "Отправьте <b>результат для заказчика</b> одним сообщением: "
-            "что выдано (ID кабинетов, названия соцов и т.д.).\n"
-            "<i>(/cancel — прервать)</i>"
-        )
-    elif kind == "issue_account":
-        if step != "ad_account_ids":
+    if total_accounts is not None:
+        draft["_total_accounts"] = max(1, int(total_accounts))
+    if kind == "issue_account":
+        total = max(1, int(draft.get("_total_accounts") or 1))
+        pairs = draft.get("ad_account_cards") if isinstance(draft.get("ad_account_cards"), list) else []
+        idx = len(pairs) + 1
+        if step == "ad_account_id":
+            text = (
+                f"<b>Завершение заявки #{req_id} (кабинет {idx}/{total} — ID).</b>\n"
+                f"Введите <b>ID кабинета #{idx}</b>:\n"
+                "<i>(/cancel — прервать)</i>"
+            )
+        elif step == "ad_account_card":
+            cur_id = html.escape(str(draft.get("current_account_id") or ""))
+            text = (
+                f"<b>Завершение заявки #{req_id} (кабинет {idx}/{total} — карта).</b>\n"
+                f"Введите <b>номер карты</b> (13–19 цифр), привязанной к кабинету <code>{cur_id}</code>:\n"
+                "<i>(/cancel — прервать)</i>"
+            )
+        else:
             return
-        text = f"<b>Завершение заявки #{req_id} (1/2).</b>\nВведите <b>ID созданных кабинетов</b> (через запятую или с новой строки):"
     elif kind == "issue_soc":
         if step != "soc_names":
             return
-        text = f"<b>Завершение заявки #{req_id} (1/2).</b>\nВведите <b>названия выданных соцов</b> (через запятую или с новой строки):"
+        text = (
+            f"<b>Завершение заявки #{req_id}.</b>\n"
+            "Введите <b>названия выданных соцов</b> (через запятую или с новой строки):\n"
+            "<i>(/cancel — прервать)</i>"
+        )
     elif kind == "issue_bm":
         if step != "bm_ids":
             return
-        text = f"<b>Завершение заявки #{req_id} (1/2).</b>\nВведите <b>ID выданных БМ</b> (через запятую или с новой строки):"
+        text = (
+            f"<b>Завершение заявки #{req_id}.</b>\n"
+            "Введите <b>ID выданных БМ</b> (через запятую или с новой строки):\n"
+            "<i>(/cancel — прервать)</i>"
+        )
     elif kind == "issue_fan_page":
         if step != "fan_page_ids":
             return
-        text = f"<b>Завершение заявки #{req_id} (1/2).</b>\nВведите <b>названия или ID фан пейджей</b> (через запятую или с новой строки):"
+        text = (
+            f"<b>Завершение заявки #{req_id}.</b>\n"
+            "Введите <b>названия или ID фан пейджей</b> (через запятую или с новой строки):\n"
+            "<i>(/cancel — прервать)</i>"
+        )
     elif kind == "issue_setup":
         if step == "soc_name":
-            text = f"<b>Завершение заявки #{req_id} (1/4).</b>\nВведите <b>название соца</b>:\n<i>(/cancel — прервать)</i>"
+            text = f"<b>Завершение заявки #{req_id} (1/3).</b>\nВведите <b>название соца</b>:\n<i>(/cancel — прервать)</i>"
         elif step == "bm_id":
-            text = f"<b>Завершение заявки #{req_id} (2/4).</b>\nВведите <b>ID бизнес-менеджера (БМ)</b>:"
+            text = f"<b>Завершение заявки #{req_id} (2/3).</b>\nВведите <b>ID бизнес-менеджера (БМ)</b>:"
         elif step == "ad_account_ids":
-            text = f"<b>Завершение заявки #{req_id} (3/4).</b>\nВведите <b>ID созданных кабинетов</b> (через запятую или с новой строки):"
+            text = f"<b>Завершение заявки #{req_id} (3/3).</b>\nВведите <b>ID созданных кабинетов</b> (через запятую или с новой строки):"
         else:
             return
     else:
         if step == "soc_name":
-            text = f"<b>Завершение заявки #{req_id} (1/4).</b>\nВведите <b>название соца</b>:\n<i>(/cancel — прервать)</i>"
+            text = f"<b>Завершение заявки #{req_id} (1/3).</b>\nВведите <b>название соца</b>:\n<i>(/cancel — прервать)</i>"
         elif step == "ad_account_ids":
-            text = f"<b>Завершение заявки #{req_id} (2/4).</b>\nВведите <b>ID рабочих аккаунтов</b>:"
+            text = f"<b>Завершение заявки #{req_id} (2/3).</b>\nВведите <b>ID рабочих аккаунтов</b>:"
         elif step == "cost":
             cur = html.escape(settings.FARM_REQUESTS_COST_CURRENCY)
-            text = f"<b>Завершение заявки #{req_id} (3/4).</b>\nВведите <b>Cost</b> ({cur}, например 150 или 12,5):"
+            text = f"<b>Завершение заявки #{req_id} (3/3).</b>\nВведите <b>Cost</b> ({cur}, например 150 или 12,5):"
         else:
             return
     msg_id = _send_message(
@@ -1475,16 +1500,6 @@ def _handle_text_message(session: Session, message: dict[str, Any]) -> None:
             _send_message(chat_id, "Эта заявка назначена другому оператору.")
             return
         kind = str(req.request_kind or draft.get("_request_kind") or "").strip()
-        if wiz.step == "result":
-            try:
-                draft["result"] = validate_result_text(text)
-            except ValueError as exc:
-                _send_message(chat_id, html.escape(str(exc)))
-                return
-            _finish_completion_in_chat(
-                session, req_id=req_id, tg_user_id=tg_user_id, chat_id=chat_id, user_obj=user_obj, draft=draft,
-            )
-            return
         if kind == "issue_soc":
             if wiz.step == "soc_names":
                 try:
@@ -1495,7 +1510,9 @@ def _handle_text_message(session: Session, message: dict[str, Any]) -> None:
                 except ValueError as exc:
                     _send_message(chat_id, html.escape(str(exc)))
                     return
-                _prompt_complete_step(session, chat_id, tg_user_id, req_id, "result", draft, request_kind=kind)
+                _finish_completion_in_chat(
+                    session, req_id=req_id, tg_user_id=tg_user_id, chat_id=chat_id, user_obj=user_obj, draft=draft,
+                )
             return
         if kind == "issue_bm":
             if wiz.step == "bm_ids":
@@ -1507,7 +1524,9 @@ def _handle_text_message(session: Session, message: dict[str, Any]) -> None:
                 except ValueError as exc:
                     _send_message(chat_id, html.escape(str(exc)))
                     return
-                _prompt_complete_step(session, chat_id, tg_user_id, req_id, "result", draft, request_kind=kind)
+                _finish_completion_in_chat(
+                    session, req_id=req_id, tg_user_id=tg_user_id, chat_id=chat_id, user_obj=user_obj, draft=draft,
+                )
             return
         if kind == "issue_fan_page":
             if wiz.step == "fan_page_ids":
@@ -1518,16 +1537,62 @@ def _handle_text_message(session: Session, message: dict[str, Any]) -> None:
                 except ValueError as exc:
                     _send_message(chat_id, html.escape(str(exc)))
                     return
-                _prompt_complete_step(session, chat_id, tg_user_id, req_id, "result", draft, request_kind=kind)
+                _finish_completion_in_chat(
+                    session, req_id=req_id, tg_user_id=tg_user_id, chat_id=chat_id, user_obj=user_obj, draft=draft,
+                )
             return
         if kind == "issue_account":
-            if wiz.step == "ad_account_ids":
+            total = max(1, int(req.ad_accounts_count or draft.get("_total_accounts") or 1))
+            draft["_total_accounts"] = total
+            if wiz.step == "ad_account_id":
                 try:
-                    draft["ad_account_ids"] = validate_ad_account_ids(text)
+                    acct_id = validate_single_ad_account_id(text)
                 except ValueError as exc:
                     _send_message(chat_id, html.escape(str(exc)))
                     return
-                _prompt_complete_step(session, chat_id, tg_user_id, req_id, "result", draft, request_kind=kind)
+                pairs = list(draft.get("ad_account_cards") or [])
+                existing_ids = {
+                    str(p.get("account_id") or "").strip().lower()
+                    for p in pairs
+                    if isinstance(p, dict)
+                }
+                if acct_id.lower() in existing_ids:
+                    _send_message(chat_id, f"ID кабинета <b>{html.escape(acct_id)}</b> уже указан. Введите другой ID.")
+                    return
+                draft["current_account_id"] = acct_id
+                _prompt_complete_step(
+                    session, chat_id, tg_user_id, req_id, "ad_account_card", draft,
+                    request_kind=kind, total_accounts=total,
+                )
+            elif wiz.step == "ad_account_card":
+                current_id = str(draft.get("current_account_id") or "").strip()
+                if not current_id:
+                    _prompt_complete_step(
+                        session, chat_id, tg_user_id, req_id, "ad_account_id", draft,
+                        request_kind=kind, total_accounts=total,
+                    )
+                    return
+                try:
+                    card_number = validate_card_number(text)
+                except ValueError as exc:
+                    _send_message(chat_id, html.escape(str(exc)))
+                    return
+                pairs = list(draft.get("ad_account_cards") or [])
+                pairs.append({"account_id": current_id, "card_number": card_number})
+                draft["ad_account_cards"] = pairs
+                draft.pop("current_account_id", None)
+                if len(pairs) < total:
+                    _prompt_complete_step(
+                        session, chat_id, tg_user_id, req_id, "ad_account_id", draft,
+                        request_kind=kind, total_accounts=total,
+                    )
+                    return
+                ids_list = [str(p["account_id"]) for p in pairs]
+                draft["ad_account_ids"] = ", ".join(ids_list)
+                draft["ad_account_ids_list"] = ids_list
+                _finish_completion_in_chat(
+                    session, req_id=req_id, tg_user_id=tg_user_id, chat_id=chat_id, user_obj=user_obj, draft=draft,
+                )
             return
         if kind == "issue_setup":
             if wiz.step == "soc_name":
@@ -1550,7 +1615,9 @@ def _handle_text_message(session: Session, message: dict[str, Any]) -> None:
                 except ValueError as exc:
                     _send_message(chat_id, html.escape(str(exc)))
                     return
-                _prompt_complete_step(session, chat_id, tg_user_id, req_id, "result", draft, request_kind=kind)
+                _finish_completion_in_chat(
+                    session, req_id=req_id, tg_user_id=tg_user_id, chat_id=chat_id, user_obj=user_obj, draft=draft,
+                )
             return
 
         if wiz.step == "soc_name":
@@ -1573,7 +1640,9 @@ def _handle_text_message(session: Session, message: dict[str, Any]) -> None:
             except ValueError as exc:
                 _send_message(chat_id, html.escape(str(exc)))
                 return
-            _prompt_complete_step(session, chat_id, tg_user_id, req_id, "result", draft, request_kind=kind)
+            _finish_completion_in_chat(
+                session, req_id=req_id, tg_user_id=tg_user_id, chat_id=chat_id, user_obj=user_obj, draft=draft,
+            )
         return
 
     if wiz.flow == "cancel" and wiz.target_request_id is not None:
@@ -1887,6 +1956,7 @@ def _handle_callback(session: Session, cb: dict[str, Any]) -> None:
                 first_complete_step,
                 {},
                 request_kind=req.request_kind or "",
+                total_accounts=req.ad_accounts_count or 1,
             )
             return
 
@@ -2098,20 +2168,36 @@ async def _nocodb_loop() -> None:
             log.exception("NocoDB background sync failed")
 
 
+async def _ecards_loop() -> None:
+    while True:
+        interval = max(30, int(settings.ECARDS_SYNC_INTERVAL_SECONDS))
+        await asyncio.sleep(interval)
+        try:
+            def _sync() -> None:
+                with SessionLocal() as session:
+                    if ecards_sync.enabled():
+                        ecards_sync.pull_card_spend(session)
+            await asyncio.to_thread(_sync)
+        except Exception:
+            log.exception("eCards background sync failed")
+
+
 def start_polling() -> None:
-    global _task, _remind_task, _nocodb_task
+    global _task, _remind_task, _nocodb_task, _ecards_task
     if not enabled() or _task is not None:
         return
     _task = asyncio.create_task(_poll())
     _remind_task = asyncio.create_task(_remind_loop())
     if nocodb_sync.enabled() and int(settings.NOCODB_SYNC_INTERVAL_SECONDS) > 0:
         _nocodb_task = asyncio.create_task(_nocodb_loop())
+    if ecards_sync.enabled() and int(settings.ECARDS_SYNC_INTERVAL_SECONDS) > 0:
+        _ecards_task = asyncio.create_task(_ecards_loop())
     log.info("farm_requests_tg polling started")
 
 
 async def stop_polling() -> None:
-    global _task, _remind_task, _nocodb_task
-    for task in (_task, _remind_task, _nocodb_task):
+    global _task, _remind_task, _nocodb_task, _ecards_task
+    for task in (_task, _remind_task, _nocodb_task, _ecards_task):
         if task is None:
             continue
         task.cancel()
@@ -2122,3 +2208,4 @@ async def stop_polling() -> None:
     _task = None
     _remind_task = None
     _nocodb_task = None
+    _ecards_task = None

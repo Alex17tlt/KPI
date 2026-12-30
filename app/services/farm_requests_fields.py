@@ -103,6 +103,8 @@ _INT_RE = re.compile(r"^\d+$")
 _CURRENCY_SYMBOLS_RE = re.compile(r"[$€£₽¥]")
 _ACCOUNT_ID_SPLIT_RE = re.compile(r"[\s,;]+")
 _ISSUED_VALUE_SPLIT_RE = re.compile(r"[\n,;]+")
+_CARD_NUMBER_RE = re.compile(r"^\d{13,19}$")
+_CARD_STRIP_RE = re.compile(r"[\s\u00a0\-–—]+")
 _ACCOUNT_TYPE_ALIASES: dict[str, str] = {
     "автик": "avtik",
     "лог": "log",
@@ -308,6 +310,50 @@ def validate_ad_account_ids(raw: Any) -> str:
     return value
 
 
+def validate_single_ad_account_id(raw: Any) -> str:
+    """Validate one normalized ad account ID (rejecting multi-ID lists)."""
+    value = normalize_account_id(raw)
+    if not value:
+        raise ValueError("Поле «ID кабинета» обязательно для заполнения.")
+    if _ACCOUNT_ID_SPLIT_RE.search(value):
+        raise ValueError("Введите один ID кабинета за раз (без запятых, точек с запятой и пробелов).")
+    if len(value) > 120:
+        raise ValueError("Поле «ID кабинета» должно быть не длиннее 120 символов.")
+    return value
+
+
+def validate_card_number(raw: Any) -> str:
+    """Validate a full card number (13–19 digits after stripping spaces and dashes)."""
+    text = str(raw if raw is not None else "").strip()
+    if not text:
+        raise ValueError("Поле «Номер карты» обязательно для заполнения.")
+    digits = _CARD_STRIP_RE.sub("", text)
+    if not _CARD_NUMBER_RE.match(digits):
+        raise ValueError("Номер карты должен содержать от 13 до 19 цифр (можно с пробелами или дефисами).")
+    return digits
+
+
+def parse_ad_account_cards(raw: Any) -> list[dict[str, str]]:
+    """Normalize a list of `{account_id, card_number}` dicts without raising on partial historical data."""
+    if not isinstance(raw, list):
+        return []
+    seen: set[str] = set()
+    out: list[dict[str, str]] = []
+    for item in raw:
+        if not isinstance(item, dict):
+            continue
+        account_id = normalize_account_id(item.get("account_id"))
+        card_number = _CARD_STRIP_RE.sub("", str(item.get("card_number") or "").strip())
+        if not account_id:
+            continue
+        key = account_id.lower()
+        if key in seen:
+            continue
+        seen.add(key)
+        out.append({"account_id": account_id[:120], "card_number": card_number[:64]})
+    return out
+
+
 def validate_result_text(raw: Any) -> str:
     return _clean_text(raw, "Результат", required=True, max_len=3500)
 
@@ -364,13 +410,15 @@ def validate_completion_data(data: dict[str, Any]) -> dict[str, Any]:
     soc_name = validate_soc_name(data.get("soc_name"))
     ad_account_ids = validate_ad_account_ids(data.get("ad_account_ids"))
     cost = validate_cost(data.get("cost"))
-    result = validate_result_text(data.get("result"))
-    return {
+    cleaned: dict[str, Any] = {
         "soc_name": soc_name,
         "ad_account_ids": ad_account_ids,
         "cost": cost,
-        "result": result,
     }
+    raw_result = str(data.get("result") or "").strip()
+    if raw_result:
+        cleaned["result"] = validate_result_text(raw_result)
+    return cleaned
 
 
 def validate_sasha_creation_data(data: dict[str, Any]) -> dict[str, Any]:
@@ -456,33 +504,51 @@ def validate_sasha_completion_data(
         bm_id = str(data.get("bm_id") or c_data.get("bm_id") or "").strip()
         if bm_id:
             cleaned["bm_id"] = bm_id[:120]
-    elif request_kind in ("issue_setup", "issue_account"):
+    elif request_kind == "issue_setup":
         ad_account_ids = validate_ad_account_ids(data.get("ad_account_ids"))
         ids_list = parse_ad_account_ids(ad_account_ids)
-        if request_kind == "issue_setup":
-            soc_name = validate_soc_name(data.get("soc_name"))
-            bm_id = validate_bm_id(data.get("bm_id"))
-            cleaned = {
-                "soc_name": soc_name,
-                "bm_id": bm_id,
-                "ad_account_ids": ad_account_ids,
-                "ad_account_ids_list": ids_list,
-            }
-        else:
-            cleaned = {
-                "ad_account_ids": ad_account_ids,
-                "ad_account_ids_list": ids_list,
-            }
-            soc_name = str(data.get("soc_name") or c_data.get("target_soc") or "").strip()
-            if soc_name:
-                cleaned["soc_name"] = soc_name[:300]
-            bm_id = str(data.get("bm_id") or c_data.get("bm_id") or "").strip()
-            if bm_id:
-                cleaned["bm_id"] = bm_id[:120]
+        soc_name = validate_soc_name(data.get("soc_name"))
+        bm_id = validate_bm_id(data.get("bm_id"))
+        cleaned = {
+            "soc_name": soc_name,
+            "bm_id": bm_id,
+            "ad_account_ids": ad_account_ids,
+            "ad_account_ids_list": ids_list,
+        }
+    elif request_kind == "issue_account":
+        raw_cards = data.get("ad_account_cards")
+        if not isinstance(raw_cards, list) or not raw_cards:
+            raise ValueError("Укажите пары «ID кабинета — номер карты» для каждого созданного кабинета.")
+        pairs: list[dict[str, str]] = []
+        seen_ids: set[str] = set()
+        for item in raw_cards:
+            if not isinstance(item, dict):
+                raise ValueError("Некорректный формат пары «ID кабинета — номер карты».")
+            acct_id = validate_single_ad_account_id(item.get("account_id"))
+            key = acct_id.lower()
+            if key in seen_ids:
+                raise ValueError(f"ID кабинета {acct_id} указан дважды.")
+            seen_ids.add(key)
+            card_num = validate_card_number(item.get("card_number"))
+            pairs.append({"account_id": acct_id, "card_number": card_num})
+        ids_list = [p["account_id"] for p in pairs]
+        cleaned = {
+            "ad_account_ids": ", ".join(ids_list),
+            "ad_account_ids_list": ids_list,
+            "ad_account_cards": pairs,
+        }
+        soc_name = str(data.get("soc_name") or c_data.get("target_soc") or "").strip()
+        if soc_name:
+            cleaned["soc_name"] = soc_name[:300]
+        bm_id = str(data.get("bm_id") or c_data.get("bm_id") or "").strip()
+        if bm_id:
+            cleaned["bm_id"] = bm_id[:120]
     else:
         raise ValueError(f"Неизвестный тип заявки: {request_kind or '—'}.")
 
-    cleaned["result"] = validate_result_text(data.get("result"))
+    raw_result = str(data.get("result") or "").strip()
+    if raw_result:
+        cleaned["result"] = validate_result_text(raw_result)
     return cleaned
 
 
@@ -576,7 +642,14 @@ def format_completion_lines(
         bm_val = str(data.get("bm_id") or "").strip()
         if bm_val:
             lines.append(f"<b>БМ ID:</b> {esc(bm_val)}")
-        lines.append(f"<b>ID кабинетов:</b> {esc(str(data.get('ad_account_ids') or '—'))}")
+        pairs = parse_ad_account_cards(data.get("ad_account_cards"))
+        if pairs:
+            lines.append("<b>Кабинеты и карты:</b>")
+            for pair in pairs:
+                card_part = f" — карта <code>{esc(pair['card_number'])}</code>" if pair["card_number"] else ""
+                lines.append(f"• <code>{esc(pair['account_id'])}</code>{card_part}")
+        else:
+            lines.append(f"<b>ID кабинетов:</b> {esc(str(data.get('ad_account_ids') or '—'))}")
     elif kind == "issue_setup":
         lines = [
             f"<b>Название соца:</b> {esc(str(data.get('soc_name') or '—'))}",
