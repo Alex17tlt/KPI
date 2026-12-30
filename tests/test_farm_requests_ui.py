@@ -685,3 +685,120 @@ def test_manual_ad_account_card_edit_and_readonly_shares(dept_ui_env, monkeypatc
     assert cleared.card_spend is None
     assert cleared.ecards_card_id is None
 
+
+def test_inline_cost_edit_ajax_and_readonly_shares(dept_ui_env):
+    client, s, _dept = dept_ui_env
+    done_req = s.query(FarmRequest).filter(FarmRequest.status == "done", FarmRequest.tag == "alpha").one()
+    new_req = s.query(FarmRequest).filter(FarmRequest.status == "new").one()
+
+    _login(client)
+
+    # Farm tab renders pencil edit button and hidden form for done requests only.
+    r_page = client.get("/requests?tab=farm&req_from=2026-12-01&req_to=2026-12-31")
+    assert r_page.status_code == 200
+    assert "req-cost-edit-btn" in r_page.text
+    assert f'action="/requests/farm/{done_req.id}/cost" class="req-cost-form" hidden novalidate' in r_page.text
+    assert f'action="/requests/farm/{new_req.id}/cost"' not in r_page.text
+
+    # AJAX empty / invalid cost rejected with 400 JSON without mutating DB.
+    for bad in ("", "   ", "abc", "-15"):
+        r_bad = client.post(
+            f"/requests/farm/{done_req.id}/cost",
+            data={"cost": bad},
+            headers={"X-Requested-With": "fetch", "Accept": "application/json"},
+        )
+        assert r_bad.status_code == 400
+        payload = r_bad.json()
+        assert payload["ok"] is False
+        assert payload["error"]
+    s.expire_all()
+    assert s.get(FarmRequest, done_req.id).cost == pytest.approx(200.0)
+
+    # Non-done request rejected with 400 JSON.
+    r_new = client.post(
+        f"/requests/farm/{new_req.id}/cost",
+        data={"cost": "50"},
+        headers={"X-Requested-With": "fetch", "Accept": "application/json"},
+    )
+    assert r_new.status_code == 400
+    assert r_new.json()["ok"] is False
+
+    # Missing request returns 404 JSON.
+    r_missing = client.post(
+        "/requests/farm/999999/cost",
+        data={"cost": "50"},
+        headers={"X-Requested-With": "fetch", "Accept": "application/json"},
+    )
+    assert r_missing.status_code == 404
+    assert r_missing.json()["ok"] is False
+
+    # Valid AJAX update saves both req.cost and completion_data_json["cost"] and returns JSON.
+    r_ok = client.post(
+        f"/requests/farm/{done_req.id}/cost",
+        data={"cost": "$ 125,50"},
+        headers={"X-Requested-With": "fetch", "Accept": "application/json"},
+    )
+    assert r_ok.status_code == 200
+    assert r_ok.json() == {
+        "ok": True,
+        "id": done_req.id,
+        "cost": 125.5,
+        "cost_label": "$125.5",
+        "cost_input": "125.5",
+    }
+    s.expire_all()
+    updated = s.get(FarmRequest, done_req.id)
+    assert updated.cost == pytest.approx(125.5)
+    assert updated.completion_data_json["cost"] == pytest.approx(125.5)
+
+    # Stats endpoint reflects updated total ($125.5 + $50 = $175.5).
+    r_panel = client.get("/requests/panel?req_tab=farm&req_from=2026-12-01&req_to=2026-12-31")
+    assert r_panel.status_code == 200
+    assert "$175.5" in r_panel.text
+
+    # Plain form submission fallback redirects 303 and updates cost (including zero).
+    r_form = client.post(
+        f"/requests/farm/{done_req.id}/cost",
+        data={"cost": "0", "next_url": "/requests?tab=farm&req_from=2026-12-01&req_to=2026-12-31"},
+        follow_redirects=False,
+    )
+    assert r_form.status_code == 303
+    s.expire_all()
+    assert s.get(FarmRequest, done_req.id).cost == 0.0
+    assert s.get(FarmRequest, done_req.id).completion_data_json["cost"] == 0.0
+
+    # Public share link is read-only (no cost edit form).
+    r_create = client.post(
+        "/requests/share",
+        data={"queue_key": "farm_requests", "label": "RO Cost", "expires_days": "30", "next_url": "/requests?tab=farm"},
+        follow_redirects=True,
+    )
+    marker = 'value="http://localhost:8000/s/requests/'
+    token = r_create.text.split(marker, 1)[1].split('"', 1)[0]
+    client.post("/logout")
+    r_pub = client.get(f"/s/requests/{token}?req_from=2026-12-01&req_to=2026-12-31")
+    assert r_pub.status_code == 200
+    assert "/requests/farm/" not in r_pub.text
+    assert "req-cost-edit-btn" not in r_pub.text
+
+    # Unauthenticated/guest cannot POST cost edit.
+    r_unauth = client.post(
+        f"/requests/farm/{done_req.id}/cost",
+        data={"cost": "10"},
+        headers={"X-Requested-With": "fetch", "Accept": "application/json"},
+        follow_redirects=False,
+    )
+    assert r_unauth.status_code == 401
+    assert r_unauth.json()["ok"] is False
+    # Employee cannot edit cost either.
+    _login(client, "emp@x.io")
+    r_emp = client.post(
+        f"/requests/farm/{done_req.id}/cost",
+        data={"cost": "10"},
+        headers={"X-Requested-With": "fetch", "Accept": "application/json"},
+        follow_redirects=False,
+    )
+    assert r_emp.status_code == 403
+    assert r_emp.json()["ok"] is False
+
+

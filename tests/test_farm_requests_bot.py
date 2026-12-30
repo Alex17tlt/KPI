@@ -510,15 +510,28 @@ def test_sasha_unban_placeholder_and_setup_to_account_flow(bot_env, monkeypatch)
     wiz_op = db.get(FarmRequestTgSession, "888")
     assert wiz_op is not None and wiz_op.step == "soc_names"
     bot.handle_update(_msg(888, "King Sasha 1", username="sasha"), db=db)
+    # Mandatory cost step before completing issue_soc.
+    wiz_op = db.get(FarmRequestTgSession, "888")
+    assert wiz_op is not None and wiz_op.step == "cost"
+    db.refresh(soc_req)
+    assert soc_req.status == "in_progress"
+    bot.handle_update(_msg(888, "not-a-cost", username="sasha"), db=db)
+    wiz_op = db.get(FarmRequestTgSession, "888")
+    assert wiz_op is not None and wiz_op.step == "cost"
+    db.refresh(soc_req)
+    assert soc_req.status == "in_progress"
+    bot.handle_update(_msg(888, "35,5", username="sasha"), db=db)
     db.refresh(soc_req)
     assert soc_req.status == "done"
+    assert soc_req.cost == pytest.approx(35.5)
+    assert soc_req.completion_data_json["cost"] == pytest.approx(35.5)
     assert db.get(FarmRequestTgSession, "888") is None
     assert "result" not in soc_req.completion_data_json
     soc = db.query(FarmSocialAccount).one()
     assert soc.name == "King Sasha 1"
     assert db.query(FarmAdAccount).count() == 0
 
-    # Setup flow in Выдача: create via wizard -> soc_name -> bm_id -> iterative (ID + card) pairs.
+    # Setup flow in Выдача: create via wizard -> soc_name -> bm_id -> iterative (ID + card) pairs -> mandatory cost.
     bot.handle_update(_cb(111, "dr:menu:create"), db=db)
     bot.handle_update(_cb(111, "dr:wiz:s_act:issue"), db=db)
     bot.handle_update(_cb(111, "dr:wiz:s_kind:issue_setup"), db=db)
@@ -550,8 +563,15 @@ def test_sasha_unban_placeholder_and_setup_to_account_flow(bot_env, monkeypatch)
     wiz_op = db.get(FarmRequestTgSession, "888")
     assert wiz_op is not None and wiz_op.step == "ad_account_card"
     bot.handle_update(_msg(888, "5222-2222-2222-2222", username="sasha"), db=db)
+    wiz_op = db.get(FarmRequestTgSession, "888")
+    assert wiz_op is not None and wiz_op.step == "cost"
+    db.refresh(setup_req)
+    assert setup_req.status == "in_progress"
+    bot.handle_update(_msg(888, "120", username="sasha"), db=db)
     db.refresh(setup_req)
     assert setup_req.status == "done"
+    assert setup_req.cost == pytest.approx(120.0)
+    assert setup_req.completion_data_json["cost"] == pytest.approx(120.0)
     assert db.get(FarmRequestTgSession, "888") is None
     assert setup_req.completion_data_json["bm_id"] == "BM-777"
     assert setup_req.completion_data_json["ad_account_cards"] == [
@@ -566,7 +586,7 @@ def test_sasha_unban_placeholder_and_setup_to_account_flow(bot_env, monkeypatch)
     found2 = find_ad_account_by_id(db, "act101")
     assert found2 is not None and found2.card_number == "5222222222222222"
     setup_buyer_msgs = [p.get("text") or "" for m, p in calls if m == "sendMessage" and p.get("chat_id") == "111"]
-    assert any("King Setup" in t and "BM-777" in t and "4111111111111111" in t and "5222222222222222" in t for t in setup_buyer_msgs)
+    assert any("King Setup" in t and "BM-777" in t and "4111111111111111" in t and "5222222222222222" in t and "$120" in t for t in setup_buyer_msgs)
 
     bot.handle_update(_cb(111, "dr:menu:create"), db=db)
     bot.handle_update(_cb(111, "dr:wiz:s_act:issue"), db=db)
@@ -579,9 +599,13 @@ def test_sasha_unban_placeholder_and_setup_to_account_flow(bot_env, monkeypatch)
     bot.handle_update(_cb(888, f"dr:take:{bm_req.id}", username="sasha"), db=db)
     bot.handle_update(_cb(888, f"dr:done:{bm_req.id}", username="sasha"), db=db)
     bot.handle_update(_msg(888, "BM-555", username="sasha"), db=db)
+    wiz_op = db.get(FarmRequestTgSession, "888")
+    assert wiz_op is not None and wiz_op.step == "cost"
+    bot.handle_update(_msg(888, "25", username="sasha"), db=db)
     db.refresh(bm_req)
     db.refresh(soc)
     assert bm_req.status == "done"
+    assert bm_req.cost == pytest.approx(25.0)
     assert soc.bm_id == "BM-555"
 
     # A DIFFERENT Telegram user sharing the same tag ("team-s") sees the social in Кабинеты flow.
@@ -594,7 +618,7 @@ def test_sasha_unban_placeholder_and_setup_to_account_flow(bot_env, monkeypatch)
     cb_datas = [b["callback_data"] for row in soc_msg["reply_markup"]["inline_keyboard"] for b in row]
     assert f"dr:wiz:s_soc:{soc.id}" in cb_datas
 
-    # Request 2 ad accounts -> farmer must enter ID #1, card #1, ID #2, card #2 strictly one-by-one.
+    # Request 2 ad accounts -> farmer must enter ID #1, card #1, ID #2, card #2, then mandatory cost.
     bot.handle_update(_cb(222, f"dr:wiz:s_soc:{soc.id}"), db=db)
     bot.handle_update(_msg(222, "2"), db=db)
     bot.handle_update(_cb(222, "dr:wiz:confirm"), db=db)
@@ -635,9 +659,13 @@ def test_sasha_unban_placeholder_and_setup_to_account_flow(bot_env, monkeypatch)
     wiz_op = db.get(FarmRequestTgSession, "888")
     assert wiz_op is not None and wiz_op.step == "ad_account_card"
     bot.handle_update(_msg(888, "5555-6666-7777-8888", username="sasha"), db=db)
+    wiz_op = db.get(FarmRequestTgSession, "888")
+    assert wiz_op is not None and wiz_op.step == "cost"
+    bot.handle_update(_msg(888, "40", username="sasha"), db=db)
 
     db.refresh(acct_req)
     assert acct_req.status == "done"
+    assert acct_req.cost == pytest.approx(40.0)
     assert db.get(FarmRequestTgSession, "888") is None
     assert "result" not in acct_req.completion_data_json
     assert acct_req.completion_data_json["ad_account_cards"] == [
@@ -653,7 +681,7 @@ def test_sasha_unban_placeholder_and_setup_to_account_flow(bot_env, monkeypatch)
     new_acct2 = find_ad_account_by_id(db, "act201")
     assert new_acct2 is not None and new_acct2.card_number == "5555666677778888"
     buyer_msgs = [p.get("text") or "" for m, p in calls if m == "sendMessage" and p.get("chat_id") == "222"]
-    assert any("act200" in t and "4242424242424242" in t and "act201" in t and "5555666677778888" in t for t in buyer_msgs)
+    assert any("act200" in t and "4242424242424242" in t and "act201" in t and "5555666677778888" in t and "$40" in t for t in buyer_msgs)
     assert not any("Результат по заявке" in t for t in buyer_msgs)
 
     bot.handle_update(_cb(222, "dr:menu:create"), db=db)
@@ -667,8 +695,12 @@ def test_sasha_unban_placeholder_and_setup_to_account_flow(bot_env, monkeypatch)
     bot.handle_update(_cb(888, f"dr:take:{fp_req.id}", username="sasha"), db=db)
     bot.handle_update(_cb(888, f"dr:done:{fp_req.id}", username="sasha"), db=db)
     bot.handle_update(_msg(888, "FP-Main", username="sasha"), db=db)
+    wiz_op = db.get(FarmRequestTgSession, "888")
+    assert wiz_op is not None and wiz_op.step == "cost"
+    bot.handle_update(_msg(888, "0", username="sasha"), db=db)
     db.refresh(fp_req)
     assert fp_req.status == "done"
+    assert fp_req.cost == 0.0
     assert fp_req.completion_data_json["fan_page_ids"] == ["FP-Main"]
     assert db.query(FarmAdAccount).count() == 4
 
@@ -817,14 +849,72 @@ def test_operator_creates_off_bot_request_for_registered_buyer(bot_env, monkeypa
     assert len(buyer_cards) == 1
     assert "Создано фармером" in buyer_cards[0]["text"]
 
-    # Completing immediately attributes the new ad account + card to buyer 111.
+    # Completing immediately attributes the new ad account + card to buyer 111, after mandatory cost.
     bot.handle_update(_cb(888, f"dr:done:{req.id}", username="sasha"), db=db)
     bot.handle_update(_msg(888, "OFF-900", username="sasha"), db=db)
     bot.handle_update(_msg(888, "5177467468580904", username="sasha"), db=db)
+    wiz = db.get(FarmRequestTgSession, "888")
+    assert wiz is not None and wiz.step == "cost"
+    bot.handle_update(_msg(888, "18", username="sasha"), db=db)
     db.refresh(req)
     assert req.status == "done"
+    assert req.cost == pytest.approx(18.0)
     acct = db.query(FarmAdAccount).filter_by(account_id="OFF-900").one()
     assert acct.requester_tg_id == "111"
     assert acct.requester_tag == "team-off"
     assert acct.card_number == "5177467468580904"
+
+
+def test_complete_request_rejects_missing_cost_for_sasha_and_standard(bot_env, monkeypatch):
+    db, _calls, _dept = bot_env
+    monkeypatch.setattr(settings, "FARM_REQUESTS_OPERATOR_TG_ID", "")
+    monkeypatch.setattr(settings, "FARM_OPERATOR_EGOR_TG_ID", "999")
+    monkeypatch.setattr(settings, "FARM_OPERATOR_SASHA_TG_ID", "888")
+
+    sasha_req = bot.create_request(
+        db,
+        queue_key="farm_requests",
+        requester_tg_id="111",
+        requester_tg_chat_id="111",
+        requester_name="Buyer",
+        creation_data={
+            "request_kind": "issue_soc",
+            "tag": "team-c",
+            "ad_accounts_count": 1,
+            "assigned_operator_tg_id": "888",
+            "assigned_operator_name": "Саша",
+        },
+        now=1000.0,
+    )
+    bot.take_request(db, sasha_req.id, operator_tg_id="888", operator_name="Саша", now=1010.0)
+    with pytest.raises(ValueError, match="Cost"):
+        bot.complete_request(
+            db, sasha_req.id, operator_tg_id="888", operator_name="Саша",
+            completion_data={"soc_names": "King No Cost"}, now=1020.0,
+        )
+    db.refresh(sasha_req)
+    assert sasha_req.status == "in_progress"
+    assert sasha_req.cost is None
+
+    std_req = bot.create_request(
+        db,
+        queue_key="farm_requests",
+        requester_tg_id="111",
+        requester_tg_chat_id="111",
+        requester_name="Buyer",
+        creation_data=_creation(assigned_operator_tg_id="999", assigned_operator_name="Егор"),
+        now=1000.0,
+    )
+    bot.take_request(db, std_req.id, operator_tg_id="999", operator_name="Егор", now=1010.0)
+    with pytest.raises(ValueError, match="Cost"):
+        bot.complete_request(
+            db, std_req.id, operator_tg_id="999", operator_name="Егор",
+            completion_data={
+                "soc_name": "King S",
+                "ad_account_cards": [{"account_id": "1", "card_number": "4111111111111111"}],
+            },
+            now=1020.0,
+        )
+    db.refresh(std_req)
+    assert std_req.status == "in_progress"
 

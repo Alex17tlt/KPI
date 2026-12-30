@@ -4,6 +4,7 @@
 {% set st = dv.stats %}
 {% set shared = is_shared | default(false) %}
 {% set personal = dv.personal_view | default(false) %}
+{% set can_edit_cost = (not shared and not personal and user and (user.is_founder or user.role == 'viewer')) %}
 {% macro dq_url(date_from=dv.date_from, date_to=dv.date_to, status=dv.status, cons=dv.consumable_type, prio=dv.priority, tag=dv.tag, op=dv.operator, kind=dv.request_kind, acct_q=dv.acct_q) -%}
   {{- base -}}?{%- if req_tab %}tab={{ req_tab | urlencode }}&amp;{% endif %}{%- if req_month %}month={{ req_month | urlencode }}&amp;{% endif -%}req_from={{ date_from | urlencode }}&amp;req_to={{ date_to | urlencode }}{% if status %}&amp;dr_status={{ status | urlencode }}{% endif %}{% if cons %}&amp;dr_cons={{ cons | urlencode }}{% endif %}{% if prio %}&amp;dr_prio={{ prio | urlencode }}{% endif %}{% if not personal and tag %}&amp;dr_tag={{ tag | urlencode }}{% endif %}{% if not personal and op %}&amp;dr_op={{ op | urlencode }}{% endif %}{% if kind %}&amp;dr_kind={{ kind | urlencode }}{% endif %}{% if acct_q %}&amp;dr_acct_q={{ acct_q | urlencode }}{% endif %}
 {%- endmacro %}
@@ -390,7 +391,36 @@
               </td>
               <td class="req-text-cell">{{ r.fan_page_ids or '—' }}</td>
               <td class="req-text-cell">{{ r.result or '—' }}</td>
-              <td class="num req-nowrap">{{ r.cost_label }}</td>
+              <td class="num req-nowrap">
+                {% if can_edit_cost and r.status == 'done' %}
+                <div class="req-cost-cell" data-cost-cell data-req-id="{{ r.id }}">
+                  <div class="req-cost-view">
+                    <span class="req-cost-val{{ ' muted' if r.cost is none }}">{{ r.cost_label }}</span>
+                    <button type="button" class="req-card-icon-btn req-cost-edit-btn" title="Редактировать Cost" aria-label="Редактировать Cost для заявки #{{ r.id }}">
+                      <svg viewBox="0 0 16 16" width="13" height="13" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                        <path d="M11.5 2.5a1.4 1.4 0 0 1 2 2L5.2 12.8 2 14l1.2-3.2Z"/>
+                        <path d="m10 4 2 2"/>
+                      </svg>
+                    </button>
+                  </div>
+                  <form method="post" action="/requests/farm/{{ r.id }}/cost" class="req-cost-form" hidden novalidate>
+                    <input type="hidden" name="next_url" value="{{ dq_url() }}">
+                    <input type="text" name="cost" value="{{ r.cost_input }}" data-orig="{{ r.cost_input }}" placeholder="0" inputmode="decimal" aria-label="Cost для заявки #{{ r.id }}">
+                    <button type="submit" class="req-card-icon-btn is-save" title="Сохранить Cost" aria-label="Сохранить Cost для заявки #{{ r.id }}">
+                      <svg viewBox="0 0 16 16" width="13" height="13" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                        <path d="m3 8.5 3.2 3.2L13 5"/>
+                      </svg>
+                    </button>
+                    <button type="button" class="req-card-icon-btn req-cost-cancel-btn" title="Отмена" aria-label="Отменить редактирование Cost для заявки #{{ r.id }}">
+                      <svg viewBox="0 0 16 16" width="13" height="13" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                        <path d="M4 4l8 8M12 4l-8 8"/>
+                      </svg>
+                    </button>
+                  </form>
+                  <div class="req-cost-err small" role="alert" hidden></div>
+                </div>
+                {% else %}<span class="req-cost-val{{ ' muted' if r.cost is none }}">{{ r.cost_label }}</span>{% endif %}
+              </td>
               <td class="num req-nowrap">{{ r.take_seconds | dur }}</td>
               <td class="num req-nowrap">{{ r.work_seconds | dur }}</td>
               <td class="num req-nowrap">{{ r.resolution_seconds | dur }}</td>

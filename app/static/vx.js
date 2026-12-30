@@ -969,5 +969,166 @@
     if (cell) setCardEditing(cell, false);
   });
 
+  // ── inline cost edit (AJAX, no full page reload) in farm requests table ───
+  var farmStatsSeq = 0;
+
+  function setCostEditing(cell, editing, options) {
+    var opts = options || {};
+    var view = cell.querySelector('.req-cost-view');
+    var form = cell.querySelector('.req-cost-form');
+    var err = cell.querySelector('.req-cost-err');
+    if (!view || !form) return;
+    var input = form.querySelector('input[name="cost"]');
+    if (err && !opts.keepError) {
+      err.hidden = true;
+      err.textContent = '';
+    }
+    view.hidden = editing;
+    form.hidden = !editing;
+    if (editing && input) {
+      input.focus();
+      input.select();
+    } else if (!editing) {
+      if (input && input.dataset.orig !== undefined) input.value = input.dataset.orig;
+      if (!opts.skipFocus) {
+        var editBtn = view.querySelector('.req-cost-edit-btn');
+        if (editBtn) editBtn.focus();
+      }
+    }
+  }
+
+  function refreshFarmStatsInPlace(panel) {
+    if (!panel) return;
+    var base = panel.dataset.reqBase || '/requests';
+    var month = panel.dataset.reqMonth || '';
+    var tab = panel.dataset.reqTab || 'farm';
+    var endpoint = panel.dataset.reqPanelUrl || '/requests/panel';
+    var filterForm = panel.querySelector('.req-panel-body > form.req-filters');
+    var params = new URLSearchParams();
+    if (filterForm) {
+      new FormData(filterForm).forEach(function (val, key) {
+        if (val !== '' && key !== 'tab' && key !== 'month') params.set(key, String(val));
+      });
+    } else {
+      new URLSearchParams(location.search).forEach(function (val, key) {
+        params.set(key, val);
+      });
+    }
+    if (endpoint === '/requests/panel') {
+      params.set('req_base', base);
+      if (month) params.set('req_month', month);
+      if (tab) params.set('req_tab', tab);
+    }
+    var mySeq = ++farmStatsSeq;
+    fetch(endpoint + '?' + params.toString(), {
+      headers: { 'X-Requested-With': 'fetch' },
+      credentials: 'same-origin'
+    }).then(function (r) {
+      return r.ok ? r.text() : Promise.reject();
+    }).then(function (html) {
+      if (mySeq !== farmStatsSeq) return;
+      var doc = new DOMParser().parseFromString(html, 'text/html');
+      var nextPanel = doc.getElementById(panel.id || 'farm-requests-requests');
+      if (!nextPanel) return;
+      var curStats = panel.querySelector('.req-panel-body > .req-stats');
+      var nextStats = nextPanel.querySelector('.req-panel-body > .req-stats');
+      if (curStats && nextStats) curStats.replaceWith(nextStats);
+      var curBreak = panel.querySelector('.req-panel-body > .req-breakdowns');
+      var nextBreak = nextPanel.querySelector('.req-panel-body > .req-breakdowns');
+      if (curBreak && nextBreak) curBreak.replaceWith(nextBreak);
+    }).catch(function () {});
+  }
+
+  document.addEventListener('click', function (e) {
+    var editBtn = e.target.closest && e.target.closest('.req-cost-edit-btn');
+    if (editBtn) {
+      var cell = editBtn.closest('[data-cost-cell]');
+      if (cell) setCostEditing(cell, true);
+      return;
+    }
+    var cancelBtn = e.target.closest && e.target.closest('.req-cost-cancel-btn');
+    if (cancelBtn) {
+      var cell2 = cancelBtn.closest('[data-cost-cell]');
+      if (cell2) setCostEditing(cell2, false);
+    }
+  });
+
+  document.addEventListener('keydown', function (e) {
+    if (e.key !== 'Escape') return;
+    var form = e.target && e.target.closest && e.target.closest('.req-cost-form');
+    if (!form || form.hidden) return;
+    var cell = form.closest('[data-cost-cell]');
+    if (cell) setCostEditing(cell, false);
+  });
+
+  document.addEventListener('submit', function (e) {
+    var form = e.target && e.target.closest && e.target.closest('.req-cost-form');
+    if (!form) return;
+    e.preventDefault();
+    var cell = form.closest('[data-cost-cell]');
+    if (!cell || cell.classList.contains('is-saving')) return;
+    var input = form.querySelector('input[name="cost"]');
+    var err = cell.querySelector('.req-cost-err');
+    var valEl = cell.querySelector('.req-cost-val');
+    var saveBtn = form.querySelector('button[type="submit"]');
+    var panel = cell.closest('#farm-requests-requests');
+
+    if (err) {
+      err.hidden = true;
+      err.textContent = '';
+    }
+    cell.classList.add('is-saving');
+    if (saveBtn) saveBtn.disabled = true;
+
+    fetch(form.getAttribute('action'), {
+      method: 'POST',
+      body: new FormData(form),
+      headers: {
+        'X-Requested-With': 'fetch',
+        'Accept': 'application/json'
+      },
+      credentials: 'same-origin'
+    }).then(function (r) {
+      return r.json().catch(function () { return {}; }).then(function (data) {
+        return { ok: r.ok, data: data };
+      });
+    }).then(function (res) {
+      cell.classList.remove('is-saving');
+      if (saveBtn) saveBtn.disabled = false;
+      if (!res.ok || !res.data || !res.data.ok) {
+        if (err) {
+          err.textContent = (res.data && res.data.error) || 'Не удалось сохранить Cost.';
+          err.hidden = false;
+        }
+        if (input) input.focus();
+        return;
+      }
+      if (valEl) {
+        valEl.textContent = res.data.cost_label;
+        valEl.classList.remove('muted');
+      }
+      if (input) {
+        input.value = res.data.cost_input;
+        input.dataset.orig = res.data.cost_input;
+      }
+      setCostEditing(cell, false);
+      cell.classList.remove('is-saved');
+      void cell.offsetWidth;
+      cell.classList.add('is-saved');
+      setTimeout(function () { cell.classList.remove('is-saved'); }, 1200);
+      reqCache.clear();
+      pageCache.clear();
+      refreshFarmStatsInPlace(panel);
+    }).catch(function () {
+      cell.classList.remove('is-saving');
+      if (saveBtn) saveBtn.disabled = false;
+      if (err) {
+        err.textContent = 'Ошибка сети. Попробуйте ещё раз.';
+        err.hidden = false;
+      }
+      if (input) input.focus();
+    });
+  });
+
   initAll(document);
 })();

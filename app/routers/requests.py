@@ -4,7 +4,7 @@ import time
 from urllib.parse import urlencode
 
 from fastapi import APIRouter, Depends, Form, Request
-from fastapi.responses import RedirectResponse
+from fastapi.responses import JSONResponse, RedirectResponse
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
@@ -25,7 +25,14 @@ from app.security import (
     set_requests_guest_cookie,
 )
 from app.services import ecards_sync
-from app.services.farm_requests_fields import normalize_account_id, parse_ad_account_cards, validate_card_number
+from app.services.farm_requests_fields import (
+    format_cost,
+    format_cost_input,
+    normalize_account_id,
+    parse_ad_account_cards,
+    validate_card_number,
+    validate_cost,
+)
 from app.services.farm_requests_stats import build_farm_requests_view
 from app.services.requests_analysis import AnalysisError, find_analysis, run_analysis
 from app.services.slack_requests import build_requests_view
@@ -386,6 +393,73 @@ def requests_update_ad_account_card(
         request.session["ecards_sync_msg"] = f"Карта для {acct.account_id} сохранена: {new_card}."
     else:
         request.session["ecards_sync_msg"] = f"Карта для {acct.account_id} очищена."
+    return RedirectResponse(safe_next, status_code=303)
+
+
+def _wants_json(request: Request) -> bool:
+    return (
+        request.headers.get("x-requested-with") == "fetch"
+        or "application/json" in (request.headers.get("accept") or "").lower()
+    )
+
+
+@router.post("/requests/farm/{req_id}/cost")
+def requests_update_farm_cost(
+    req_id: int,
+    request: Request,
+    cost: str = Form(""),
+    next_url: str = Form("/requests?tab=farm"),
+    user: User | None = Depends(optional_user),
+    db: Session = Depends(get_db),
+):
+    wants_json = _wants_json(request)
+    if not _has_full_requests_access(user):
+        if wants_json:
+            if user is None and not has_requests_guest_access(request):
+                return JSONResponse({"ok": False, "error": "Сессия истекла. Войдите снова."}, status_code=401)
+            return JSONResponse({"ok": False, "error": "Недостаточно прав."}, status_code=403)
+        denied = _ensure_requests_access(request, user, as_page=False)
+        if denied is not None:
+            return denied
+        raise Forbidden()
+    safe_next = next_url if (next_url or "").startswith("/requests") else "/requests?tab=farm"
+
+    def _err(msg: str, status_code: int):
+        if wants_json:
+            return JSONResponse({"ok": False, "error": msg}, status_code=status_code)
+        request.session["ecards_sync_msg"] = msg
+        return RedirectResponse(safe_next, status_code=303)
+
+    req = db.get(FarmRequest, req_id)
+    if req is None:
+        return _err("Заявка не найдена.", 404)
+    if req.status != "done":
+        return _err("Редактировать Cost можно только для завершённых заявок.", 400)
+
+    try:
+        new_cost = validate_cost(cost)
+    except ValueError as exc:
+        return _err(str(exc), 400)
+
+    req.cost = new_cost
+    comp = dict(req.completion_data_json or {})
+    comp["cost"] = new_cost
+    req.completion_data_json = comp
+    req.updated_at = time.time()
+    db.commit()
+
+    currency = settings.FARM_REQUESTS_COST_CURRENCY
+    cost_label = format_cost(new_cost, currency)
+    cost_input = format_cost_input(new_cost)
+    if wants_json:
+        return JSONResponse({
+            "ok": True,
+            "id": req.id,
+            "cost": new_cost,
+            "cost_label": cost_label,
+            "cost_input": cost_input,
+        })
+    request.session["ecards_sync_msg"] = f"Cost для заявки #{req.id} сохранён: {cost_label}."
     return RedirectResponse(safe_next, status_code=303)
 
 

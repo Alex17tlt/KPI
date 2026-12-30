@@ -15,17 +15,19 @@ def test_new_sasha_issue_kinds_validate_and_format():
     assert c_soc["needs_new_soc"] is True
     assert c_soc["consumable_type"] == "soc"
     d_soc = f.validate_sasha_completion_data(
-        {"soc_names": "King A, King B", "result": "Соцы King A и King B"},
+        {"soc_names": "King A, King B", "cost": 15, "result": "Соцы King A и King B"},
         request_kind="issue_soc",
     )
     assert d_soc["soc_names"] == ["King A", "King B"]
+    assert d_soc["cost"] == 15.0
     assert d_soc["result"] == "Соцы King A и King B"
     d_soc_list = f.validate_sasha_completion_data(
-        {"soc_names": ["King A", "King B"], "result": "ok"},
+        {"soc_names": ["King A", "King B"], "cost": "0", "result": "ok"},
         request_kind="issue_soc",
     )
     assert d_soc_list["soc_names"] == ["King A", "King B"]
     assert d_soc_list["soc_name"] == "King A"
+    assert d_soc_list["cost"] == 0.0
 
     c_bm = f.validate_sasha_creation_data({
         "request_kind": "issue_bm",
@@ -35,11 +37,12 @@ def test_new_sasha_issue_kinds_validate_and_format():
     })
     assert c_bm["target_soc"] == "King A"
     d_bm = f.validate_sasha_completion_data(
-        {"bm_id": "BM-1", "result": "BM-1"},
+        {"bm_id": "BM-1", "cost": 20.5, "result": "BM-1"},
         request_kind="issue_bm",
         creation_data=c_bm,
     )
     assert d_bm["bm_id"] == "BM-1"
+    assert d_bm["cost"] == 20.5
 
     c_fp = f.validate_sasha_creation_data({
         "request_kind": "issue_fan_page",
@@ -48,18 +51,31 @@ def test_new_sasha_issue_kinds_validate_and_format():
         "ad_accounts_count": 1,
     })
     d_fp = f.validate_sasha_completion_data(
-        {"fan_page_ids": "FP-1", "result": "FP-1"},
+        {"fan_page_ids": "FP-1", "cost": "5,25", "result": "FP-1"},
         request_kind="issue_fan_page",
         creation_data=c_fp,
     )
     assert d_fp["fan_page_ids"] == ["FP-1"]
-    assert "Фан пейдж" in "\n".join(f.format_completion_lines(d_fp, request_kind="issue_fan_page"))
-    assert "Результат" in "\n".join(f.format_completion_lines(d_fp, request_kind="issue_fan_page"))
+    assert d_fp["cost"] == 5.25
+    fp_lines = "\n".join(f.format_completion_lines(d_fp, request_kind="issue_fan_page"))
+    assert "Фан пейдж" in fp_lines
+    assert "Cost" in fp_lines and "$5.25" in fp_lines
+    assert "Результат" in fp_lines
 
-    # Optional result field: omitting result succeeds cleanly.
-    d_soc_no_res = f.validate_sasha_completion_data({"soc_names": "King A"}, request_kind="issue_soc")
-    assert d_soc_no_res == {"soc_name": "King A", "soc_names": ["King A"], "soc_names_text": "King A"}
-    assert "Результат" not in "\n".join(f.format_completion_lines(d_soc_no_res, request_kind="issue_soc"))
+    # Optional result field: omitting result succeeds cleanly, cost is mandatory.
+    d_soc_no_res = f.validate_sasha_completion_data({"soc_names": "King A", "cost": 10}, request_kind="issue_soc")
+    assert d_soc_no_res == {"soc_name": "King A", "soc_names": ["King A"], "soc_names_text": "King A", "cost": 10.0}
+    soc_lines = "\n".join(f.format_completion_lines(d_soc_no_res, request_kind="issue_soc"))
+    assert "Результат" not in soc_lines
+    assert "Cost" in soc_lines and "$10" in soc_lines
+
+    # Omitting cost must fail for Sasha request kinds.
+    with pytest.raises(ValueError, match="Cost"):
+        f.validate_sasha_completion_data({"soc_names": "King A"}, request_kind="issue_soc")
+    with pytest.raises(ValueError, match="Cost"):
+        f.validate_sasha_completion_data({"bm_id": "BM-1"}, request_kind="issue_bm", creation_data=c_bm)
+    with pytest.raises(ValueError, match="Cost"):
+        f.validate_sasha_completion_data({"fan_page_ids": "FP-1"}, request_kind="issue_fan_page", creation_data=c_fp)
 
     with pytest.raises(ValueError):
         f.validate_sasha_creation_data({"request_kind": "issue_bm", "tag": "t", "ad_accounts_count": 1})
@@ -260,6 +276,7 @@ def test_validate_sasha_creation_and_completion():
                 {"account_id": "101", "card_number": "4242 4242 4242 4242"},
                 {"account_id": "102", "card_number": "5555-6666-7777-8888"},
             ],
+            "cost": "120,5",
             "result": "Сетап готов",
         },
         request_kind="issue_setup",
@@ -273,6 +290,7 @@ def test_validate_sasha_creation_and_completion():
             {"account_id": "101", "card_number": "4242424242424242"},
             {"account_id": "102", "card_number": "5555666677778888"},
         ],
+        "cost": 120.5,
         "result": "Сетап готов",
     }
     setup_lines = "\n".join(f.format_completion_lines(d_setup, request_kind="issue_setup"))
@@ -280,7 +298,7 @@ def test_validate_sasha_creation_and_completion():
     assert "BM-99" in setup_lines
     assert "Кабинеты и карты" in setup_lines
     assert "4242424242424242" in setup_lines
-    assert "Cost" not in setup_lines
+    assert "Cost" in setup_lines and "$120.5" in setup_lines
 
     c_acct = f.validate_sasha_creation_data({
         "request_kind": "issue_account",
@@ -300,6 +318,7 @@ def test_validate_sasha_creation_and_completion():
                 {"account_id": "#201", "card_number": "4242 4242 4242 4242"},
                 {"account_id": "202", "card_number": "5555-6666-7777-8888"},
             ],
+            "cost": 30,
         },
         request_kind="issue_account",
         creation_data=c_acct,
@@ -312,35 +331,56 @@ def test_validate_sasha_creation_and_completion():
         {"account_id": "201", "card_number": "4242424242424242"},
         {"account_id": "202", "card_number": "5555666677778888"},
     ]
+    assert d_acct["cost"] == 30.0
     assert "result" not in d_acct
     acct_lines = "\n".join(f.format_completion_lines(d_acct, request_kind="issue_account"))
     assert "Кабинеты и карты" in acct_lines
     assert "201" in acct_lines and "4242424242424242" in acct_lines
     assert "202" in acct_lines and "5555666677778888" in acct_lines
+    assert "Cost" in acct_lines and "$30" in acct_lines
+
+    # Missing cost is rejected for issue_account and issue_setup.
+    with pytest.raises(ValueError, match="Cost"):
+        f.validate_sasha_completion_data(
+            {"ad_account_cards": [{"account_id": "201", "card_number": "4242424242424242"}]},
+            request_kind="issue_account",
+            creation_data=c_acct,
+        )
+    with pytest.raises(ValueError, match="Cost"):
+        f.validate_sasha_completion_data(
+            {
+                "soc_name": "S",
+                "bm_id": "BM-1",
+                "ad_account_cards": [{"account_id": "1", "card_number": "4242424242424242"}],
+            },
+            request_kind="issue_setup",
+        )
 
     # Legacy ad_account_ids without card mapping is rejected for issue_account.
     with pytest.raises(ValueError):
-        f.validate_sasha_completion_data({"ad_account_ids": "201, 202"}, request_kind="issue_account", creation_data=c_acct)
+        f.validate_sasha_completion_data({"ad_account_ids": "201, 202", "cost": 10}, request_kind="issue_account", creation_data=c_acct)
     # Duplicate account IDs are rejected.
     with pytest.raises(ValueError):
         f.validate_sasha_completion_data(
             {"ad_account_cards": [
                 {"account_id": "201", "card_number": "4242424242424242"},
                 {"account_id": "#201", "card_number": "5555666677778888"},
-            ]},
+            ], "cost": 10},
             request_kind="issue_account",
             creation_data=c_acct,
         )
-    # issue_setup allows omitting result, and requires ad_account_cards pairs.
+    # issue_setup allows omitting result, and requires ad_account_cards pairs and cost.
     setup_no_res = f.validate_sasha_completion_data(
         {
             "soc_name": "S",
             "bm_id": "BM-1",
             "ad_account_cards": [{"account_id": "1", "card_number": "4242424242424242"}],
+            "cost": 0,
         },
         request_kind="issue_setup",
     )
     assert "result" not in setup_no_res
+    assert setup_no_res["cost"] == 0.0
     with pytest.raises(ValueError):
         f.validate_sasha_completion_data(
             {"soc_name": "S", "bm_id": "BM-1", "ad_account_ids": "1"},
@@ -373,6 +413,16 @@ def test_validate_single_ad_account_id_and_card_number():
         {"account_id": "A1", "card_number": "4242424242424242"},
         {"account_id": "B2", "card_number": "5555666677778888"},
     ]
+
+
+def test_format_cost_input():
+    assert f.format_cost_input(None) == ""
+    assert f.format_cost_input(0) == "0"
+    assert f.format_cost_input(0.0) == "0"
+    assert f.format_cost_input(200.0) == "200"
+    assert f.format_cost_input(12.50) == "12.5"
+    assert f.format_cost_input(12.34) == "12.34"
+    assert f.format_cost_input(1000000.0) == "1000000"
 
 
 def test_created_by_operator_metadata_preserved_and_formatted():

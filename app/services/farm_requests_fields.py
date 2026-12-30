@@ -217,6 +217,18 @@ def format_cost(value: float | int | None, currency: str = "$") -> str:
     return f"{cur}{formatted}" if cur == "$" else (f"{formatted} {cur}".strip() if cur else formatted)
 
 
+def format_cost_input(value: float | int | None) -> str:
+    if value is None:
+        return ""
+    try:
+        num = float(value)
+    except (TypeError, ValueError):
+        return ""
+    if not math.isfinite(num):
+        return ""
+    return f"{num:.2f}".rstrip("0").rstrip(".") or "0"
+
+
 def _clean_text(raw: Any, label: str, *, required: bool = True, max_len: int = 500) -> str:
     value = str(raw if raw is not None else "").strip()
     if required and not value:
@@ -574,6 +586,7 @@ def validate_sasha_completion_data(
     else:
         raise ValueError(f"Неизвестный тип заявки: {request_kind or '—'}.")
 
+    cleaned["cost"] = validate_cost(data.get("cost"))
     raw_result = str(data.get("result") or "").strip()
     if raw_result:
         cleaned["result"] = validate_result_text(raw_result)
@@ -712,6 +725,8 @@ def format_completion_lines(
                 lines.append(f"• <code>{esc(pair['account_id'])}</code>{card_part}")
         else:
             lines.append(f"<b>ID рабочих аккаунтов:</b> {esc(str(data.get('ad_account_ids') or '—'))}")
+        lines.append(f"<b>Cost:</b> {esc(format_cost(data.get('cost'), currency))}")
+    if kind in ("issue_soc", "issue_bm", "issue_fan_page", "issue_account", "issue_setup") and data.get("cost") is not None:
         lines.append(f"<b>Cost:</b> {esc(format_cost(data.get('cost'), currency))}")
     result = str(data.get("result") or "").strip()
     if include_result and result:

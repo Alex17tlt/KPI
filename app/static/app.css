@@ -1622,6 +1622,36 @@ textarea.vauto { width: 100%; min-height: 38px; resize: none; overflow: hidden; 
   color: var(--good);
   border-color: var(--good);
 }
+.req-cost-cell { display: inline-flex; flex-direction: column; align-items: flex-end; gap: 3px; }
+.req-cost-view, .req-cost-form { display: inline-flex; align-items: center; gap: 4px; flex-wrap: nowrap; }
+.req-cost-view[hidden], .req-cost-form[hidden], .req-cost-err[hidden] { display: none; }
+.req-cost-val {
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+  padding: 1px 4px;
+  border-radius: 4px;
+  transition: background-color 0.6s ease, color 0.6s ease;
+}
+.req-cost-cell.is-saved .req-cost-val {
+  background: var(--good-bg);
+  color: var(--good);
+}
+.req-cost-cell.is-saving .req-cost-form { opacity: 0.6; pointer-events: none; }
+.req-cost-form input[name="cost"] {
+  font-variant-numeric: tabular-nums;
+  text-align: right;
+  font-size: 12.5px;
+  width: 9ch;
+  min-width: 7ch;
+  padding: 4px 6px;
+}
+.req-cost-err {
+  color: var(--bad);
+  text-align: right;
+  white-space: normal;
+  max-width: 200px;
+  line-height: 1.25;
+}
 .req-text-cell { min-width: 200px; max-width: 420px; color: var(--text-2); }
 .req-unresolved-table .req-text-cell { min-width: 0; max-width: none; }
 .req-breakdowns { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: var(--sp-5); }
