@@ -544,3 +544,36 @@ def test_ecards_sync_button_and_shared_card_total_dedup(dept_ui_env, monkeypatch
     assert called["ok"] is True
     assert "eCards: проверено карт: 1, обновлено: 1." in r_sync.text
 
+
+def test_farmer_created_off_bot_badge_rendered_in_ui(dept_ui_env):
+    client, s, dept = dept_ui_env
+    t_now = datetime(2026, 12, 19, 10, 0, tzinfo=timezone.utc).timestamp()
+    req = FarmRequest(
+        queue_key="farm_requests", department_id=dept.id, status="in_progress",
+        request_kind="issue_soc",
+        requester_tg_id="101", requester_tg_chat_id="101", requester_name="Alice",
+        operator_tg_id="88", operator_name="Саша",
+        tag="alice-tag", consumable_type="soc", priority="normal",
+        needs_new_soc=True, ad_accounts_count=1,
+        creation_data_json={
+            "request_kind": "issue_soc",
+            "tag": "alice-tag",
+            "ad_accounts_count": 1,
+            "created_by_operator": True,
+            "created_by_operator_tg_id": "88",
+            "created_by_operator_name": "Саша",
+            "on_behalf_requester_tg_id": "101",
+            "on_behalf_requester_name": "Alice",
+        },
+        completion_data_json={},
+        created_at=t_now, taken_at=t_now, updated_at=t_now,
+    )
+    s.add(req)
+    s.commit()
+
+    _login(client)
+    r = client.get("/requests?tab=farm&req_from=2026-12-01&req_to=2026-12-31")
+    assert r.status_code == 200
+    assert "Вне бота" in r.text
+    assert "Создано фармером Саша (вне бота)" in r.text
+

@@ -314,11 +314,11 @@ def test_two_named_operators_choice_and_routing(bot_env, monkeypatch):
     bot.handle_update(_cb(111, "dr:wiz:s_act:issue"), db=db)
     kind_msg = [p for m, p in calls if m == "sendMessage" and "Что нужно выдать" in (p.get("text") or "")][-1]
     kind_cbs = [b["callback_data"] for row in kind_msg["reply_markup"]["inline_keyboard"] for b in row]
+    assert "dr:wiz:s_kind:issue_setup" in kind_cbs
     assert "dr:wiz:s_kind:issue_soc" in kind_cbs
     assert "dr:wiz:s_kind:issue_bm" in kind_cbs
     assert "dr:wiz:s_kind:issue_account" in kind_cbs
     assert "dr:wiz:s_kind:issue_fan_page" in kind_cbs
-    assert "dr:wiz:s_kind:issue_setup" not in kind_cbs
     bot.handle_update(_cb(111, "dr:wiz:s_kind:issue_soc"), db=db)
     bot.handle_update(_msg(111, "3"), db=db)
     bot.handle_update(_cb(111, "dr:wiz:confirm"), db=db)
@@ -495,33 +495,55 @@ def test_sasha_unban_placeholder_and_setup_to_account_flow(bot_env, monkeypatch)
     assert soc.name == "King Sasha 1"
     assert db.query(FarmAdAccount).count() == 0
 
-    # Legacy setup requests already in the queue still complete with the old 3-step rules (no result step).
-    setup_req = bot.create_request(
-        db,
-        queue_key="farm_requests",
-        requester_tg_id="111",
-        requester_tg_chat_id="111",
-        requester_name="Buyer",
-        creation_data={
-            "request_kind": "issue_setup",
-            "tag": "team-s",
-            "ad_accounts_count": 2,
-            "assigned_operator_tg_id": "888",
-            "assigned_operator_name": "Саша",
-        },
-    )
+    # Setup flow in Выдача: create via wizard -> soc_name -> bm_id -> iterative (ID + card) pairs.
+    bot.handle_update(_cb(111, "dr:menu:create"), db=db)
+    bot.handle_update(_cb(111, "dr:wiz:s_act:issue"), db=db)
+    bot.handle_update(_cb(111, "dr:wiz:s_kind:issue_setup"), db=db)
+    wiz_req = db.get(FarmRequestTgSession, "111")
+    assert wiz_req is not None and wiz_req.step == "ad_accounts_count"
+    bot.handle_update(_msg(111, "2"), db=db)
+    bot.handle_update(_cb(111, "dr:wiz:confirm"), db=db)
+    setup_req = db.query(FarmRequest).order_by(FarmRequest.id.desc()).first()
+    assert setup_req is not None and setup_req.request_kind == "issue_setup"
+
+    calls.clear()
     bot.handle_update(_cb(888, f"dr:take:{setup_req.id}", username="sasha"), db=db)
     bot.handle_update(_cb(888, f"dr:done:{setup_req.id}", username="sasha"), db=db)
+    wiz_op = db.get(FarmRequestTgSession, "888")
+    assert wiz_op is not None and wiz_op.step == "soc_name"
     bot.handle_update(_msg(888, "King Setup", username="sasha"), db=db)
+    wiz_op = db.get(FarmRequestTgSession, "888")
+    assert wiz_op is not None and wiz_op.step == "bm_id"
     bot.handle_update(_msg(888, "BM-777", username="sasha"), db=db)
-    bot.handle_update(_msg(888, "act100, act101", username="sasha"), db=db)
+    wiz_op = db.get(FarmRequestTgSession, "888")
+    assert wiz_op is not None and wiz_op.step == "ad_account_id"
+    bot.handle_update(_msg(888, "act100", username="sasha"), db=db)
+    wiz_op = db.get(FarmRequestTgSession, "888")
+    assert wiz_op is not None and wiz_op.step == "ad_account_card"
+    bot.handle_update(_msg(888, "4111 1111 1111 1111", username="sasha"), db=db)
+    wiz_op = db.get(FarmRequestTgSession, "888")
+    assert wiz_op is not None and wiz_op.step == "ad_account_id"
+    bot.handle_update(_msg(888, "act101", username="sasha"), db=db)
+    wiz_op = db.get(FarmRequestTgSession, "888")
+    assert wiz_op is not None and wiz_op.step == "ad_account_card"
+    bot.handle_update(_msg(888, "5222-2222-2222-2222", username="sasha"), db=db)
     db.refresh(setup_req)
     assert setup_req.status == "done"
+    assert db.get(FarmRequestTgSession, "888") is None
     assert setup_req.completion_data_json["bm_id"] == "BM-777"
+    assert setup_req.completion_data_json["ad_account_cards"] == [
+        {"account_id": "act100", "card_number": "4111111111111111"},
+        {"account_id": "act101", "card_number": "5222222222222222"},
+    ]
     setup_soc = db.query(FarmSocialAccount).filter(FarmSocialAccount.name == "King Setup").one()
     assert setup_soc.bm_id == "BM-777"
     found = find_ad_account_by_id(db, "#ACT100")
     assert found is not None and found.bm_id == "BM-777" and found.social_name == "King Setup"
+    assert found.card_number == "4111111111111111"
+    found2 = find_ad_account_by_id(db, "act101")
+    assert found2 is not None and found2.card_number == "5222222222222222"
+    setup_buyer_msgs = [p.get("text") or "" for m, p in calls if m == "sendMessage" and p.get("chat_id") == "111"]
+    assert any("King Setup" in t and "BM-777" in t and "4111111111111111" in t and "5222222222222222" in t for t in setup_buyer_msgs)
 
     bot.handle_update(_cb(111, "dr:menu:create"), db=db)
     bot.handle_update(_cb(111, "dr:wiz:s_act:issue"), db=db)
@@ -680,4 +702,106 @@ def test_my_stats_button_creates_and_reuses_personal_share_link(bot_env, monkeyp
     assert len(links2) == 1
     msg2 = [p for m, p in calls if m == "sendMessage"][-1]
     assert f"https://kpi.example.com/s/requests/{first_token}" in msg2["text"]
+
+
+def test_operator_creates_off_bot_request_for_registered_buyer(bot_env, monkeypatch):
+    from app.models import FarmAdAccount, FarmSocialAccount
+
+    db, calls, _dept = bot_env
+    monkeypatch.setattr(settings, "FARM_REQUESTS_OPERATOR_TG_ID", "")
+    monkeypatch.setattr(settings, "FARM_OPERATOR_EGOR_TG_ID", "999")
+    monkeypatch.setattr(settings, "FARM_OPERATOR_SASHA_TG_ID", "888")
+    monkeypatch.setattr(settings, "NOCODB_API_TOKEN", "")
+
+    # Non-operator cannot trigger the off-bot menu action.
+    bot.handle_update(_cb(111, "dr:menu:create_for"), db=db)
+    assert db.get(FarmRequestTgSession, "111") is None
+
+    # No registered buyers yet -> farmer gets a clear notice and no session stays stuck.
+    calls.clear()
+    bot.handle_update(_cb(888, "dr:menu:create_for", username="sasha"), db=db)
+    assert db.get(FarmRequestTgSession, "888") is None
+    assert any("нет зарегистрированных заказчиков" in (p.get("text") or "").lower() for m, p in calls if m == "sendMessage")
+
+    # Register buyer 111 with tag "team-off" and a prior social owned by 111.
+    _seed_profile(db, "111", tag="team-off", operator_id="888")
+    soc = FarmSocialAccount(
+        name="Buyer Off Soc", bm_id="BM-OFF", owner_tg_id="111", owner_tag="team-off",
+        operator_tg_id="888", operator_name="Саша", active=True, created_at=10.0, updated_at=10.0,
+    )
+    db.add(soc)
+    db.commit()
+
+    # Main menu for operator includes the off-bot button; buyer menu does not.
+    calls.clear()
+    bot.handle_update(_msg(111, "/menu"), db=db)
+    buyer_menu = [p for m, p in calls if m == "sendMessage"][-1]
+    buyer_cbs = [b["callback_data"] for row in buyer_menu["reply_markup"]["inline_keyboard"] for b in row]
+    assert "dr:menu:create_for" not in buyer_cbs
+
+    calls.clear()
+    bot.handle_update(_msg(888, "/menu", username="sasha"), db=db)
+    op_menu = [p for m, p in calls if m == "sendMessage"][-1]
+    op_cbs = [b["callback_data"] for row in op_menu["reply_markup"]["inline_keyboard"] for b in row]
+    assert "dr:menu:create_for" in op_cbs
+
+    # Farmer logs an off-bot Кабинеты request for buyer 111; buyer's socials appear.
+    calls.clear()
+    bot.handle_update(_cb(888, "dr:menu:create_for", username="sasha"), db=db)
+    wiz = db.get(FarmRequestTgSession, "888")
+    assert wiz is not None and wiz.step == "on_behalf_requester"
+    pick_msg = [p for m, p in calls if m == "sendMessage"][-1]
+    pick_cbs = [b["callback_data"] for row in pick_msg["reply_markup"]["inline_keyboard"] for b in row]
+    assert "dr:wiz:req:111" in pick_cbs
+    assert "dr:wiz:req:888" not in pick_cbs
+    assert "dr:wiz:req:999" not in pick_cbs
+
+    bot.handle_update(_cb(888, "dr:wiz:req:111", username="sasha"), db=db)
+    bot.handle_update(_cb(888, "dr:wiz:s_act:issue", username="sasha"), db=db)
+    bot.handle_update(_cb(888, "dr:wiz:s_kind:issue_account", username="sasha"), db=db)
+    soc_msg = [p for m, p in calls if m == "sendMessage" and "Выберите" in (p.get("text") or "")][-1]
+    soc_cbs = [b["callback_data"] for row in soc_msg["reply_markup"]["inline_keyboard"] for b in row]
+    assert f"dr:wiz:s_soc:{soc.id}" in soc_cbs
+
+    bot.handle_update(_cb(888, f"dr:wiz:s_soc:{soc.id}", username="sasha"), db=db)
+    bot.handle_update(_msg(888, "1", username="sasha"), db=db)
+    confirm_msg = [p for m, p in calls if m == "sendMessage" and "Проверьте заявку" in (p.get("text") or "")][-1]
+    assert "Создано фармером" in confirm_msg["text"]
+    assert "вне бота" in confirm_msg["text"]
+    confirm_cbs = [b["callback_data"] for row in confirm_msg["reply_markup"]["inline_keyboard"] for b in row]
+    assert "dr:wiz:edit:on_behalf_requester" in confirm_cbs
+    assert "dr:wiz:edit:operator" not in confirm_cbs
+
+    calls.clear()
+    bot.handle_update(_cb(888, "dr:wiz:confirm", username="sasha"), db=db)
+    req = db.query(FarmRequest).one()
+    assert req.status == "in_progress"
+    assert req.taken_at is not None
+    assert req.requester_tg_id == "111"
+    assert req.tag == "team-off"
+    assert req.operator_tg_id == "888"
+    assert req.creation_data_json["created_by_operator"] is True
+    assert req.creation_data_json["created_by_operator_name"] == "Саша"
+    assert req.creation_data_json["on_behalf_requester_tg_id"] == "111"
+
+    # Farmer receives an in_progress card with Complete button; buyer receives a marked card.
+    op_cards = [p for m, p in calls if m == "sendMessage" and p.get("chat_id") == "888"]
+    assert len(op_cards) == 1
+    assert "Создано фармером" in op_cards[0]["text"]
+    op_card_cbs = [b["callback_data"] for row in op_cards[0]["reply_markup"]["inline_keyboard"] for b in row]
+    assert f"dr:done:{req.id}" in op_card_cbs
+    buyer_cards = [p for m, p in calls if m == "sendMessage" and p.get("chat_id") == "111"]
+    assert len(buyer_cards) == 1
+    assert "Создано фармером" in buyer_cards[0]["text"]
+
+    # Completing immediately attributes the new ad account + card to buyer 111.
+    bot.handle_update(_cb(888, f"dr:done:{req.id}", username="sasha"), db=db)
+    bot.handle_update(_msg(888, "OFF-900", username="sasha"), db=db)
+    bot.handle_update(_msg(888, "5177467468580904", username="sasha"), db=db)
+    db.refresh(req)
+    assert req.status == "done"
+    acct = db.query(FarmAdAccount).filter_by(account_id="OFF-900").one()
+    assert acct.requester_tg_id == "111"
+    assert acct.requester_tag == "team-off"
+    assert acct.card_number == "5177467468580904"
 

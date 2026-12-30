@@ -51,6 +51,7 @@ SASHA_ACTION_TYPES: list[tuple[str, str]] = [
     ("unban", "Разбан"),
 ]
 SASHA_ISSUE_KINDS: list[tuple[str, str]] = [
+    ("issue_setup", "Сетап"),
     ("issue_soc", "Соц"),
     ("issue_bm", "БМ"),
     ("issue_account", "Кабинеты"),
@@ -58,7 +59,7 @@ SASHA_ISSUE_KINDS: list[tuple[str, str]] = [
 ]
 SASHA_NEW_ISSUE_KIND_KEYS: frozenset[str] = frozenset(k for k, _ in SASHA_ISSUE_KINDS)
 SASHA_SOC_PICK_KINDS: frozenset[str] = frozenset({"issue_bm", "issue_account", "issue_fan_page"})
-SASHA_LEGACY_ISSUE_KINDS: frozenset[str] = frozenset({"issue_setup"})
+SASHA_LEGACY_ISSUE_KINDS: frozenset[str] = frozenset()
 REQUEST_KIND_OPTIONS: list[tuple[str, str]] = [
     ("standard", "Стандартная"),
     ("issue_soc", "Выдача · соц"),
@@ -374,6 +375,26 @@ def validate_cost(raw: Any) -> float:
     return round(value, 2)
 
 
+def _preserve_operator_creation_meta(source: dict[str, Any], cleaned: dict[str, Any]) -> dict[str, Any]:
+    """Copy farmer-created (off-bot) provenance flags when present."""
+    if not source.get("created_by_operator"):
+        return cleaned
+    cleaned["created_by_operator"] = True
+    by_id = str(source.get("created_by_operator_tg_id") or "").strip()[:32]
+    by_name = str(source.get("created_by_operator_name") or "").strip()[:200]
+    req_id = str(source.get("on_behalf_requester_tg_id") or "").strip()[:32]
+    req_name = str(source.get("on_behalf_requester_name") or "").strip()[:200]
+    if by_id:
+        cleaned["created_by_operator_tg_id"] = by_id
+    if by_name:
+        cleaned["created_by_operator_name"] = by_name
+    if req_id:
+        cleaned["on_behalf_requester_tg_id"] = req_id
+    if req_name:
+        cleaned["on_behalf_requester_name"] = req_name
+    return cleaned
+
+
 def validate_creation_data(data: dict[str, Any]) -> dict[str, Any]:
     """Normalize and validate all requester fields for a new department request."""
     needs_new_soc = bool(data.get("needs_new_soc"))
@@ -402,7 +423,7 @@ def validate_creation_data(data: dict[str, Any]) -> dict[str, Any]:
         cleaned["assigned_operator_tg_id"] = assigned_operator_tg_id
     if assigned_operator_name:
         cleaned["assigned_operator_name"] = assigned_operator_name
-    return cleaned
+    return _preserve_operator_creation_meta(data, cleaned)
 
 
 def validate_completion_data(data: dict[str, Any]) -> dict[str, Any]:
@@ -427,7 +448,7 @@ def validate_sasha_creation_data(data: dict[str, Any]) -> dict[str, Any]:
     kind = str(data.get("request_kind") or "").strip()
     allowed = SASHA_NEW_ISSUE_KIND_KEYS | SASHA_LEGACY_ISSUE_KINDS
     if kind not in allowed:
-        raise ValueError("Выберите тип выдачи: Соц, БМ, Кабинеты или Фан пейдж.")
+        raise ValueError("Выберите тип выдачи: Сетап, Соц, БМ, Кабинеты или Фан пейдж.")
     qty_label = sasha_quantity_label(kind)
     ad_accounts_count = validate_ad_accounts_count(data.get("ad_accounts_count"), label=qty_label)
     assigned_operator_tg_id = str(data.get("assigned_operator_tg_id") or "").strip()
@@ -459,7 +480,7 @@ def validate_sasha_creation_data(data: dict[str, Any]) -> dict[str, Any]:
         cleaned["assigned_operator_tg_id"] = assigned_operator_tg_id
     if assigned_operator_name:
         cleaned["assigned_operator_name"] = assigned_operator_name
-    return cleaned
+    return _preserve_operator_creation_meta(data, cleaned)
 
 
 def validate_sasha_completion_data(
@@ -504,18 +525,7 @@ def validate_sasha_completion_data(
         bm_id = str(data.get("bm_id") or c_data.get("bm_id") or "").strip()
         if bm_id:
             cleaned["bm_id"] = bm_id[:120]
-    elif request_kind == "issue_setup":
-        ad_account_ids = validate_ad_account_ids(data.get("ad_account_ids"))
-        ids_list = parse_ad_account_ids(ad_account_ids)
-        soc_name = validate_soc_name(data.get("soc_name"))
-        bm_id = validate_bm_id(data.get("bm_id"))
-        cleaned = {
-            "soc_name": soc_name,
-            "bm_id": bm_id,
-            "ad_account_ids": ad_account_ids,
-            "ad_account_ids_list": ids_list,
-        }
-    elif request_kind == "issue_account":
+    elif request_kind in ("issue_setup", "issue_account"):
         raw_cards = data.get("ad_account_cards")
         if not isinstance(raw_cards, list) or not raw_cards:
             raise ValueError("Укажите пары «ID кабинета — номер карты» для каждого созданного кабинета.")
@@ -532,17 +542,28 @@ def validate_sasha_completion_data(
             card_num = validate_card_number(item.get("card_number"))
             pairs.append({"account_id": acct_id, "card_number": card_num})
         ids_list = [p["account_id"] for p in pairs]
-        cleaned = {
-            "ad_account_ids": ", ".join(ids_list),
-            "ad_account_ids_list": ids_list,
-            "ad_account_cards": pairs,
-        }
-        soc_name = str(data.get("soc_name") or c_data.get("target_soc") or "").strip()
-        if soc_name:
-            cleaned["soc_name"] = soc_name[:300]
-        bm_id = str(data.get("bm_id") or c_data.get("bm_id") or "").strip()
-        if bm_id:
-            cleaned["bm_id"] = bm_id[:120]
+        if request_kind == "issue_setup":
+            soc_name = validate_soc_name(data.get("soc_name"))
+            bm_id = validate_bm_id(data.get("bm_id"))
+            cleaned = {
+                "soc_name": soc_name,
+                "bm_id": bm_id,
+                "ad_account_ids": ", ".join(ids_list),
+                "ad_account_ids_list": ids_list,
+                "ad_account_cards": pairs,
+            }
+        else:
+            cleaned = {
+                "ad_account_ids": ", ".join(ids_list),
+                "ad_account_ids_list": ids_list,
+                "ad_account_cards": pairs,
+            }
+            soc_name = str(data.get("soc_name") or c_data.get("target_soc") or "").strip()
+            if soc_name:
+                cleaned["soc_name"] = soc_name[:300]
+            bm_id = str(data.get("bm_id") or c_data.get("bm_id") or "").strip()
+            if bm_id:
+                cleaned["bm_id"] = bm_id[:120]
     else:
         raise ValueError(f"Неизвестный тип заявки: {request_kind or '—'}.")
 
@@ -569,8 +590,18 @@ def format_creation_lines(data: dict[str, Any]) -> list[str]:
     """Return HTML-escaped lines summarizing creation fields for Telegram messages."""
     esc = html.escape
     kind = str(data.get("request_kind") or "").strip()
+    prefix: list[str] = []
+    if data.get("created_by_operator"):
+        by_name = str(data.get("created_by_operator_name") or "").strip()
+        if by_name:
+            prefix.append(f"<b>Создано фармером:</b> {esc(by_name)} (вне бота)")
+        else:
+            prefix.append("<b>Создано фармером (вне бота)</b>")
+        on_behalf = str(data.get("on_behalf_requester_name") or "").strip()
+        if on_behalf:
+            prefix.append(f"<b>Заказчик:</b> {esc(on_behalf)}")
     if is_sasha_request_kind(kind) and kind != "unban":
-        lines = [f"<b>Тэг:</b> {esc(str(data.get('tag') or '—'))}"]
+        lines = [*prefix, f"<b>Тэг:</b> {esc(str(data.get('tag') or '—'))}"]
         op_name = (data.get("assigned_operator_name") or "").strip()
         if op_name:
             lines.append(f"<b>Фармер:</b> {esc(op_name)}")
@@ -589,6 +620,7 @@ def format_creation_lines(data: dict[str, Any]) -> list[str]:
     soc_text = "🆕 Нужен новый соц" if data.get("needs_new_soc") else esc(soc_display(data))
     bm_text = "🆕 Нужен новый БМ" if data.get("needs_new_bm") else esc(bm_display(data))
     lines = [
+        *prefix,
         f"<b>Тэг:</b> {esc(str(data.get('tag') or '—'))}",
     ]
     op_name = (data.get("assigned_operator_name") or "").strip()
@@ -654,8 +686,15 @@ def format_completion_lines(
         lines = [
             f"<b>Название соца:</b> {esc(str(data.get('soc_name') or '—'))}",
             f"<b>ID БМ:</b> {esc(str(data.get('bm_id') or '—'))}",
-            f"<b>ID кабинетов:</b> {esc(str(data.get('ad_account_ids') or '—'))}",
         ]
+        pairs = parse_ad_account_cards(data.get("ad_account_cards"))
+        if pairs:
+            lines.append("<b>Кабинеты и карты:</b>")
+            for pair in pairs:
+                card_part = f" — карта <code>{esc(pair['card_number'])}</code>" if pair["card_number"] else ""
+                lines.append(f"• <code>{esc(pair['account_id'])}</code>{card_part}")
+        else:
+            lines.append(f"<b>ID кабинетов:</b> {esc(str(data.get('ad_account_ids') or '—'))}")
     else:
         lines = [
             f"<b>Название соца:</b> {esc(str(data.get('soc_name') or '—'))}",

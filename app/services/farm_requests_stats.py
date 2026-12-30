@@ -144,6 +144,8 @@ def _row_view(
         "requester_name": req.requester_name or req.requester_tg_id,
         "operator_tg_id": "" if personal_view else (req.operator_tg_id or ""),
         "operator_name": "" if personal_view else (req.operator_name or (c_data.get("assigned_operator_name") or "—")),
+        "created_by_operator": bool(c_data.get("created_by_operator")),
+        "created_by_operator_name": "" if personal_view else str(c_data.get("created_by_operator_name") or "").strip(),
         "tag": req.tag or str(c_data.get("tag") or "—"),
         "soc_display": soc_display(c_data),
         "needs_new_soc": bool(req.needs_new_soc or c_data.get("needs_new_soc")),

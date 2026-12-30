@@ -238,7 +238,15 @@ def test_validate_sasha_creation_and_completion():
     assert c_setup["priority"] == "normal"
 
     d_setup = f.validate_sasha_completion_data(
-        {"soc_name": "King <1>", "bm_id": "BM-99", "ad_account_ids": "101, 102", "result": "Сетап готов"},
+        {
+            "soc_name": "King <1>",
+            "bm_id": "BM-99",
+            "ad_account_cards": [
+                {"account_id": "101", "card_number": "4242 4242 4242 4242"},
+                {"account_id": "102", "card_number": "5555-6666-7777-8888"},
+            ],
+            "result": "Сетап готов",
+        },
         request_kind="issue_setup",
     )
     assert d_setup == {
@@ -246,11 +254,17 @@ def test_validate_sasha_creation_and_completion():
         "bm_id": "BM-99",
         "ad_account_ids": "101, 102",
         "ad_account_ids_list": ["101", "102"],
+        "ad_account_cards": [
+            {"account_id": "101", "card_number": "4242424242424242"},
+            {"account_id": "102", "card_number": "5555666677778888"},
+        ],
         "result": "Сетап готов",
     }
     setup_lines = "\n".join(f.format_completion_lines(d_setup, request_kind="issue_setup"))
     assert "King &lt;1&gt;" in setup_lines
     assert "BM-99" in setup_lines
+    assert "Кабинеты и карты" in setup_lines
+    assert "4242424242424242" in setup_lines
     assert "Cost" not in setup_lines
 
     c_acct = f.validate_sasha_creation_data({
@@ -302,9 +316,21 @@ def test_validate_sasha_creation_and_completion():
             request_kind="issue_account",
             creation_data=c_acct,
         )
-    # issue_setup allows omitting result.
-    setup_no_res = f.validate_sasha_completion_data({"soc_name": "S", "bm_id": "BM-1", "ad_account_ids": "1"}, request_kind="issue_setup")
+    # issue_setup allows omitting result, and requires ad_account_cards pairs.
+    setup_no_res = f.validate_sasha_completion_data(
+        {
+            "soc_name": "S",
+            "bm_id": "BM-1",
+            "ad_account_cards": [{"account_id": "1", "card_number": "4242424242424242"}],
+        },
+        request_kind="issue_setup",
+    )
     assert "result" not in setup_no_res
+    with pytest.raises(ValueError):
+        f.validate_sasha_completion_data(
+            {"soc_name": "S", "bm_id": "BM-1", "ad_account_ids": "1"},
+            request_kind="issue_setup",
+        )
 
     with pytest.raises(ValueError):
         f.validate_sasha_creation_data({"request_kind": "issue_account", "tag": "t", "ad_accounts_count": 1})
@@ -332,3 +358,26 @@ def test_validate_single_ad_account_id_and_card_number():
         {"account_id": "A1", "card_number": "4242424242424242"},
         {"account_id": "B2", "card_number": "5555666677778888"},
     ]
+
+
+def test_created_by_operator_metadata_preserved_and_formatted():
+    data = f.validate_sasha_creation_data({
+        "request_kind": "issue_soc",
+        "tag": "team-z",
+        "ad_accounts_count": 1,
+        "assigned_operator_tg_id": "888",
+        "assigned_operator_name": "Саша",
+        "created_by_operator": True,
+        "created_by_operator_tg_id": "888",
+        "created_by_operator_name": "Саша",
+        "on_behalf_requester_tg_id": "111",
+        "on_behalf_requester_name": "Buyer <Z>",
+    })
+    assert data["created_by_operator"] is True
+    assert data["created_by_operator_name"] == "Саша"
+    assert data["on_behalf_requester_tg_id"] == "111"
+    lines = "\n".join(f.format_creation_lines(data))
+    assert "Создано фармером:" in lines
+    assert "Саша" in lines
+    assert "вне бота" in lines
+    assert "Buyer &lt;Z&gt;" in lines

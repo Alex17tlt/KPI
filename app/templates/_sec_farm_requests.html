@@ -300,7 +300,7 @@
             <tbody>
             {% for r in dv.open_requests %}
               <tr>
-                <td class="req-nowrap">#{{ r.id }}</td>
+                <td class="req-nowrap">#{{ r.id }}{% if r.created_by_operator %}<div class="small"><span class="vstate vstate-warn" title="{% if r.created_by_operator_name %}Создано фармером {{ r.created_by_operator_name }} (вне бота){% else %}Создано фармером (вне бота){% endif %}">Вне бота</span></div>{% endif %}</td>
                 <td class="req-nowrap">{{ r.created_full_label }}</td>
                 <td class="num req-nowrap">{{ r.age_seconds | dur }}</td>
                 {% if not personal %}<td class="req-nowrap">{{ r.operator_name }}</td>{% endif %}
@@ -360,7 +360,7 @@
           <tbody>
           {% for r in dv.recent %}
             <tr>
-              <td class="req-nowrap">#{{ r.id }}</td>
+              <td class="req-nowrap">#{{ r.id }}{% if r.created_by_operator %}<div class="small"><span class="vstate vstate-warn" title="{% if r.created_by_operator_name %}Создано фармером {{ r.created_by_operator_name }} (вне бота){% else %}Создано фармером (вне бота){% endif %}">Вне бота</span></div>{% endif %}</td>
               <td class="req-nowrap">{{ r.created_full_label }}</td>
               <td class="req-nowrap">{{ r.taken_label }}</td>
               <td class="req-nowrap">{{ r.resolved_label }}</td>

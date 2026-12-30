@@ -75,6 +75,7 @@ _OPEN_STATUSES = ("new", "in_progress")
 _TERMINAL_STATUSES = ("done", "cancelled")
 
 _CB_MENU_CREATE = "dr:menu:create"
+_CB_MENU_CREATE_FOR_BUYER = "dr:menu:create_for"
 _CB_MENU_MINE = "dr:menu:mine"
 _CB_MENU_MY_STATS = "dr:menu:my_stats"
 _CB_MENU_ACTIVE = "dr:menu:active"
@@ -100,6 +101,7 @@ _CREATE_FORM_STEPS = (
 _EDITABLE_STEPS = (
     "tag",
     "operator",
+    "on_behalf_requester",
     "target_soc",
     "target_bm",
     "consumable_type",
@@ -280,6 +282,50 @@ def _preferred_operator_id(session: Session, tg_user_id: str) -> str:
     return ""
 
 
+def _known_requesters(session: Session, *, limit: int = 30) -> list[dict[str, str]]:
+    """Return registered non-operator bot users who have a saved tag, enriched with latest name/chat."""
+    op_ids = set(_operator_ids())
+    users = list(
+        session.scalars(
+            select(FarmRequestTgUser)
+            .where(FarmRequestTgUser.tag != "")
+            .order_by(FarmRequestTgUser.updated_at.desc())
+        )
+    )
+    meta_by_id: dict[str, tuple[str, str]] = {}
+    recent_reqs = list(
+        session.scalars(
+            select(FarmRequest)
+            .order_by(FarmRequest.created_at.desc(), FarmRequest.id.desc())
+            .limit(500)
+        )
+    )
+    for req in recent_reqs:
+        uid = str(req.requester_tg_id or "").strip()
+        if uid and uid not in meta_by_id:
+            meta_by_id[uid] = (
+                str(req.requester_name or "").strip(),
+                str(req.requester_tg_chat_id or uid).strip(),
+            )
+    out: list[dict[str, str]] = []
+    seen: set[str] = set()
+    for u in users:
+        uid = str(u.tg_user_id or "").strip()
+        tag = str(u.tag or "").strip()
+        if not uid or not tag or uid in op_ids or uid in seen:
+            continue
+        seen.add(uid)
+        req_name, chat_id = meta_by_id.get(uid, ("", uid))
+        out.append({
+            "tg_user_id": uid,
+            "chat_id": chat_id or uid,
+            "tag": tag,
+            "name": req_name or tag,
+        })
+    out.sort(key=lambda x: (x["tag"].lower(), x["name"].lower()))
+    return out[:limit]
+
+
 # ── Pure state-transition helpers (unit-testable without Telegram HTTP) ───────
 
 def create_request(
@@ -291,6 +337,7 @@ def create_request(
     requester_name: str,
     creation_data: dict[str, Any],
     department_id: int | None = None,
+    auto_take: bool = False,
     now: float | None = None,
 ) -> FarmRequest:
     raw_kind = str(creation_data.get("request_kind") or "").strip()
@@ -307,7 +354,7 @@ def create_request(
     req = FarmRequest(
         queue_key=queue_key,
         department_id=dept_id,
-        status="new",
+        status="in_progress" if auto_take else "new",
         request_kind=request_kind,
         requester_tg_id=str(requester_tg_id),
         requester_tg_chat_id=str(requester_tg_chat_id),
@@ -322,6 +369,7 @@ def create_request(
         creation_data_json=cleaned,
         completion_data_json={},
         created_at=ts,
+        taken_at=ts if auto_take else None,
         updated_at=ts,
     )
     db.add(req)
@@ -605,6 +653,7 @@ def _main_menu_markup(session: Session, tg_user_id: str) -> dict[str, Any]:
         [{"text": "📊 Моя статистика", "callback_data": _CB_MENU_MY_STATS}],
     ]
     if _is_operator(tg_user_id):
+        rows.append([{"text": "📝 Внести заявку (вне бота)", "callback_data": _CB_MENU_CREATE_FOR_BUYER}])
         rows.append([{"text": "🗂 Активные заявки", "callback_data": _CB_MENU_ACTIVE}])
     profile = _get_or_create_profile(session, tg_user_id)
     if (profile.tag or "").strip():
@@ -752,10 +801,13 @@ def _create_step_caption(step: str, draft: dict[str, Any]) -> str:
     if draft.get("editing"):
         return "<b>Изменить:</b>"
     pending: list[str] = []
-    if not draft.get("tag"):
-        pending.append("tag")
-    if not draft.get("assigned_operator_tg_id") and len(_operator_ids()) > 1:
-        pending.append("operator")
+    if draft.get("created_by_operator"):
+        pending.append("on_behalf_requester")
+    else:
+        if not draft.get("tag"):
+            pending.append("tag")
+        if not draft.get("assigned_operator_tg_id") and len(_operator_ids()) > 1:
+            pending.append("operator")
     if _is_sasha_draft(draft):
         pending.extend(["sasha_action", "sasha_kind"])
         if sasha_kind_needs_soc(draft.get("request_kind")):
@@ -786,10 +838,14 @@ def _edit_nav_rows(draft: dict[str, Any]) -> list[list[dict[str, str]]]:
 
 def _confirm_markup(draft: dict[str, Any] | None = None) -> dict[str, Any]:
     d = draft or {}
+    is_op_created = bool(d.get("created_by_operator"))
     if _is_sasha_draft(d):
-        top_row = [{"text": "Тэг", "callback_data": "dr:wiz:edit:tag"}]
-        if len(_operator_ids()) >= 2:
-            top_row.append({"text": "Фармер", "callback_data": "dr:wiz:edit:operator"})
+        if is_op_created:
+            top_row = [{"text": "Заказчик", "callback_data": "dr:wiz:edit:on_behalf_requester"}]
+        else:
+            top_row = [{"text": "Тэг", "callback_data": "dr:wiz:edit:tag"}]
+            if len(_operator_ids()) >= 2:
+                top_row.append({"text": "Фармер", "callback_data": "dr:wiz:edit:operator"})
         rows: list[list[dict[str, str]]] = [
             top_row,
             [
@@ -805,11 +861,17 @@ def _confirm_markup(draft: dict[str, Any] | None = None) -> dict[str, Any]:
         ])
         return {"inline_keyboard": rows}
 
-    rows = [
-        [
+    if is_op_created:
+        first_row = [{"text": "Заказчик", "callback_data": "dr:wiz:edit:on_behalf_requester"}]
+    else:
+        first_row = [
             {"text": "Тэг", "callback_data": "dr:wiz:edit:tag"},
             {"text": "Оператор", "callback_data": "dr:wiz:edit:operator"},
-        ],
+        ]
+        if len(_operator_ids()) < 2:
+            first_row = [{"text": "Тэг", "callback_data": "dr:wiz:edit:tag"}]
+    rows = [
+        first_row,
         [
             {"text": "Соц", "callback_data": "dr:wiz:edit:target_soc"},
             {"text": "БМ", "callback_data": "dr:wiz:edit:target_bm"},
@@ -825,8 +887,6 @@ def _confirm_markup(draft: dict[str, Any] | None = None) -> dict[str, Any]:
         [{"text": "✅ Отправить заявку", "callback_data": _CB_WIZ_CONFIRM}],
         [{"text": "✖ Отмена", "callback_data": _CB_WIZ_CANCEL}],
     ]
-    if len(_operator_ids()) < 2:
-        rows[0] = [{"text": "Тэг", "callback_data": "dr:wiz:edit:tag"}]
     return {"inline_keyboard": rows}
 
 
@@ -892,6 +952,38 @@ def _prompt_create_step(session: Session, chat_id: str, tg_user_id: str, step: s
             prompt_message_id=msg_id,
         )
         return
+    if step == "on_behalf_requester":
+        buyers = _known_requesters(session, limit=30)
+        if not buyers:
+            _clear_session(session, tg_user_id)
+            _send_message(
+                chat_id,
+                "Пока нет зарегистрированных заказчиков с тэгом.\n"
+                "Попросите баера запустить бота (/start) и указать свой тэг.",
+                reply_markup=_main_menu_markup(session, tg_user_id),
+            )
+            return
+        buttons = []
+        for b in buyers:
+            label = f"{b['tag']} — {b['name']}" if b["name"] and b["name"] != b["tag"] else b["tag"]
+            buttons.append([{"text": label[:60], "callback_data": f"dr:wiz:req:{b['tg_user_id']}"}])
+        buttons.extend(_edit_nav_rows(draft) if _is_editing(draft) else [[{"text": "✖ Отмена", "callback_data": _CB_WIZ_CANCEL}]])
+        msg_id = _send_message(
+            chat_id,
+            f"{caption} <b>Для какого заказчика (тэг) внести заявку?</b>\n"
+            "Заявка будет отмечена как <b>созданная фармером (вне бота)</b>.",
+            reply_markup={"inline_keyboard": buttons},
+        )
+        _set_session(
+            session,
+            tg_user_id=tg_user_id,
+            chat_id=chat_id,
+            flow="create",
+            step="on_behalf_requester",
+            draft=draft,
+            prompt_message_id=msg_id,
+        )
+        return
     if step == "sasha_action":
         msg_id = _send_message(
             chat_id,
@@ -912,9 +1004,10 @@ def _prompt_create_step(session: Session, chat_id: str, tg_user_id: str, step: s
             ] + _edit_nav_rows(draft)},
         )
     elif step == "sasha_soc":
+        soc_owner_id = str(draft.get("on_behalf_requester_tg_id") or tg_user_id)
         socials = find_requester_socials(
             session,
-            tg_user_id=tg_user_id,
+            tg_user_id=soc_owner_id,
             tag=str(draft.get("tag") or ""),
             limit=20,
         )
@@ -1044,6 +1137,21 @@ def _start_create_flow(session: Session, chat_id: str, tg_user_id: str) -> None:
     _prompt_create_step(session, chat_id, tg_user_id, _first_form_step(draft), draft)
 
 
+def _start_operator_create_flow(session: Session, chat_id: str, tg_user_id: str, user_name: str = "") -> None:
+    if not _is_operator(tg_user_id):
+        _send_message(chat_id, "Доступно только фармеру.")
+        return
+    op_name = _operator_name(tg_user_id) or user_name or tg_user_id
+    draft: dict[str, Any] = {
+        "created_by_operator": True,
+        "created_by_operator_tg_id": tg_user_id,
+        "created_by_operator_name": op_name,
+        "assigned_operator_tg_id": tg_user_id,
+        "assigned_operator_name": op_name,
+    }
+    _prompt_create_step(session, chat_id, tg_user_id, "on_behalf_requester", draft)
+
+
 def _after_tag_saved(session: Session, chat_id: str, tg_user_id: str, flow: str, draft: dict[str, Any]) -> None:
     if flow == "onboard":
         _clear_session(session, tg_user_id)
@@ -1126,7 +1234,7 @@ def _prompt_complete_step(
         draft["_request_kind"] = kind
     if total_accounts is not None:
         draft["_total_accounts"] = max(1, int(total_accounts))
-    if kind == "issue_account":
+    if kind in ("issue_account", "issue_setup") and step in ("ad_account_id", "ad_account_card"):
         total = max(1, int(draft.get("_total_accounts") or 1))
         pairs = draft.get("ad_account_cards") if isinstance(draft.get("ad_account_cards"), list) else []
         idx = len(pairs) + 1
@@ -1136,15 +1244,13 @@ def _prompt_complete_step(
                 f"Введите <b>ID кабинета #{idx}</b>:\n"
                 "<i>(/cancel — прервать)</i>"
             )
-        elif step == "ad_account_card":
+        else:
             cur_id = html.escape(str(draft.get("current_account_id") or ""))
             text = (
                 f"<b>Завершение заявки #{req_id} (кабинет {idx}/{total} — карта).</b>\n"
                 f"Введите <b>номер карты</b> (13–19 цифр), привязанной к кабинету <code>{cur_id}</code>:\n"
                 "<i>(/cancel — прервать)</i>"
             )
-        else:
-            return
     elif kind == "issue_soc":
         if step != "soc_names":
             return
@@ -1171,11 +1277,9 @@ def _prompt_complete_step(
         )
     elif kind == "issue_setup":
         if step == "soc_name":
-            text = f"<b>Завершение заявки #{req_id} (1/3).</b>\nВведите <b>название соца</b>:\n<i>(/cancel — прервать)</i>"
+            text = f"<b>Завершение заявки #{req_id} (1/3 — соц).</b>\nВведите <b>название соца</b>:\n<i>(/cancel — прервать)</i>"
         elif step == "bm_id":
-            text = f"<b>Завершение заявки #{req_id} (2/3).</b>\nВведите <b>ID бизнес-менеджера (БМ)</b>:"
-        elif step == "ad_account_ids":
-            text = f"<b>Завершение заявки #{req_id} (3/3).</b>\nВведите <b>ID созданных кабинетов</b> (через запятую или с новой строки):"
+            text = f"<b>Завершение заявки #{req_id} (2/3 — БМ).</b>\nВведите <b>ID бизнес-менеджера (БМ)</b>:\n<i>(/cancel — прервать)</i>"
         else:
             return
     else:
@@ -1241,9 +1345,10 @@ def _list_requests_message(session: Session, chat_id: str, *, tg_user_id: str, a
             if is_sasha_request_kind(req.request_kind)
             else consumable_label(req.consumable_type)
         )
+        off_bot = " · вне бота" if (req.creation_data_json or {}).get("created_by_operator") else ""
         lines.append(
             f"{_status_emoji(req.status)} <b>#{req.id}</b>{prio} · {html.escape(req.tag)} · "
-            f"{html.escape(kind_part)} ({req.ad_accounts_count} акк.){cost_part} — "
+            f"{html.escape(kind_part)} ({req.ad_accounts_count} акк.){cost_part}{off_bot} — "
             f"{html.escape(status_label(req.status))}"
         )
     _send_message(chat_id, "\n".join(lines), reply_markup=_main_menu_markup(session, tg_user_id))
@@ -1274,14 +1379,38 @@ def _delivery_targets(req: FarmRequest) -> list[str]:
 
 
 def _finish_creation(session: Session, wiz: FarmRequestTgSession, user_name: str) -> None:
+    draft = dict(wiz.draft_json or {})
+    is_op_created = bool(draft.get("created_by_operator")) and _is_operator(wiz.tg_user_id)
+    if is_op_created:
+        target_uid = str(draft.get("on_behalf_requester_tg_id") or "").strip()
+        buyers = {b["tg_user_id"]: b for b in _known_requesters(session, limit=200)}
+        buyer = buyers.get(target_uid)
+        if buyer is None:
+            _send_message(wiz.chat_id, "Выбранный заказчик не найден. Попробуйте выбрать его заново.")
+            _clear_session(session, wiz.tg_user_id)
+            return
+        draft["tag"] = buyer["tag"]
+        draft["on_behalf_requester_tg_id"] = buyer["tg_user_id"]
+        draft["on_behalf_requester_name"] = buyer["name"]
+        req_tg_id = buyer["tg_user_id"]
+        req_chat_id = buyer["chat_id"]
+        req_name = buyer["name"]
+        auto_take = True
+    else:
+        req_tg_id = wiz.tg_user_id
+        req_chat_id = wiz.chat_id
+        req_name = user_name
+        auto_take = False
+
     try:
         req = create_request(
             session,
             queue_key=settings.FARM_REQUESTS_QUEUE_KEY,
-            requester_tg_id=wiz.tg_user_id,
-            requester_tg_chat_id=wiz.chat_id,
-            requester_name=user_name,
-            creation_data=wiz.draft_json or {},
+            requester_tg_id=req_tg_id,
+            requester_tg_chat_id=req_chat_id,
+            requester_name=req_name,
+            creation_data=draft,
+            auto_take=auto_take,
         )
     except ValueError as exc:
         _send_message(wiz.chat_id, f"Не удалось создать заявку: {html.escape(str(exc))}")
@@ -1297,6 +1426,21 @@ def _finish_creation(session: Session, wiz: FarmRequestTgSession, user_name: str
     )
     if req_msg_id is not None:
         req.requester_tg_message_id = req_msg_id
+
+    if is_op_created:
+        op_msg_id = _send_message(
+            wiz.chat_id,
+            format_request_card(req, for_operator=True),
+            reply_markup=_operator_markup(req),
+        )
+        if op_msg_id is not None:
+            req.operator_tg_chat_id = wiz.chat_id
+            req.operator_tg_message_id = op_msg_id
+            data = dict(req.creation_data_json or {})
+            data["_operator_cards"] = {wiz.chat_id: op_msg_id}
+            req.creation_data_json = data
+        session.commit()
+        return
 
     op_ids = _delivery_targets(req)
     if op_ids:
@@ -1541,7 +1685,27 @@ def _handle_text_message(session: Session, message: dict[str, Any]) -> None:
                     session, req_id=req_id, tg_user_id=tg_user_id, chat_id=chat_id, user_obj=user_obj, draft=draft,
                 )
             return
-        if kind == "issue_account":
+        if kind == "issue_setup" and wiz.step in ("soc_name", "bm_id"):
+            if wiz.step == "soc_name":
+                try:
+                    draft["soc_name"] = validate_soc_name(text)
+                except ValueError as exc:
+                    _send_message(chat_id, html.escape(str(exc)))
+                    return
+                _prompt_complete_step(session, chat_id, tg_user_id, req_id, "bm_id", draft, request_kind=kind)
+            else:
+                try:
+                    draft["bm_id"] = validate_bm_id(text)
+                except ValueError as exc:
+                    _send_message(chat_id, html.escape(str(exc)))
+                    return
+                total = max(1, int(req.ad_accounts_count or draft.get("_total_accounts") or 1))
+                _prompt_complete_step(
+                    session, chat_id, tg_user_id, req_id, "ad_account_id", draft,
+                    request_kind=kind, total_accounts=total,
+                )
+            return
+        if kind in ("issue_account", "issue_setup"):
             total = max(1, int(req.ad_accounts_count or draft.get("_total_accounts") or 1))
             draft["_total_accounts"] = total
             if wiz.step == "ad_account_id":
@@ -1590,31 +1754,6 @@ def _handle_text_message(session: Session, message: dict[str, Any]) -> None:
                 ids_list = [str(p["account_id"]) for p in pairs]
                 draft["ad_account_ids"] = ", ".join(ids_list)
                 draft["ad_account_ids_list"] = ids_list
-                _finish_completion_in_chat(
-                    session, req_id=req_id, tg_user_id=tg_user_id, chat_id=chat_id, user_obj=user_obj, draft=draft,
-                )
-            return
-        if kind == "issue_setup":
-            if wiz.step == "soc_name":
-                try:
-                    draft["soc_name"] = validate_soc_name(text)
-                except ValueError as exc:
-                    _send_message(chat_id, html.escape(str(exc)))
-                    return
-                _prompt_complete_step(session, chat_id, tg_user_id, req_id, "bm_id", draft, request_kind=kind)
-            elif wiz.step == "bm_id":
-                try:
-                    draft["bm_id"] = validate_bm_id(text)
-                except ValueError as exc:
-                    _send_message(chat_id, html.escape(str(exc)))
-                    return
-                _prompt_complete_step(session, chat_id, tg_user_id, req_id, "ad_account_ids", draft, request_kind=kind)
-            elif wiz.step == "ad_account_ids":
-                try:
-                    draft["ad_account_ids"] = validate_ad_account_ids(text)
-                except ValueError as exc:
-                    _send_message(chat_id, html.escape(str(exc)))
-                    return
                 _finish_completion_in_chat(
                     session, req_id=req_id, tg_user_id=tg_user_id, chat_id=chat_id, user_obj=user_obj, draft=draft,
                 )
@@ -1703,6 +1842,14 @@ def _handle_callback(session: Session, cb: dict[str, Any]) -> None:
         _start_create_flow(session, chat_id, tg_user_id)
         return
 
+    if data == _CB_MENU_CREATE_FOR_BUYER:
+        if not _is_operator(tg_user_id):
+            _answer_callback(cb_id, "Доступно только фармеру.", show_alert=True)
+            return
+        _answer_callback(cb_id)
+        _start_operator_create_flow(session, chat_id, tg_user_id, user_name)
+        return
+
     if data == _CB_MENU_MINE:
         _answer_callback(cb_id)
         _list_requests_message(session, chat_id, tg_user_id=tg_user_id, active_only=False)
@@ -1778,6 +1925,32 @@ def _handle_callback(session: Session, cb: dict[str, Any]) -> None:
             _answer_callback(cb_id)
             _prompt_create_step(session, chat_id, tg_user_id, field, draft)
             return
+        if data.startswith("dr:wiz:req:") and wiz.flow == "create" and wiz.step == "on_behalf_requester":
+            if not draft.get("created_by_operator") or not _is_operator(tg_user_id):
+                _answer_callback(cb_id, "Доступно только фармеру.", show_alert=True)
+                return
+            chosen_uid = data.split(":", 3)[3]
+            buyers = {b["tg_user_id"]: b for b in _known_requesters(session, limit=200)}
+            buyer = buyers.get(chosen_uid)
+            if buyer is None:
+                _answer_callback(cb_id, "Заказчик не найден.", show_alert=True)
+                return
+            changed_buyer = str(draft.get("on_behalf_requester_tg_id") or "") != buyer["tg_user_id"]
+            draft["on_behalf_requester_tg_id"] = buyer["tg_user_id"]
+            draft["on_behalf_requester_name"] = buyer["name"]
+            draft["tag"] = buyer["tag"]
+            if changed_buyer:
+                draft.pop("social_account_id", None)
+                if sasha_kind_needs_soc(draft.get("request_kind")):
+                    draft["target_soc"] = ""
+                    draft.pop("bm_id", None)
+            _answer_callback(cb_id)
+            if changed_buyer and _is_editing(draft) and sasha_kind_needs_soc(draft.get("request_kind")):
+                draft.pop("editing", None)
+                _prompt_create_step(session, chat_id, tg_user_id, "sasha_soc", draft)
+                return
+            _advance_create_step(session, chat_id, tg_user_id, draft, _first_form_step(draft))
+            return
         if data.startswith("dr:wiz:op:") and wiz.step == "operator" and wiz.flow in ("create", "change_operator"):
             op_id = data.split(":", 3)[3]
             if op_id not in _operator_ids():
@@ -1842,8 +2015,9 @@ def _handle_callback(session: Session, cb: dict[str, Any]) -> None:
         if data.startswith("dr:wiz:s_soc:") and wiz.flow == "create" and wiz.step == "sasha_soc":
             raw_soc_id = data.split(":", 3)[3]
             soc = session.get(FarmSocialAccount, int(raw_soc_id)) if raw_soc_id.isdigit() else None
+            soc_owner_id = str(draft.get("on_behalf_requester_tg_id") or tg_user_id)
             allowed_ids = {
-                s.id for s in find_requester_socials(session, tg_user_id=tg_user_id, tag=str(draft.get("tag") or ""), limit=50)
+                s.id for s in find_requester_socials(session, tg_user_id=soc_owner_id, tag=str(draft.get("tag") or ""), limit=50)
             }
             if soc is None or soc.id not in allowed_ids:
                 _answer_callback(cb_id, "Соц не найден.", show_alert=True)
