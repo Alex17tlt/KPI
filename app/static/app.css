@@ -2279,6 +2279,7 @@ details.assign-top { margin: 0 0 18px; }
   box-shadow: var(--shadow-lg);
   overflow: hidden;
 }
+.farm-modal [hidden] { display: none !important; }
 .farm-modal::backdrop {
   background: rgb(0 0 0 / 56%);
   backdrop-filter: blur(2px);

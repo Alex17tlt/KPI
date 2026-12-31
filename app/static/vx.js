@@ -1347,6 +1347,9 @@
         var allowed = (el.dataset.doneKind || '').split(/\s+/);
         var show = isDone && allowed.indexOf(kind) !== -1;
         el.hidden = !show;
+        el.querySelectorAll('input, select, textarea').forEach(function (inp) {
+          inp.disabled = !show;
+        });
       });
     }
   }
