@@ -25,7 +25,7 @@
         <a class="farm-jump-chip" href="#farm-requests-recent-requests">Заявки <b>{{ dv.recent | length }}</b></a>
         <a class="farm-jump-chip" href="#farm-ad-accounts-ledger">Кабинеты <b>{{ dv.ad_accounts_view.total }}</b></a>
         {% if can_manage_farm %}
-        <button type="button" class="btn primary small-btn farm-add-btn" data-open-farm-modal="request">+ Добавить запись</button>
+        <button type="button" class="btn primary small-btn farm-add-btn" data-open-farm-modal="request">+ Добавить заявку (задним числом)</button>
         {% endif %}
       </div>
     </div>
