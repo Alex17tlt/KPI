@@ -337,7 +337,7 @@
                 </td>
                 {% if not personal %}<td class="req-nowrap">{{ r.operator_name }}</td>{% endif %}
                 <td class="farm-wrap-cell">
-                  <div class="farm-cell-stack">
+                  <div class="farm-cell-stack farm-clamp" data-farm-clamp>
                     <span>{% if r.needs_new_soc %}<span class="vstate vstate-warn">Новый соц</span>{% else %}{{ r.soc_display }}{% endif %}</span>
                     <span class="muted small">{% if r.needs_new_bm %}<span class="vstate vstate-warn">Новый БМ</span>{% elif r.bm_display and r.bm_display != '—' %}БМ: <span class="req-mono">{{ r.bm_display }}</span>{% else %}БМ: —{% endif %}</span>
                   </div>
@@ -413,7 +413,7 @@
               </td>
               {% if not personal %}<td class="req-nowrap">{{ r.operator_name }}</td>{% endif %}
               <td class="farm-wrap-cell">
-                <div class="farm-cell-stack">
+                <div class="farm-cell-stack farm-clamp" data-farm-clamp>
                   {% if r.soc_name %}
                     <span><b>{{ r.soc_name }}</b></span>
                     {% if not r.needs_new_soc and r.soc_display != '—' and r.soc_display != r.soc_name %}
@@ -435,7 +435,7 @@
                 </div>
               </td>
               <td class="farm-issued-cell">
-                <div class="farm-issued-list">
+                <div class="farm-issued-list farm-clamp" data-farm-clamp>
                   {% if r.ad_accounts %}
                     {% for a in r.ad_accounts %}
                       <div class="farm-acct-chip {{ 'is-banned' if a.status == 'banned' else ('is-active' if a.status == 'active' else '') }}" title="{{ a.status_label }}{% if a.card_number %} · карта {{ a.card_number }}{% endif %}{% if a.card_spend_label %} · спенд карты {{ a.card_spend_label }}{% endif %}{% if a.spend_label %} · спенд баер {{ a.spend_label }}{% endif %}">
@@ -646,7 +646,7 @@
                 </td>
                 <td class="num req-nowrap">{{ a.spend_label }}</td>
                 {% if not personal %}<td class="num req-nowrap">{{ a.farm_spend_label }}</td>{% endif %}
-                <td class="farm-wrap-cell">{{ a.social_name }}</td>
+                <td class="farm-wrap-cell"><div class="farm-clamp" data-farm-clamp>{{ a.social_name }}</div></td>
                 <td class="req-nowrap req-mono">{{ a.bm_id }}</td>
                 {% if not personal %}
                 <td>

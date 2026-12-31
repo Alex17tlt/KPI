@@ -2225,6 +2225,42 @@ details.assign-top { margin: 0 0 18px; }
 .farm-result-note { overflow-wrap: anywhere; max-width: 340px; }
 .req-mono { font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace; font-size: 12px; font-variant-numeric: tabular-nums; }
 
+/* Excel-style row height clamp with inline expand/collapse */
+.farm-clamp {
+  position: relative;
+  max-height: 46px;
+  overflow: hidden;
+}
+.farm-clamp.is-overflow:not(.is-expanded) {
+  cursor: pointer;
+  -webkit-mask-image: linear-gradient(to bottom, #000 52%, transparent 100%);
+  mask-image: linear-gradient(to bottom, #000 52%, transparent 100%);
+}
+.farm-clamp.is-expanded {
+  max-height: none;
+  overflow: visible;
+}
+.farm-clamp-toggle {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  margin-top: 3px;
+  padding: 1px 7px;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  background: var(--subtle);
+  color: var(--primary);
+  font-size: 11px;
+  font-weight: 600;
+  line-height: 1.4;
+  cursor: pointer;
+  transition: background var(--fast) var(--ease), border-color var(--fast) var(--ease);
+}
+.farm-clamp-toggle:hover {
+  background: var(--primary-soft);
+  border-color: var(--primary-border);
+}
+
 /* Fixed-to-viewport floating table header mirror */
 .req-sticky-head {
   position: fixed;

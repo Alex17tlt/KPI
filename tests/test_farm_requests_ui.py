@@ -825,8 +825,9 @@ def test_manual_create_all_entities_and_ui_sticky_honesty(dept_ui_env):
     assert r_page.status_code == 200
     assert "data-sticky-table" in r_page.text
     assert "req-col-sticky" in r_page.text
+    assert "data-farm-clamp" in r_page.text
     assert 'id="farm-create-dialog"' in r_page.text
-    assert "+ Добавить запись" in r_page.text
+    assert "data-open-farm-modal=\"request\"" in r_page.text
     assert "+ Кабинет" in r_page.text
 
     # 1. Social account created directly.
@@ -1017,7 +1018,7 @@ def test_manual_create_all_entities_and_ui_sticky_honesty(dept_ui_env):
     r_pub = client.get(f"/s/requests/{token}?req_from=2026-12-01&req_to=2026-12-31")
     assert r_pub.status_code == 200
     assert "farm-create-dialog" not in r_pub.text
-    assert "+ Добавить запись" not in r_pub.text
+    assert "data-open-farm-modal" not in r_pub.text
     assert "+ Кабинет" not in r_pub.text
 
 

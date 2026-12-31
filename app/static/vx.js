@@ -745,6 +745,7 @@
       panel.replaceWith(next);
       initPickers(next);
       initReqCharts(next);
+      initFarmClamps(next);
       initStickyTables();
       if (history && history.replaceState) history.replaceState(null, '', u.pathname + u.search + location.hash);
       if (panelId === 'buying-requests') refreshRequestsAnalysis(u.search);
@@ -857,6 +858,7 @@
     scope.querySelectorAll('[data-kpi-toggle]').forEach(syncKpi);
     initPickers(scope);
     initReqCharts(scope);
+    initFarmClamps(scope);
     initStickyTables();
   }
 
@@ -1251,12 +1253,65 @@
     scheduleStickyUpdate();
   }
 
+  // ── Excel-style cell height clamp with expand/collapse toggle ─────────────
+  function setClampExpanded(box, expanded) {
+    box.classList.toggle('is-expanded', expanded);
+    var btn = box.parentNode && box.parentNode.querySelector('.farm-clamp-toggle');
+    if (btn) {
+      btn.textContent = expanded ? 'Свернуть ▴' : 'Ещё ▾';
+      btn.setAttribute('aria-expanded', String(expanded));
+      btn.title = expanded ? 'Свернуть ячейку' : 'Показать полностью';
+    }
+    stickyTarget = null;
+    scheduleStickyUpdate();
+  }
+
+  function initFarmClamps(root) {
+    (root || document).querySelectorAll('[data-farm-clamp]').forEach(function (box) {
+      if (!box.offsetParent) return;
+      var wasExpanded = box.classList.contains('is-expanded');
+      if (wasExpanded) box.classList.remove('is-expanded');
+      var overflows = box.scrollHeight > box.clientHeight + 2;
+      if (wasExpanded && overflows) box.classList.add('is-expanded');
+
+      var existingBtn = box.parentNode && box.parentNode.querySelector('.farm-clamp-toggle');
+      if (!overflows) {
+        box.classList.remove('is-overflow', 'is-expanded');
+        box.removeAttribute('title');
+        if (existingBtn) existingBtn.remove();
+        return;
+      }
+
+      box.classList.add('is-overflow');
+      if (!existingBtn) {
+        var btn = el('button', 'farm-clamp-toggle', wasExpanded ? 'Свернуть ▴' : 'Ещё ▾');
+        btn.type = 'button';
+        btn.setAttribute('aria-expanded', String(wasExpanded));
+        btn.title = wasExpanded ? 'Свернуть ячейку' : 'Показать полностью';
+        btn.addEventListener('click', function () {
+          setClampExpanded(box, !box.classList.contains('is-expanded'));
+        });
+        box.parentNode.appendChild(btn);
+      }
+      if (!box.dataset.clampBound) {
+        box.dataset.clampBound = '1';
+        box.addEventListener('click', function (e) {
+          if (box.classList.contains('is-expanded')) return;
+          if (e.target.closest && e.target.closest('a, button, input, select, form')) return;
+          setClampExpanded(box, true);
+        });
+      }
+    });
+  }
+
   window.addEventListener('scroll', scheduleStickyUpdate, { passive: true });
   window.addEventListener('resize', function () {
+    initFarmClamps(document);
     stickyTarget = null;
     scheduleStickyUpdate();
   }, { passive: true });
   document.addEventListener('toggle', function () {
+    initFarmClamps(document);
     stickyTarget = null;
     scheduleStickyUpdate();
   }, true);
@@ -1428,6 +1483,7 @@
       panel.replaceWith(next);
       initPickers(next);
       initReqCharts(next);
+      initFarmClamps(next);
       initStickyTables();
       showFarmBanner(msg);
       if (openFoldId) {
