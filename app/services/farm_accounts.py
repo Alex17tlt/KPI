@@ -329,3 +329,117 @@ def backfill_accounts_from_requests(db: Session) -> dict[str, int]:
         db.commit()
     total_socials = len(list(db.scalars(select(FarmSocialAccount.id))))
     return {"requests_processed": processed, "socials_added": max(0, total_socials - existing_socials)}
+
+
+def create_manual_social_account(
+    db: Session,
+    *,
+    name: str,
+    bm_id: str = "",
+    owner_tg_id: str = "",
+    owner_tag: str = "",
+    operator_tg_id: str | None = None,
+    operator_name: str = "",
+    now: float | None = None,
+) -> FarmSocialAccount:
+    """Create or update a social account ("кинг" / соц) entered manually in the web UI."""
+    ts = time.time() if now is None else float(now)
+    soc = _upsert_social_account(
+        db,
+        name=name,
+        bm_id=bm_id,
+        owner_tg_id=owner_tg_id,
+        owner_tag=owner_tag,
+        operator_tg_id=operator_tg_id,
+        operator_name=operator_name,
+        source_request_id=None,
+        ts=ts,
+    )
+    if soc is None:
+        raise ValueError("Поле «Название соца» обязательно для заполнения.")
+    db.commit()
+    db.refresh(soc)
+    return soc
+
+
+def create_manual_ad_account(
+    db: Session,
+    *,
+    account_id: str,
+    card_number: str = "",
+    social_account_id: int | None = None,
+    social_name: str = "",
+    bm_id: str = "",
+    requester_tg_id: str = "",
+    requester_name: str = "",
+    requester_tag: str = "",
+    operator_tg_id: str | None = None,
+    operator_name: str = "",
+    status: str = "active",
+    spend: float | None = None,
+    farm_spend: float | None = None,
+    issued_at: float | None = None,
+    currency: str | None = None,
+) -> FarmAdAccount:
+    """Insert a manually entered ad account into the ledger."""
+    norm_id = normalize_account_id(account_id)
+    if not norm_id:
+        raise ValueError("Поле «ID кабинета» обязательно для заполнения.")
+    if find_ad_account_by_id(db, norm_id) is not None:
+        raise ValueError(f"Рекламный кабинет {norm_id} уже есть в реестре.")
+
+    ts = time.time() if issued_at is None else float(issued_at)
+    cur = (currency or settings.FARM_REQUESTS_COST_CURRENCY or "$").strip() or "$"
+    clean_soc_name = (social_name or "").strip()[:300]
+    clean_bm_id = (bm_id or "").strip()[:120]
+
+    social: FarmSocialAccount | None = None
+    if social_account_id:
+        social = db.get(FarmSocialAccount, int(social_account_id))
+        if social is not None:
+            if not clean_soc_name:
+                clean_soc_name = social.name
+            if not clean_bm_id:
+                clean_bm_id = social.bm_id
+            elif not social.bm_id:
+                social.bm_id = clean_bm_id
+                social.updated_at = ts
+    elif clean_soc_name:
+        social = _upsert_social_account(
+            db,
+            name=clean_soc_name,
+            bm_id=clean_bm_id,
+            owner_tg_id=requester_tg_id,
+            owner_tag=requester_tag,
+            operator_tg_id=operator_tg_id,
+            operator_name=operator_name,
+            source_request_id=None,
+            ts=ts,
+        )
+
+    acct = FarmAdAccount(
+        account_id=norm_id[:120],
+        request_id=None,
+        social_account_id=social.id if social is not None else None,
+        social_name=clean_soc_name,
+        bm_id=clean_bm_id,
+        card_number=(card_number or "").strip()[:64],
+        requester_tg_id=str(requester_tg_id or "")[:32],
+        requester_name=str(requester_name or "")[:200],
+        requester_tag=str(requester_tag or "")[:120],
+        operator_tg_id=str(operator_tg_id)[:32] if operator_tg_id else None,
+        operator_name=str(operator_name or "")[:200],
+        status=status,
+        nocodb_raw_status="",
+        spend=spend,
+        farm_spend=farm_spend,
+        spend_currency=cur,
+        nocodb_sync_status="skipped",
+        nocodb_sync_error="",
+        issued_at=ts,
+        updated_at=ts,
+    )
+    db.add(acct)
+    db.commit()
+    db.refresh(acct)
+    return acct

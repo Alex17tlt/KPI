@@ -10,12 +10,14 @@ from sqlalchemy.orm import Session
 
 from app.config import settings
 from app.engine.calendar import last_date, local_date, tz, utcnow
-from app.models import FarmAdAccount, FarmRequest
+from app.models import FarmAdAccount, FarmRequest, FarmRequestTgUser, FarmSocialAccount
 from app.services import ecards_sync, nocodb_sync
 from app.services.farm_requests_fields import (
+    AD_ACCOUNT_STATUS_OPTIONS,
     CONSUMABLE_TYPES,
     PRIORITIES,
     REQUEST_KIND_OPTIONS,
+    SASHA_ISSUE_KINDS,
     STATUS_ORDER,
     ad_account_status_label,
     bm_display,
@@ -63,6 +65,84 @@ def _fmt_ts(ts: float | None, zone: Any, *, with_year: bool = False) -> str:
         return "—"
     fmt = "%d.%m.%Y %H:%M" if with_year else "%d.%m %H:%M"
     return datetime.fromtimestamp(float(ts), tz=zone).strftime(fmt)
+
+
+def _fmt_date(ts: float | None, zone: Any) -> str:
+    if not ts:
+        return "—"
+    return datetime.fromtimestamp(float(ts), tz=zone).strftime("%d.%m.%Y")
+
+
+def _fmt_time(ts: float | None, zone: Any) -> str:
+    if not ts:
+        return ""
+    return datetime.fromtimestamp(float(ts), tz=zone).strftime("%H:%M")
+
+
+def _known_requesters(db: Session, queue_key: str, *, limit: int = 80) -> list[dict[str, str]]:
+    """Return known Telegram requesters (with saved tag) enriched with latest display name."""
+    users = list(
+        db.scalars(
+            select(FarmRequestTgUser)
+            .where(FarmRequestTgUser.tag != "")
+            .order_by(FarmRequestTgUser.updated_at.desc())
+        )
+    )
+    meta_by_id: dict[str, tuple[str, str]] = {}
+    recent_reqs = list(
+        db.scalars(
+            select(FarmRequest)
+            .where(FarmRequest.queue_key == queue_key)
+            .order_by(FarmRequest.created_at.desc(), FarmRequest.id.desc())
+            .limit(400)
+        )
+    )
+    for req in recent_reqs:
+        uid = str(req.requester_tg_id or "").strip()
+        if uid and uid not in meta_by_id:
+            meta_by_id[uid] = (
+                str(req.requester_name or "").strip(),
+                str(req.requester_tg_chat_id or uid).strip(),
+            )
+    op_ids = set(_configured_operator_names().keys())
+    out: list[dict[str, str]] = []
+    seen: set[str] = set()
+    for u in users:
+        uid = str(u.tg_user_id or "").strip()
+        tag = str(u.tag or "").strip()
+        if not uid or not tag or uid in op_ids or uid in seen:
+            continue
+        seen.add(uid)
+        req_name, chat_id = meta_by_id.get(uid, ("", uid))
+        out.append({
+            "tg_user_id": uid,
+            "chat_id": chat_id or uid,
+            "tag": tag,
+            "name": req_name or tag,
+        })
+    out.sort(key=lambda x: (x["tag"].lower(), x["name"].lower()))
+    return out[:limit]
+
+
+def _social_account_options(db: Session, *, limit: int = 150) -> list[dict[str, Any]]:
+    rows = list(
+        db.scalars(
+            select(FarmSocialAccount)
+            .where(FarmSocialAccount.active.is_(True))
+            .order_by(FarmSocialAccount.updated_at.desc(), FarmSocialAccount.id.desc())
+            .limit(limit)
+        )
+    )
+    return [
+        {
+            "id": s.id,
+            "name": s.name,
+            "bm_id": s.bm_id or "",
+            "owner_tag": s.owner_tag or "",
+            "owner_tg_id": s.owner_tg_id or "",
+        }
+        for s in rows
+    ]
 
 
 def _configured_operator_names() -> dict[str, str]:
@@ -139,6 +219,8 @@ def _row_view(
         "is_urgent": req.priority == "urgent",
         "created_label": _fmt_ts(req.created_at, zone),
         "created_full_label": _fmt_ts(req.created_at, zone, with_year=True),
+        "created_date_label": _fmt_date(req.created_at, zone),
+        "created_time_label": _fmt_time(req.created_at, zone),
         "taken_label": _fmt_ts(req.taken_at, zone),
         "resolved_label": _fmt_ts(req.resolved_at, zone),
         "age_seconds": max(0.0, now_ts - req.created_at),
@@ -323,13 +405,22 @@ def _build_ad_accounts_view(
             "spend": a.spend,
             "spend_label": format_cost(a.spend, cur) if a.spend is not None else "—",
             "issued_label": _fmt_ts(a.issued_at, zone, with_year=True),
+            "issued_date_label": _fmt_date(a.issued_at, zone),
+            "issued_time_label": _fmt_time(a.issued_at, zone),
         }
         if not personal_view:
+            status_synced = bool((a.nocodb_raw_status or "").strip() or a.spend_synced_at)
+            raw_st = (a.nocodb_raw_status or "").strip()
             item.update({
                 "requester_name": a.requester_name or a.requester_tg_id or "—",
                 "requester_tag": a.requester_tag or "—",
                 "operator_name": a.operator_name or "—",
-                "nocodb_raw_status": a.nocodb_raw_status or "",
+                "nocodb_raw_status": raw_st,
+                "status_synced": status_synced,
+                "status_source_title": (
+                    f"Из NocoDB: {raw_st}" if raw_st
+                    else ("Синхронизировано с NocoDB" if a.spend_synced_at else "Значение по умолчанию (не синхронизировано с NocoDB)")
+                ),
                 "farm_spend": a.farm_spend,
                 "farm_spend_label": format_cost(a.farm_spend, cur) if a.farm_spend is not None else "—",
                 "synced_label": _fmt_ts(a.spend_synced_at, zone),
@@ -690,6 +781,11 @@ def build_farm_requests_view(
         by_operator = []
         by_tag = []
         speed_chart = None
+        known_requesters: list[dict[str, str]] = []
+        social_accounts: list[dict[str, Any]] = []
+    else:
+        known_requesters = _known_requesters(db, queue_key)
+        social_accounts = _social_account_options(db)
 
     return {
         "queue_key": queue_key,
@@ -723,6 +819,12 @@ def build_farm_requests_view(
         "tag_options": all_tags,
         "operator_options": operator_options,
         "request_kind_options": REQUEST_KIND_OPTIONS,
+        "sasha_issue_kinds": SASHA_ISSUE_KINDS,
+        "ad_account_status_options": AD_ACCOUNT_STATUS_OPTIONS,
+        "egor_operator_tg_id": (settings.FARM_OPERATOR_EGOR_TG_ID or "").strip(),
+        "sasha_operator_tg_id": (settings.FARM_OPERATOR_SASHA_TG_ID or "").strip(),
+        "known_requesters": known_requesters,
+        "social_accounts": social_accounts,
         "currency": currency,
         "stats": stats,
         "buckets": buckets,

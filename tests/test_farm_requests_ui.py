@@ -802,3 +802,222 @@ def test_inline_cost_edit_ajax_and_readonly_shares(dept_ui_env):
     assert r_emp.json()["ok"] is False
 
 
+def test_manual_create_all_entities_and_ui_sticky_honesty(dept_ui_env):
+    import json
+    from app.models import FarmAdAccount, FarmSocialAccount
+
+    client, s, _dept = dept_ui_env
+    hdrs = {"X-Requested-With": "fetch", "Accept": "application/json"}
+
+    # Unauthenticated & employee blocked from all manual creation endpoints.
+    for ep in ("/requests/farm/create", "/requests/ad-accounts/create", "/requests/social-accounts/create"):
+        r_unauth = client.post(ep, data={"tag": "x"}, headers=hdrs)
+        assert r_unauth.status_code == 401
+    _login(client, "emp@x.io")
+    for ep in ("/requests/farm/create", "/requests/ad-accounts/create", "/requests/social-accounts/create"):
+        r_emp = client.post(ep, data={"tag": "x"}, headers=hdrs)
+        assert r_emp.status_code == 403
+
+    _login(client, "admin@x.io")
+
+    # Farm page renders sticky tables, modal opener, and dialog.
+    r_page = client.get("/requests?tab=farm&req_from=2026-12-01&req_to=2026-12-31")
+    assert r_page.status_code == 200
+    assert "data-sticky-table" in r_page.text
+    assert "req-col-sticky" in r_page.text
+    assert 'id="farm-create-dialog"' in r_page.text
+    assert "+ Добавить запись" in r_page.text
+    assert "+ Кабинет" in r_page.text
+
+    # 1. Social account created directly.
+    r_soc = client.post(
+        "/requests/social-accounts/create",
+        data={"name": "Web King 1", "bm_id": "BM-WEB-1", "owner_tag": "webtag"},
+        headers=hdrs,
+    )
+    assert r_soc.status_code == 200
+    assert r_soc.json()["ok"] is True
+    soc_row = s.query(FarmSocialAccount).filter(FarmSocialAccount.name == "Web King 1").one()
+    assert soc_row.bm_id == "BM-WEB-1"
+    assert soc_row.owner_tag == "webtag"
+
+    # 2. Direct ad account creation (+ duplicate & bad card rejected).
+    r_bad_card = client.post(
+        "/requests/ad-accounts/create",
+        data={"account_id": "WEB-ACCT-BAD", "card_number": "123", "requester_tag": "webtag"},
+        headers=hdrs,
+    )
+    assert r_bad_card.status_code == 400
+    r_acct = client.post(
+        "/requests/ad-accounts/create",
+        data={
+            "account_id": "WEB-ACCT-1",
+            "card_number": "4242 4242 4242 4242",
+            "social_account_id": str(soc_row.id),
+            "requester_tag": "webtag",
+            "requester_name": "Web Buyer",
+            "status": "active",
+            "spend": "120.5",
+            "farm_spend": "15",
+            "issued_date": "2026-12-20",
+        },
+        headers=hdrs,
+    )
+    assert r_acct.status_code == 200
+    assert r_acct.json()["ok"] is True
+    acct_row = s.query(FarmAdAccount).filter(FarmAdAccount.account_id == "WEB-ACCT-1").one()
+    assert acct_row.social_name == "Web King 1"
+    assert acct_row.bm_id == "BM-WEB-1"
+    assert acct_row.spend == pytest.approx(120.5)
+    assert acct_row.farm_spend == pytest.approx(15.0)
+    assert acct_row.card_number == "4242424242424242"
+
+    r_dup = client.post(
+        "/requests/ad-accounts/create",
+        data={"account_id": "web-acct-1", "requester_tag": "webtag"},
+        headers=hdrs,
+    )
+    assert r_dup.status_code == 400
+
+    # Unsynced ad account honestly shows default status indicator in admin view.
+    r_ledger = client.get("/requests?tab=farm&req_from=2026-12-01&req_to=2026-12-31")
+    assert "WEB-ACCT-1" in r_ledger.text
+    assert "по умолч." in r_ledger.text
+
+    # 3. Unban is rejected cleanly.
+    r_unban = client.post(
+        "/requests/farm/create",
+        data={"request_kind": "unban", "tag": "webtag"},
+        headers=hdrs,
+    )
+    assert r_unban.status_code == 400
+    assert "в разработке" in r_unban.json()["error"]
+
+    # 4. Standard request (new).
+    r_std = client.post(
+        "/requests/farm/create",
+        data={
+            "request_kind": "standard",
+            "initial_status": "new",
+            "tag": "webtag",
+            "requester_name": "Web Buyer",
+            "consumable_type": "avtik",
+            "ad_accounts_count": "2",
+            "needs_new_soc": "1",
+            "needs_new_bm": "1",
+            "tz_currency": "UTC+0 USD",
+            "priority": "urgent",
+            "created_at_date": "2026-12-21",
+        },
+        headers=hdrs,
+    )
+    assert r_std.status_code == 200
+    std_req = s.get(FarmRequest, r_std.json()["id"])
+    assert std_req.status == "new"
+    assert std_req.priority == "urgent"
+    assert std_req.consumable_type == "avtik"
+    assert std_req.creation_data_json["created_by_operator"] is True
+
+    # 5. Validation error on status='done' leaves no half-created request behind.
+    before_cnt = s.query(FarmRequest).count()
+    r_bad_done = client.post(
+        "/requests/farm/create",
+        data={
+            "request_kind": "issue_setup",
+            "initial_status": "done",
+            "tag": "webtag",
+            "ad_accounts_count": "1",
+            "done_soc_name": "Setup Soc",
+            "done_bm_id": "BM-SETUP-1",
+            "done_cards_json": "[]",
+            "done_cost": "100",
+        },
+        headers=hdrs,
+    )
+    assert r_bad_done.status_code == 400
+    assert s.query(FarmRequest).count() == before_cnt
+
+    # 6. issue_setup completed immediately creates social + ad account.
+    r_setup = client.post(
+        "/requests/farm/create",
+        data={
+            "request_kind": "issue_setup",
+            "initial_status": "done",
+            "tag": "webtag",
+            "ad_accounts_count": "1",
+            "created_at_date": "2026-12-22",
+            "done_soc_name": "Setup Soc 99",
+            "done_bm_id": "BM-99",
+            "done_cards_json": json.dumps([{"account_id": "SETUP-99", "card_number": "5111222233334444"}]),
+            "done_cost": "85.5",
+            "done_result": "Готово",
+        },
+        headers=hdrs,
+    )
+    assert r_setup.status_code == 200
+    assert s.query(FarmAdAccount).filter(FarmAdAccount.account_id == "SETUP-99").one().bm_id == "BM-99"
+    assert s.query(FarmSocialAccount).filter(FarmSocialAccount.name == "Setup Soc 99").one().bm_id == "BM-99"
+
+    # 7. issue_soc, issue_bm, issue_account, issue_fan_page all work end-to-end.
+    r_isoc = client.post(
+        "/requests/farm/create",
+        data={
+            "request_kind": "issue_soc", "initial_status": "done", "tag": "webtag",
+            "ad_accounts_count": "2", "done_soc_names": "Soc-One, Soc-Two", "done_cost": "20",
+        },
+        headers=hdrs,
+    )
+    assert r_isoc.status_code == 200
+    assert s.query(FarmSocialAccount).filter(FarmSocialAccount.name == "Soc-Two").count() == 1
+
+    r_ibm = client.post(
+        "/requests/farm/create",
+        data={
+            "request_kind": "issue_bm", "initial_status": "done", "tag": "webtag",
+            "social_account_id": str(soc_row.id), "ad_accounts_count": "1",
+            "done_bm_ids": "BM-NEW-777", "done_cost": "30",
+        },
+        headers=hdrs,
+    )
+    assert r_ibm.status_code == 200
+
+    r_iacc = client.post(
+        "/requests/farm/create",
+        data={
+            "request_kind": "issue_account", "initial_status": "done", "tag": "webtag",
+            "social_account_id": str(soc_row.id), "ad_accounts_count": "1",
+            "done_cards_json": json.dumps([{"account_id": "CAB-777", "card_number": "4111111111111111"}]),
+            "done_cost": "40",
+        },
+        headers=hdrs,
+    )
+    assert r_iacc.status_code == 200
+    assert s.query(FarmAdAccount).filter(FarmAdAccount.account_id == "CAB-777").count() == 1
+
+    r_ifp = client.post(
+        "/requests/farm/create",
+        data={
+            "request_kind": "issue_fan_page", "initial_status": "done", "tag": "webtag",
+            "social_account_id": str(soc_row.id), "ad_accounts_count": "1",
+            "done_fan_page_ids": "FP-123", "done_cost": "10",
+        },
+        headers=hdrs,
+    )
+    assert r_ifp.status_code == 200
+    assert s.get(FarmRequest, r_ifp.json()["id"]).completion_data_json["fan_page_ids"] == ["FP-123"]
+
+    # Public share link never renders manual creation modal or buttons.
+    r_share = client.post(
+        "/requests/share",
+        data={"queue_key": "farm_requests", "label": "RO Modal", "expires_days": "30", "next_url": "/requests?tab=farm"},
+        follow_redirects=True,
+    )
+    token = r_share.text.split('value="http://localhost:8000/s/requests/', 1)[1].split('"', 1)[0]
+    client.post("/logout")
+    r_pub = client.get(f"/s/requests/{token}?req_from=2026-12-01&req_to=2026-12-31")
+    assert r_pub.status_code == 200
+    assert "farm-create-dialog" not in r_pub.text
+    assert "+ Добавить запись" not in r_pub.text
+    assert "+ Кабинет" not in r_pub.text
+
+

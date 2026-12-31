@@ -146,7 +146,7 @@
 
   // ── modern custom <select> ─────────────────────────────────────────────────
   function enhanceSelect(select) {
-    if (select.disabled || select.multiple || select.dataset.pkInit || select.closest('.pk-wrap')) return;
+    if (select.disabled || select.multiple || select.dataset.pkInit || select.dataset.noPk !== undefined || select.closest('.pk-wrap')) return;
     select.dataset.pkInit = '1';
 
     var wrap = el('div', 'pk-wrap');
@@ -745,6 +745,7 @@
       panel.replaceWith(next);
       initPickers(next);
       initReqCharts(next);
+      initStickyTables();
       if (history && history.replaceState) history.replaceState(null, '', u.pathname + u.search + location.hash);
       if (panelId === 'buying-requests') refreshRequestsAnalysis(u.search);
     }).catch(function () {
@@ -856,6 +857,7 @@
     scope.querySelectorAll('[data-kpi-toggle]').forEach(syncKpi);
     initPickers(scope);
     initReqCharts(scope);
+    initStickyTables();
   }
 
   function analysisSection() {
@@ -1127,6 +1129,502 @@
         err.hidden = false;
       }
       if (input) input.focus();
+    });
+  });
+
+  // ── viewport-sticky table headers for horizontally scrollable farm tables ─
+  var stickyBar = null;
+  var stickyTarget = null;
+  var stickyRaf = 0;
+
+  function ensureStickyBar() {
+    if (stickyBar) return stickyBar;
+    stickyBar = el('div', 'req-sticky-head');
+    stickyBar.setAttribute('aria-hidden', 'true');
+    stickyBar.hidden = true;
+    document.body.appendChild(stickyBar);
+    return stickyBar;
+  }
+
+  function topHeaderBottom() {
+    var top = document.querySelector('.top');
+    if (!top) return 0;
+    var rect = top.getBoundingClientRect();
+    return Math.max(0, Math.round(rect.bottom));
+  }
+
+  function syncStickyMirror(wrap) {
+    var bar = ensureStickyBar();
+    var table = wrap.querySelector('table');
+    var thead = table && table.querySelector('thead');
+    if (!table || !thead) { bar.hidden = true; stickyTarget = null; return; }
+
+    var wrapRect = wrap.getBoundingClientRect();
+    var tableRect = table.getBoundingClientRect();
+    var srcThs = Array.prototype.slice.call(thead.querySelectorAll('tr th'));
+    if (!srcThs.length) { bar.hidden = true; stickyTarget = null; return; }
+
+    var mirrorTable = document.createElement('table');
+    mirrorTable.style.width = tableRect.width + 'px';
+    var mirrorHead = document.createElement('thead');
+    var mirrorRow = document.createElement('tr');
+    srcThs.forEach(function (th) {
+      var mth = document.createElement('th');
+      if (th.classList.contains('num')) mth.className = 'num';
+      if (th.classList.contains('req-col-sticky')) mth.classList.add('req-col-sticky');
+      mth.textContent = th.textContent;
+      mth.style.width = th.getBoundingClientRect().width + 'px';
+      mirrorRow.appendChild(mth);
+    });
+    mirrorHead.appendChild(mirrorRow);
+    mirrorTable.appendChild(mirrorHead);
+
+    bar.replaceChildren(mirrorTable);
+    bar.style.left = wrapRect.left + 'px';
+    bar.style.width = wrapRect.width + 'px';
+    bar.scrollLeft = wrap.scrollLeft;
+    stickyTarget = wrap;
+  }
+
+  function updateStickyHeaders() {
+    stickyRaf = 0;
+    var bar = ensureStickyBar();
+    var headerBottom = topHeaderBottom();
+    var wraps = Array.prototype.slice.call(document.querySelectorAll('[data-sticky-table]'));
+    var active = null;
+
+    for (var i = 0; i < wraps.length; i++) {
+      var wrap = wraps[i];
+      if (!wrap.offsetParent) continue;
+      var table = wrap.querySelector('table');
+      var thead = table && table.querySelector('thead');
+      if (!table || !thead) continue;
+      var theadRect = thead.getBoundingClientRect();
+      var tableRect = table.getBoundingClientRect();
+      if (theadRect.top < headerBottom && tableRect.bottom > headerBottom + theadRect.height + 16) {
+        active = wrap;
+        break;
+      }
+    }
+
+    if (!active) {
+      bar.hidden = true;
+      stickyTarget = null;
+      return;
+    }
+
+    if (stickyTarget !== active) {
+      syncStickyMirror(active);
+    } else {
+      var wRect = active.getBoundingClientRect();
+      var tbl = active.querySelector('table');
+      var tRect = tbl ? tbl.getBoundingClientRect() : null;
+      var mTbl = bar.querySelector('table');
+      if (mTbl && tRect && Math.abs(parseFloat(mTbl.style.width || '0') - tRect.width) > 1) {
+        syncStickyMirror(active);
+      } else {
+        bar.style.left = wRect.left + 'px';
+        bar.style.width = wRect.width + 'px';
+        bar.scrollLeft = active.scrollLeft;
+      }
+    }
+    bar.style.top = headerBottom + 'px';
+    bar.hidden = false;
+  }
+
+  function scheduleStickyUpdate() {
+    if (stickyRaf) return;
+    stickyRaf = requestAnimationFrame(updateStickyHeaders);
+  }
+
+  function initStickyTables() {
+    document.querySelectorAll('[data-sticky-table]').forEach(function (wrap) {
+      if (wrap.dataset.stickyBound) return;
+      wrap.dataset.stickyBound = '1';
+      wrap.addEventListener('scroll', function () {
+        if (stickyTarget === wrap && stickyBar && !stickyBar.hidden) {
+          stickyBar.scrollLeft = wrap.scrollLeft;
+        }
+      }, { passive: true });
+    });
+    stickyTarget = null;
+    scheduleStickyUpdate();
+  }
+
+  window.addEventListener('scroll', scheduleStickyUpdate, { passive: true });
+  window.addEventListener('resize', function () {
+    stickyTarget = null;
+    scheduleStickyUpdate();
+  }, { passive: true });
+  document.addEventListener('toggle', function () {
+    stickyTarget = null;
+    scheduleStickyUpdate();
+  }, true);
+
+  // ── manual entry modal for farm requests / ad accounts / social accounts ──
+  var QTY_LABELS = {
+    standard: 'Кол-во рабочих аккаунтов',
+    issue_setup: 'Кол-во кабинетов',
+    issue_soc: 'Кол-во соцов',
+    issue_bm: 'Кол-во БМ',
+    issue_account: 'Кол-во кабинетов',
+    issue_fan_page: 'Кол-во фан пейджей'
+  };
+
+  function getFarmDialog() {
+    return document.getElementById('farm-create-dialog');
+  }
+
+  function showModalError(dialog, msg) {
+    var box = dialog && dialog.querySelector('[data-modal-err]');
+    if (!box) return;
+    if (!msg) {
+      box.hidden = true;
+      box.textContent = '';
+    } else {
+      box.textContent = msg;
+      box.hidden = false;
+      box.scrollIntoView({ block: 'nearest' });
+    }
+  }
+
+  function setModalTab(dialog, tab) {
+    if (!dialog) return;
+    showModalError(dialog, '');
+    dialog.querySelectorAll('[data-modal-tab]').forEach(function (btn) {
+      var on = btn.dataset.modalTab === tab;
+      btn.classList.toggle('on', on);
+      btn.setAttribute('aria-selected', String(on));
+    });
+    dialog.querySelectorAll('[data-modal-pane]').forEach(function (pane) {
+      pane.hidden = pane.dataset.modalPane !== tab;
+    });
+  }
+
+  function syncRequestModalFields(dialog) {
+    var form = dialog && dialog.querySelector('[data-modal-pane="request"]');
+    if (!form) return;
+    var kindInput = form.querySelector('input[name="request_kind"]:checked');
+    var kind = kindInput ? kindInput.value : 'standard';
+    var statusInput = form.querySelector('input[name="initial_status"]:checked');
+    var status = statusInput ? statusInput.value : 'new';
+
+    form.querySelectorAll('[data-show-kind]').forEach(function (grp) {
+      var allowed = (grp.dataset.showKind || '').split(/\s+/);
+      var show = allowed.indexOf(kind) !== -1;
+      grp.hidden = !show;
+      grp.querySelectorAll('input, select, textarea').forEach(function (el) {
+        if (!el.matches('[data-std-new-soc], [data-std-new-bm]')) {
+          el.disabled = !show;
+        } else {
+          el.disabled = !show;
+        }
+      });
+    });
+
+    // Re-apply new-soc / new-bm disable state when standard is visible
+    if (kind === 'standard') {
+      var newSoc = form.querySelector('[data-std-new-soc]');
+      var socIn = form.querySelector('[data-std-soc-input]');
+      if (newSoc && socIn) socIn.disabled = Boolean(newSoc.checked);
+      var newBm = form.querySelector('[data-std-new-bm]');
+      var bmIn = form.querySelector('[data-std-bm-input]');
+      if (newBm && bmIn) bmIn.disabled = Boolean(newBm.checked);
+    }
+
+    var qtyLbl = form.querySelector('[data-qty-label]');
+    if (qtyLbl) {
+      qtyLbl.textContent = (QTY_LABELS[kind] || 'Кол-во') + ' ';
+      var star = el('span', 'farm-req', '*');
+      qtyLbl.appendChild(star);
+    }
+
+    var doneBox = form.querySelector('[data-done-section]');
+    if (doneBox) {
+      var isDone = status === 'done';
+      doneBox.hidden = !isDone;
+      doneBox.querySelectorAll('[data-done-kind]').forEach(function (el) {
+        var allowed = (el.dataset.doneKind || '').split(/\s+/);
+        var show = isDone && allowed.indexOf(kind) !== -1;
+        el.hidden = !show;
+      });
+    }
+  }
+
+  function addCardPairRow(list) {
+    var row = el('div', 'farm-card-pair');
+    row.setAttribute('data-card-pair', '');
+    var idIn = document.createElement('input');
+    idIn.type = 'text';
+    idIn.placeholder = 'ID кабинета';
+    idIn.setAttribute('data-pair-id', '');
+    var cardIn = document.createElement('input');
+    cardIn.type = 'text';
+    cardIn.placeholder = 'Номер карты (13–19 цифр)';
+    cardIn.inputMode = 'numeric';
+    cardIn.setAttribute('data-pair-card', '');
+    var delBtn = el('button', 'farm-pair-del', '×');
+    delBtn.type = 'button';
+    delBtn.title = 'Удалить строку';
+    delBtn.setAttribute('aria-label', 'Удалить строку');
+    delBtn.setAttribute('data-remove-card-row', '');
+    row.appendChild(idIn);
+    row.appendChild(cardIn);
+    row.appendChild(delBtn);
+    list.appendChild(row);
+    idIn.focus();
+  }
+
+  function showFarmBanner(msg) {
+    var banner = document.getElementById('farm-action-msg');
+    if (!banner) return;
+    banner.textContent = msg;
+    banner.hidden = false;
+    banner.scrollIntoView({ block: 'nearest', behavior: 'smooth' });
+  }
+
+  function refreshFarmPanelAfterCreate(openFoldId, msg) {
+    reqCache.clear();
+    pageCache.clear();
+    var panel = document.getElementById('farm-requests-requests');
+    if (!panel) { location.reload(); return; }
+    var base = panel.dataset.reqBase || '/requests';
+    var month = panel.dataset.reqMonth || '';
+    var tab = panel.dataset.reqTab || 'farm';
+    var endpoint = panel.dataset.reqPanelUrl || '/requests/panel';
+    var filterForm = panel.querySelector('.req-panel-body > form.req-filters');
+    var params = new URLSearchParams();
+    if (filterForm) {
+      new FormData(filterForm).forEach(function (val, key) {
+        if (val !== '' && key !== 'tab' && key !== 'month') params.set(key, String(val));
+      });
+    }
+    if (endpoint === '/requests/panel') {
+      params.set('req_base', base);
+      if (month) params.set('req_month', month);
+      if (tab) params.set('req_tab', tab);
+    }
+    var openIds = {};
+    panel.querySelectorAll('details[id][open]').forEach(function (d) { openIds[d.id] = true; });
+    if (openFoldId) openIds[openFoldId] = true;
+
+    fetch(endpoint + '?' + params.toString(), {
+      headers: { 'X-Requested-With': 'fetch' },
+      credentials: 'same-origin'
+    }).then(function (r) {
+      return r.ok ? r.text() : Promise.reject();
+    }).then(function (html) {
+      var doc = new DOMParser().parseFromString(html, 'text/html');
+      var next = doc.getElementById('farm-requests-requests');
+      if (!next) { location.reload(); return; }
+      next.open = true;
+      Object.keys(openIds).forEach(function (id) {
+        var t = next.querySelector('#' + CSS.escape(id));
+        if (t) t.open = true;
+      });
+      panel.replaceWith(next);
+      initPickers(next);
+      initReqCharts(next);
+      initStickyTables();
+      showFarmBanner(msg);
+      if (openFoldId) {
+        var fold = next.querySelector('#' + CSS.escape(openFoldId));
+        if (fold && fold.scrollIntoView) fold.scrollIntoView({ block: 'nearest', behavior: 'smooth' });
+      }
+    }).catch(function () {
+      location.reload();
+    });
+  }
+
+  document.addEventListener('click', function (e) {
+    var opener = e.target.closest && e.target.closest('[data-open-farm-modal]');
+    if (opener) {
+      var dialog = getFarmDialog();
+      if (!dialog) return;
+      var targetTab = opener.dataset.openFarmModal || 'request';
+      setModalTab(dialog, targetTab);
+      syncRequestModalFields(dialog);
+      if (typeof dialog.showModal === 'function') dialog.showModal();
+      else dialog.setAttribute('open', '');
+      return;
+    }
+
+    var closer = e.target.closest && e.target.closest('[data-modal-close]');
+    if (closer) {
+      var dlg = closer.closest('dialog');
+      if (dlg) {
+        if (typeof dlg.close === 'function') dlg.close();
+        else dlg.removeAttribute('open');
+      }
+      return;
+    }
+
+    var tabBtn = e.target.closest && e.target.closest('[data-modal-tab]');
+    if (tabBtn) {
+      setModalTab(tabBtn.closest('dialog'), tabBtn.dataset.modalTab);
+      return;
+    }
+
+    var addRowBtn = e.target.closest && e.target.closest('[data-add-card-row]');
+    if (addRowBtn) {
+      var list = addRowBtn.closest('[data-done-kind]').querySelector('[data-cards-list]');
+      if (list) addCardPairRow(list);
+      return;
+    }
+
+    var delRowBtn = e.target.closest && e.target.closest('[data-remove-card-row]');
+    if (delRowBtn) {
+      var list2 = delRowBtn.closest('[data-cards-list]');
+      var row = delRowBtn.closest('[data-card-pair]');
+      if (list2 && row) {
+        if (list2.querySelectorAll('[data-card-pair]').length > 1) {
+          row.remove();
+        } else {
+          row.querySelectorAll('input').forEach(function (inp) { inp.value = ''; });
+        }
+      }
+      return;
+    }
+
+    // Close modal when clicking directly on backdrop
+    var clickedDlg = e.target && e.target.id === 'farm-create-dialog' ? e.target : null;
+    if (clickedDlg) {
+      var rect = clickedDlg.getBoundingClientRect();
+      var outside = e.clientX < rect.left || e.clientX > rect.right || e.clientY < rect.top || e.clientY > rect.bottom;
+      if (outside && typeof clickedDlg.close === 'function') clickedDlg.close();
+    }
+  });
+
+  document.addEventListener('change', function (e) {
+    var t = e.target;
+    if (!t || !t.closest) return;
+    var dialog = t.closest('#farm-create-dialog');
+    if (!dialog) return;
+
+    if (t.matches('input[name="request_kind"], input[name="initial_status"], [data-std-new-soc], [data-std-new-bm]')) {
+      // Auto-pick suggested farmer when switching kind if no farmer manually picked
+      if (t.matches('input[name="request_kind"]')) {
+        var opSel = dialog.querySelector('[data-req-op-select]');
+        if (opSel && !opSel.dataset.userTouched) {
+          var suggested = t.dataset.sashaOp || t.dataset.egorOp || '';
+          if (suggested) opSel.value = suggested;
+        }
+      }
+      syncRequestModalFields(dialog);
+      return;
+    }
+
+    if (t.matches('[data-req-op-select]')) {
+      t.dataset.userTouched = '1';
+      return;
+    }
+
+    if (t.matches('[data-req-buyer-select]')) {
+      var opt = t.options[t.selectedIndex];
+      if (opt && opt.value) {
+        var tagIn = dialog.querySelector('[data-req-tag-input]');
+        var nameIn = dialog.querySelector('[data-req-name-input]');
+        if (tagIn && opt.dataset.tag) tagIn.value = opt.dataset.tag;
+        if (nameIn && opt.dataset.name) nameIn.value = opt.dataset.name;
+      }
+      return;
+    }
+
+    if (t.matches('[data-acct-buyer-select]')) {
+      var opt2 = t.options[t.selectedIndex];
+      if (opt2 && opt2.value) {
+        var tagIn2 = dialog.querySelector('[data-acct-tag-input]');
+        var nameIn2 = dialog.querySelector('[data-acct-name-input]');
+        if (tagIn2 && opt2.dataset.tag) tagIn2.value = opt2.dataset.tag;
+        if (nameIn2 && opt2.dataset.name) nameIn2.value = opt2.dataset.name;
+      }
+      return;
+    }
+
+    if (t.matches('[data-soc-buyer-select]')) {
+      var opt3 = t.options[t.selectedIndex];
+      if (opt3 && opt3.value) {
+        var tagIn3 = dialog.querySelector('[data-soc-tag-input]');
+        if (tagIn3 && opt3.dataset.tag) tagIn3.value = opt3.dataset.tag;
+      }
+      return;
+    }
+
+    if (t.matches('[data-soc-pick]')) {
+      var sOpt = t.options[t.selectedIndex];
+      var sName = dialog.querySelector('[data-soc-manual-input]');
+      var sBm = dialog.querySelector('[data-soc-bm-input]');
+      if (sOpt && sOpt.value) {
+        if (sName) sName.value = sOpt.dataset.name || '';
+        if (sBm && sOpt.dataset.bm) sBm.value = sOpt.dataset.bm;
+      }
+      return;
+    }
+
+    if (t.matches('[data-acct-soc-pick]')) {
+      var aOpt = t.options[t.selectedIndex];
+      var aName = dialog.querySelector('[data-acct-soc-name]');
+      var aBm = dialog.querySelector('[data-acct-bm-id]');
+      if (aOpt && aOpt.value) {
+        if (aName) aName.value = aOpt.dataset.name || '';
+        if (aBm && aOpt.dataset.bm) aBm.value = aOpt.dataset.bm;
+      }
+    }
+  });
+
+  document.addEventListener('submit', function (e) {
+    var form = e.target && e.target.closest && e.target.closest('[data-farm-create-form]');
+    if (!form) return;
+    e.preventDefault();
+    var dialog = form.closest('#farm-create-dialog');
+    var submitBtn = form.querySelector('[data-modal-submit]');
+    showModalError(dialog, '');
+
+    // Serialize dynamic ad account / card pairs when present
+    var cardsHidden = form.querySelector('[data-cards-json]');
+    if (cardsHidden) {
+      var pairs = [];
+      form.querySelectorAll('[data-card-pair]').forEach(function (row) {
+        var aid = (row.querySelector('[data-pair-id]').value || '').trim();
+        var card = (row.querySelector('[data-pair-card]').value || '').trim();
+        if (aid || card) pairs.push({ account_id: aid, card_number: card });
+      });
+      cardsHidden.value = JSON.stringify(pairs);
+    }
+
+    var origText = submitBtn ? submitBtn.textContent : '';
+    if (submitBtn) { submitBtn.disabled = true; submitBtn.textContent = 'Сохранение…'; }
+
+    fetch(form.getAttribute('action'), {
+      method: 'POST',
+      body: new FormData(form),
+      headers: {
+        'X-Requested-With': 'fetch',
+        'Accept': 'application/json'
+      },
+      credentials: 'same-origin'
+    }).then(function (r) {
+      return r.json().catch(function () { return {}; }).then(function (data) {
+        return { ok: r.ok, data: data };
+      });
+    }).then(function (res) {
+      if (submitBtn) { submitBtn.disabled = false; submitBtn.textContent = origText; }
+      if (!res.ok || !res.data || !res.data.ok) {
+        showModalError(dialog, (res.data && res.data.error) || 'Не удалось сохранить запись.');
+        return;
+      }
+      var pane = form.dataset.modalPane;
+      var statusVal = '';
+      var stRadio = form.querySelector('input[name="initial_status"]:checked');
+      if (stRadio) statusVal = stRadio.value;
+      var openFoldId = 'farm-requests-recent-requests';
+      if (pane === 'ad_account') openFoldId = 'farm-ad-accounts-ledger';
+      else if (pane === 'request' && (statusVal === 'new' || statusVal === 'in_progress')) openFoldId = 'farm-requests-unresolved-requests';
+      if (dialog && typeof dialog.close === 'function') dialog.close();
+      refreshFarmPanelAfterCreate(openFoldId, res.data.message || 'Запись сохранена.');
+    }).catch(function () {
+      if (submitBtn) { submitBtn.disabled = false; submitBtn.textContent = origText; }
+      showModalError(dialog, 'Ошибка сети. Попробуйте ещё раз.');
     });
   });
 

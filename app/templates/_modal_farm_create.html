@@ -1,0 +1,379 @@
+<dialog class="farm-modal" id="farm-create-dialog" aria-labelledby="farm-create-title">
+  <div class="farm-modal-head">
+    <div>
+      <h2 id="farm-create-title">Добавить запись вручную</h2>
+      <p class="muted small">Все сущности, доступные в Telegram-боте, плюс прямое добавление кабинетов и соцов.</p>
+    </div>
+    <button type="button" class="farm-modal-close" data-modal-close aria-label="Закрыть окно">
+      <svg viewBox="0 0 16 16" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><path d="M4 4l8 8M12 4l-8 8"/></svg>
+    </button>
+  </div>
+
+  <div class="farm-modal-tabs" role="tablist" aria-label="Тип записи">
+    <button type="button" class="farm-mtab on" role="tab" aria-selected="true" data-modal-tab="request">Заявка</button>
+    <button type="button" class="farm-mtab" role="tab" aria-selected="false" data-modal-tab="ad_account">Рекламный кабинет</button>
+    <button type="button" class="farm-mtab" role="tab" aria-selected="false" data-modal-tab="social">Соц (Кинг)</button>
+  </div>
+
+  <div class="farm-modal-body">
+    <div class="flash error farm-modal-err" data-modal-err role="alert" hidden></div>
+
+    {# ── TAB 1: FARM REQUEST (matches all TG bot request types + completion) ── #}
+    <form method="post" action="/requests/farm/create" class="farm-mform" data-modal-pane="request" data-farm-create-form novalidate>
+      <input type="hidden" name="next_url" value="{{ dq_url() }}">
+      <input type="hidden" name="done_cards_json" value="[]" data-cards-json>
+
+      <div class="farm-field-group">
+        <span class="farm-label">Тип заявки</span>
+        <div class="farm-kind-grid">
+          <label class="farm-kind-card">
+            <input type="radio" name="request_kind" value="standard" checked data-egor-op="{{ dv.egor_operator_tg_id }}">
+            <span class="farm-kind-title">Стандартная</span>
+            <span class="farm-kind-desc">Автик / лог / БМ+3</span>
+          </label>
+          <label class="farm-kind-card">
+            <input type="radio" name="request_kind" value="issue_setup" data-sasha-op="{{ dv.sasha_operator_tg_id }}">
+            <span class="farm-kind-title">Сетап</span>
+            <span class="farm-kind-desc">Соц + БМ + кабинеты</span>
+          </label>
+          <label class="farm-kind-card">
+            <input type="radio" name="request_kind" value="issue_soc" data-sasha-op="{{ dv.sasha_operator_tg_id }}">
+            <span class="farm-kind-title">Соц</span>
+            <span class="farm-kind-desc">Выдача новых соцов</span>
+          </label>
+          <label class="farm-kind-card">
+            <input type="radio" name="request_kind" value="issue_bm" data-sasha-op="{{ dv.sasha_operator_tg_id }}">
+            <span class="farm-kind-title">БМ</span>
+            <span class="farm-kind-desc">БМ на существующий соц</span>
+          </label>
+          <label class="farm-kind-card">
+            <input type="radio" name="request_kind" value="issue_account" data-sasha-op="{{ dv.sasha_operator_tg_id }}">
+            <span class="farm-kind-title">Кабинеты</span>
+            <span class="farm-kind-desc">Кабинеты на соц</span>
+          </label>
+          <label class="farm-kind-card">
+            <input type="radio" name="request_kind" value="issue_fan_page" data-sasha-op="{{ dv.sasha_operator_tg_id }}">
+            <span class="farm-kind-title">Фан пейдж</span>
+            <span class="farm-kind-desc">Фан пейджи на соц</span>
+          </label>
+          <div class="farm-kind-card is-disabled" title="В Telegram-боте ветка «Разбан» также пока в разработке">
+            <span class="farm-kind-title">Разбан</span>
+            <span class="farm-kind-desc">В разработке</span>
+          </div>
+        </div>
+      </div>
+
+      <div class="farm-grid-2">
+        <label>
+          <span>Заказчик из TG-бота <span class="muted">(необязательно)</span></span>
+          <select name="requester_tg_id" data-no-pk data-req-buyer-select>
+            <option value="">Ввести вручную / не привязывать</option>
+            {% for b in dv.known_requesters %}
+            <option value="{{ b.tg_user_id }}" data-tag="{{ b.tag }}" data-name="{{ b.name }}">{{ b.tag }}{% if b.name and b.name != b.tag %} — {{ b.name }}{% endif %}</option>
+            {% endfor %}
+          </select>
+        </label>
+        <label>
+          <span>Тэг <span class="farm-req">*</span></span>
+          <input type="text" name="tag" required placeholder="Например, alpha" data-req-tag-input>
+        </label>
+        <label>
+          <span>Имя заказчика</span>
+          <input type="text" name="requester_name" placeholder="Как отображать в таблице" data-req-name-input>
+        </label>
+        <label>
+          <span>Фармер (исполнитель)</span>
+          <select name="operator_tg_id" data-no-pk data-req-op-select>
+            <option value="">Не назначен</option>
+            {% for op_id, op_label in dv.operator_options %}
+            <option value="{{ op_id }}">{{ op_label }}</option>
+            {% endfor %}
+          </select>
+        </label>
+      </div>
+
+      {# Standard-only fields #}
+      <div class="farm-grid-2" data-show-kind="standard">
+        <label>
+          <span>Вид рабочего аккаунта <span class="farm-req">*</span></span>
+          <select name="consumable_type" data-no-pk>
+            {% for k, label in dv.consumable_options %}
+            <option value="{{ k }}">{{ label }}</option>
+            {% endfor %}
+          </select>
+        </label>
+        <label>
+          <span>Приоритет</span>
+          <select name="priority" data-no-pk>
+            {% for k, label in dv.priority_options %}
+            <option value="{{ k }}">{{ label }}</option>
+            {% endfor %}
+          </select>
+        </label>
+        <div class="farm-field-col">
+          <label>
+            <span>Соц (если есть)</span>
+            <input type="text" name="target_soc" placeholder="Название соца" data-std-soc-input>
+          </label>
+          <label class="checkbox small">
+            <input type="checkbox" name="needs_new_soc" value="1" data-std-new-soc>
+            <span>Нужен новый соц</span>
+          </label>
+        </div>
+        <div class="farm-field-col">
+          <label>
+            <span>БМ (если есть)</span>
+            <input type="text" name="target_bm" placeholder="Название или ID БМ" data-std-bm-input>
+          </label>
+          <label class="checkbox small">
+            <input type="checkbox" name="needs_new_bm" value="1" data-std-new-bm>
+            <span>Нужен новый БМ</span>
+          </label>
+        </div>
+        <label class="wide-span">
+          <span>Тайм зона / валюта <span class="muted">(необязательно)</span></span>
+          <input type="text" name="tz_currency" placeholder="Например, UTC+3 USD">
+        </label>
+      </div>
+
+      {# Social picker for issue_bm / issue_account / issue_fan_page #}
+      <div class="farm-grid-2" data-show-kind="issue_bm issue_account issue_fan_page" hidden>
+        <label>
+          <span>Выбрать соц из базы</span>
+          <select name="social_account_id" data-no-pk data-soc-pick>
+            <option value="">Ввести соц вручную</option>
+            {% for s in dv.social_accounts %}
+            <option value="{{ s.id }}" data-name="{{ s.name }}" data-bm="{{ s.bm_id }}">{{ s.name }}{% if s.bm_id %} (БМ: {{ s.bm_id }}){% endif %}{% if s.owner_tag %} · {{ s.owner_tag }}{% endif %}</option>
+            {% endfor %}
+          </select>
+        </label>
+        <label>
+          <span>Название соца <span class="farm-req">*</span></span>
+          <input type="text" name="target_soc" placeholder="Название соца" data-soc-manual-input>
+        </label>
+        <label class="wide-span">
+          <span>ID БМ <span class="muted">(если известен)</span></span>
+          <input type="text" name="bm_id" placeholder="БМ ID" data-soc-bm-input>
+        </label>
+      </div>
+
+      <div class="farm-grid-2">
+        <label>
+          <span data-qty-label>Кол-во рабочих аккаунтов <span class="farm-req">*</span></span>
+          <input type="number" name="ad_accounts_count" min="1" max="10000" value="1" required>
+        </label>
+        <label>
+          <span>Дата заявки <span class="muted">(пусто = сейчас)</span></span>
+          <input type="date" name="created_at_date">
+        </label>
+      </div>
+
+      <div class="farm-field-group">
+        <span class="farm-label">Статус при создании</span>
+        <div class="farm-seg-row">
+          <label class="farm-seg-opt">
+            <input type="radio" name="initial_status" value="new" checked>
+            <span>Новая</span>
+          </label>
+          <label class="farm-seg-opt">
+            <input type="radio" name="initial_status" value="in_progress">
+            <span>В работе</span>
+          </label>
+          <label class="farm-seg-opt">
+            <input type="radio" name="initial_status" value="done">
+            <span>Завершена (с выдачей)</span>
+          </label>
+        </div>
+      </div>
+
+      {# Completion section shown when status == 'done' #}
+      <div class="farm-done-box" data-done-section hidden>
+        <div class="farm-done-title">Результат выполнения (как при завершении в боте)</div>
+
+        <div class="farm-grid-2" data-done-kind="standard issue_setup">
+          <label>
+            <span>Название выданного соца <span class="farm-req">*</span></span>
+            <input type="text" name="done_soc_name" placeholder="Название соца">
+          </label>
+          <label data-done-kind="issue_setup" hidden>
+            <span>ID бизнес-менеджера (БМ) <span class="farm-req">*</span></span>
+            <input type="text" name="done_bm_id" placeholder="ID БМ">
+          </label>
+        </div>
+
+        <label data-done-kind="issue_soc" hidden>
+          <span>Названия выданных соцов <span class="farm-req">*</span></span>
+          <textarea name="done_soc_names" rows="2" placeholder="Через запятую или с новой строки"></textarea>
+        </label>
+
+        <label data-done-kind="issue_bm" hidden>
+          <span>ID выданных БМ <span class="farm-req">*</span></span>
+          <textarea name="done_bm_ids" rows="2" placeholder="Через запятую или с новой строки"></textarea>
+        </label>
+
+        <label data-done-kind="issue_fan_page" hidden>
+          <span>Названия или ID фан пейджей <span class="farm-req">*</span></span>
+          <textarea name="done_fan_page_ids" rows="2" placeholder="Через запятую или с новой строки"></textarea>
+        </label>
+
+        <div class="farm-field-group" data-done-kind="standard issue_setup issue_account">
+          <div class="farm-cards-head">
+            <span class="farm-label">Пары «ID кабинета — номер карты» <span class="farm-req">*</span></span>
+            <button type="button" class="btn small-btn" data-add-card-row>+ Добавить кабинет</button>
+          </div>
+          <div class="farm-cards-list" data-cards-list>
+            <div class="farm-card-pair" data-card-pair>
+              <input type="text" placeholder="ID кабинета (напр. 1234567890)" data-pair-id>
+              <input type="text" placeholder="Номер карты (13–19 цифр)" inputmode="numeric" data-pair-card>
+              <button type="button" class="farm-pair-del" data-remove-card-row title="Удалить строку" aria-label="Удалить строку">×</button>
+            </div>
+          </div>
+        </div>
+
+        <div class="farm-grid-2">
+          <label>
+            <span>Cost ({{ dv.currency }}) <span class="farm-req">*</span></span>
+            <input type="text" name="done_cost" inputmode="decimal" placeholder="Например, 150 или 12,5">
+          </label>
+          <label>
+            <span>Результат / комментарий <span class="muted">(необязательно)</span></span>
+            <input type="text" name="done_result" placeholder="Короткий комментарий">
+          </label>
+        </div>
+      </div>
+
+      <div class="farm-modal-foot">
+        <button type="button" class="btn" data-modal-close>Отмена</button>
+        <button type="submit" class="btn primary" data-modal-submit>Создать заявку</button>
+      </div>
+    </form>
+
+    {# ── TAB 2: DIRECT AD ACCOUNT ── #}
+    <form method="post" action="/requests/ad-accounts/create" class="farm-mform" data-modal-pane="ad_account" data-farm-create-form hidden novalidate>
+      <input type="hidden" name="next_url" value="{{ dq_url() }}">
+      <div class="farm-grid-2">
+        <label>
+          <span>ID кабинета <span class="farm-req">*</span></span>
+          <input type="text" name="account_id" required placeholder="Например, 1234567890">
+        </label>
+        <label>
+          <span>Номер карты <span class="muted">(необязательно)</span></span>
+          <input type="text" name="card_number" inputmode="numeric" placeholder="13–19 цифр">
+        </label>
+        <label>
+          <span>Статус</span>
+          <select name="status" data-no-pk>
+            {% for k, label in dv.ad_account_status_options %}
+            <option value="{{ k }}">{{ label }}</option>
+            {% endfor %}
+          </select>
+        </label>
+        <label>
+          <span>Дата выдачи <span class="muted">(пусто = сейчас)</span></span>
+          <input type="date" name="issued_date">
+        </label>
+        <label>
+          <span>Выбрать соц из базы</span>
+          <select name="social_account_id" data-no-pk data-acct-soc-pick>
+            <option value="">Ввести соц вручную</option>
+            {% for s in dv.social_accounts %}
+            <option value="{{ s.id }}" data-name="{{ s.name }}" data-bm="{{ s.bm_id }}">{{ s.name }}{% if s.bm_id %} (БМ: {{ s.bm_id }}){% endif %}</option>
+            {% endfor %}
+          </select>
+        </label>
+        <label>
+          <span>Соц (Кинг)</span>
+          <input type="text" name="social_name" placeholder="Название соца" data-acct-soc-name>
+        </label>
+        <label>
+          <span>БМ ID</span>
+          <input type="text" name="bm_id" placeholder="ID БМ" data-acct-bm-id>
+        </label>
+        <label>
+          <span>Фармер</span>
+          <select name="operator_tg_id" data-no-pk>
+            <option value="">Не назначен</option>
+            {% for op_id, op_label in dv.operator_options %}
+            <option value="{{ op_id }}">{{ op_label }}</option>
+            {% endfor %}
+          </select>
+        </label>
+        <label>
+          <span>Заказчик из TG-бота</span>
+          <select name="requester_tg_id" data-no-pk data-acct-buyer-select>
+            <option value="">Ввести вручную</option>
+            {% for b in dv.known_requesters %}
+            <option value="{{ b.tg_user_id }}" data-tag="{{ b.tag }}" data-name="{{ b.name }}">{{ b.tag }}{% if b.name and b.name != b.tag %} — {{ b.name }}{% endif %}</option>
+            {% endfor %}
+          </select>
+        </label>
+        <label>
+          <span>Тэг баера</span>
+          <input type="text" name="requester_tag" placeholder="Например, alpha" data-acct-tag-input>
+        </label>
+        <label>
+          <span>Имя баера</span>
+          <input type="text" name="requester_name" placeholder="Имя" data-acct-name-input>
+        </label>
+        <div class="farm-grid-2-tight">
+          <label>
+            <span>Спенд баер ({{ dv.currency }})</span>
+            <input type="text" name="spend" inputmode="decimal" placeholder="0">
+          </label>
+          <label>
+            <span>Спенд фарм ({{ dv.currency }})</span>
+            <input type="text" name="farm_spend" inputmode="decimal" placeholder="0">
+          </label>
+        </div>
+      </div>
+
+      <div class="farm-modal-foot">
+        <button type="button" class="btn" data-modal-close>Отмена</button>
+        <button type="submit" class="btn primary" data-modal-submit>Добавить кабинет</button>
+      </div>
+    </form>
+
+    {# ── TAB 3: DIRECT SOCIAL ACCOUNT ── #}
+    <form method="post" action="/requests/social-accounts/create" class="farm-mform" data-modal-pane="social" data-farm-create-form hidden novalidate>
+      <input type="hidden" name="next_url" value="{{ dq_url() }}">
+      <p class="muted small farm-modal-note">Добавленный соц можно сразу выбирать при создании заявок на БМ, кабинеты и фан пейдж (в вебе и в Telegram-боте).</p>
+      <div class="farm-grid-2">
+        <label>
+          <span>Название соца <span class="farm-req">*</span></span>
+          <input type="text" name="name" required placeholder="Например, King-12">
+        </label>
+        <label>
+          <span>БМ ID <span class="muted">(если уже создан)</span></span>
+          <input type="text" name="bm_id" placeholder="ID БМ">
+        </label>
+        <label>
+          <span>Владелец из TG-бота</span>
+          <select name="owner_tg_id" data-no-pk data-soc-buyer-select>
+            <option value="">Ввести тэг вручную</option>
+            {% for b in dv.known_requesters %}
+            <option value="{{ b.tg_user_id }}" data-tag="{{ b.tag }}">{{ b.tag }}{% if b.name and b.name != b.tag %} — {{ b.name }}{% endif %}</option>
+            {% endfor %}
+          </select>
+        </label>
+        <label>
+          <span>Тэг владельца <span class="farm-req">*</span></span>
+          <input type="text" name="owner_tag" required placeholder="Например, alpha" data-soc-tag-input>
+        </label>
+        <label class="wide-span">
+          <span>Фармер</span>
+          <select name="operator_tg_id" data-no-pk>
+            <option value="">Не назначен</option>
+            {% for op_id, op_label in dv.operator_options %}
+            <option value="{{ op_id }}">{{ op_label }}</option>
+            {% endfor %}
+          </select>
+        </label>
+      </div>
+
+      <div class="farm-modal-foot">
+        <button type="button" class="btn" data-modal-close>Отмена</button>
+        <button type="submit" class="btn primary" data-modal-submit>Сохранить соц</button>
+      </div>
+    </form>
+  </div>
+</dialog>
